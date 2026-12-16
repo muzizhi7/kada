@@ -1,9 +1,9 @@
 {
   "name": "kada",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "type": "module",
-  "description": "Kada: a local AI task companion built on Pi.",
+  "description": "Local memory and project handoffs across AI agents, with task execution powered by Pi.",
   "engines": {
     "node": ">=24.7.0"
   },
@@ -12,7 +12,8 @@
     "chat": "tsx src/cli.ts chat",
     "pet": "tsx src/pet.ts",
     "harness": "tsx src/cli.ts",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsx scripts/build.ts",
+    "prestart": "npm run build",
     "start": "node dist/cli.js serve",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test test/*.test.ts",
@@ -43,7 +44,8 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "jsonc-parser": "3.3.1",
     "proper-lockfile": "4.1.2",
-    "smol-toml": "1.9.1"
+    "smol-toml": "1.9.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
@@ -69,6 +71,8 @@
     "pi",
     "ai-agent",
     "local-first",
+    "agent-memory",
+    "mcp",
     "desktop-companion",
     "task-automation"
   ]

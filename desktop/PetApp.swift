@@ -182,6 +182,19 @@ import UniformTypeIdentifiers
         editMinutes = String(max(1, Int(brief.budget.maxDurationMs / 60000)))
         editing = true
     }
+    func updateMemory(_ action: String, _ values: [String: Any]) {
+        guard !memoryLoading else { return }
+        memoryLoading = true
+        memoryError = nil
+        Task {
+            defer { memoryLoading = false }
+            do {
+                var body = values
+                body["action"] = action
+                memory = try await api.request("/v1/environment/memory", method: "POST", body: body)
+            } catch { memoryError = "更新未确认，请重新读取记忆后核对。" }
+        }
+    }
     func openMemory() {
         NSApp.keyWindow?.makeFirstResponder(nil)
         showingMemory = true

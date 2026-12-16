@@ -175,6 +175,20 @@ test('startup discovery works with no model and authenticated refresh is separat
     const changedMemory=await(await fetch(`http://127.0.0.1:${port}/v1/environment/memory`,{headers})).json()as any;
     assert(!changedMemory.facts.some((x:any)=>x.text.includes('偏好中文')),'obsolete facts are not presented as current memory');
     assert(changedMemory.facts.some((x:any)=>x.text.includes('偏好简短答复')));
+    const url = `http://127.0.0.1:${port}/v1/environment/memory`;
+    const edit = { action: 'edit', id: changedMemory.facts.find((x:any) => x.text.includes('偏好简短答复')).id, text: '偏好中文简短回复' };
+    const post = async (action: object) => {
+      const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(action) });
+      assert.equal(response.status, 200);
+      return await response.json() as any;
+    };
+    assert.equal((await fetch(url, { method: 'POST', body: JSON.stringify(edit) })).status, 401);
+    const edited = await post(edit);
+    const saved = edited.facts.find((x:any) => x.text === edit.text);
+    assert(saved && !edited.facts.some((x:any) => x.id === edit.id));
+    const forgotten = await post({ action: 'forget', id: saved.id });
+    assert(!forgotten.facts.some((x:any) => x.id === saved.id || x.id === edit.id));
+    assert.equal((await post({ action: 'archive', enabled: true })).archiveOriginals, true);
     await f.skill('.agents/skills/refresh','refresh-skill');
     const rejected=await fetch(`http://127.0.0.1:${port}/v1/environment/refresh`,{method:'POST',headers:{...headers,Origin:'https://untrusted'}});assert.equal(rejected.status,403);
     const changed=await(await fetch(`http://127.0.0.1:${port}/v1/environment/refresh`,{method:'POST',headers})).json()as any;assert.equal(changed.skills,first.skills+1);

@@ -10,6 +10,7 @@ import { loadEnvFile } from "node:process";
 import { loadConfig, type Config } from "./config.js";
 import { ensureDaemon } from "./daemon.js";
 import { VERSION } from "./version.js";
+import { BUILD_ID } from "./build-info.js";
 import { errorText } from "./util.js";
 
 const execute = promisify(execFile);
@@ -60,7 +61,7 @@ export async function launchPet(config: Config, configFile?: string) {
   await mkdir(support, { recursive: true, mode: 0o700 });
   const configuration = join(support, "connection.json");
   const apiToken = (await readFile(join(config.dataDir, "token"), "utf8")).trim();
-  await writeFile(configuration, JSON.stringify({ dataDir: config.dataDir, port: config.port, version: VERSION, apiToken }), { mode: 0o600 });
+  await writeFile(configuration, JSON.stringify({ dataDir: config.dataDir, port: config.port, version: VERSION, buildId: BUILD_ID, apiToken }), { mode: 0o600 });
   await execute("open", ["-a", built.app, "--args", "--configuration", configuration]);
   console.log("桌面小伙伴已打开。点击伙伴下达目标；拖动可换位置，右键可修改名字、换造型或退出。退出后，已确认任务仍在后台执行。");
 }

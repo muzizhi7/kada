@@ -22,6 +22,7 @@ import { briefDigest, preparationExtension, type Confirmation, type TaskBudget }
 import { hashFiles, verificationExtension } from "./verification.js";
 import { MethodStore, learningExtension, learningInstructions, learningReminder, settleLearning } from "./learning.js";
 import { pinSkills, skillInstructions, skillReads, SkillStore, settleSkills } from "./skills.js";
+import { connections, revoke } from "./memory-access.js";
 import { LocalDiscovery, localContextInstructions, type DiscoveryOptions, type LocalContext } from "./discovery.js";
 import { conversationInstructions } from "./conversation.js";
 
@@ -124,9 +125,19 @@ export class LocalRuntime {
     try { return await this.discovery.view(refresh); }
     catch { return { ...empty, notices: ["本机环境发现暂不可用，任务仍可正常执行。"] }; }
   }
+  async manageMemory(request: unknown) {
+    if (this.config.discovery !== true) throw new Error("User memory disabled");
+    if (request && typeof request === "object" && "action" in request && request.action === "revoke" && "agent" in request && typeof request.agent === "string") {
+      await revoke(this.config.dataDir, request.agent);
+    } else {
+      const inventory = await this.discovery.load();
+      await this.discovery.memory.manage(inventory.home, request);
+    }
+    return this.localMemory();
+  }
   async localMemory() {
     if (this.config.discovery !== true) return { enabled: false, updatedAt: null, facts: [], notices: [] };
-    return this.discovery.memoryView();
+    return { ...await this.discovery.memoryView(), connections: await connections(this.config.dataDir) };
   }
   async metadata(id: string): Promise<TaskMeta> {
     const meta = await readJson<TaskMeta>(this.metaFile(id));
@@ -360,6 +371,20 @@ export class LocalRuntime {
       instructions: this.instructions(active.meta, preparing) + (!preparing && active.methods ? learningInstructions(state?.learning) : "") +
         (!preparing && active.meta.resourcePolicy === "pi-skills" ? skillInstructions(state?.skills, !!active.skills) : "") +
         (active.localContext ? localContextInstructions(active.localContext) : "") }, ctx);
+  }
+  /** Refresh only tasks that already opted into user memory; never extend historical task tools. */
+  private async refreshMemory(active: Active, query: string): Promise<void> {
+    if (!active.meta.userMemory || !active.meta.discovery || this.config.discovery !== true ||
+        !active.chatExtensions.some(extension => extension.name === "local_user_memory")) return;
+    try {
+      active.localContext = await this.discovery.context(true, active.meta.workspace, query);
+    } catch {
+      // A failed refresh must not present a previously cached preference as current.
+      if (active.localContext) {
+        const { memory: _oldMemory, ...rest } = active.localContext;
+        active.localContext = rest;
+      }
+    }
   }
   private async finishLearning(active: Active): Promise<void> {
     if (!await this.goalState(active)) return;
@@ -672,6 +697,7 @@ export class LocalRuntime {
         state.outbox = { requestId: `confirm:${revision}`, content: `USER_CONFIRMED_BRIEF ${revision}: ${JSON.stringify(brief)}\nThe user approved this exact brief and total budget. Preparation usage remains included; do not ask for ordinary continuation. Execute, verify all standards, repair concrete failures, and submit evidence.${meta.learning && meta.resourcePolicy !== "pi-skills" ? learningReminder : ""}` };
         goalEvent(state, "confirmed", `Brief ${revision}; total fee cap $${brief.budget.maxEstimatedCostUsd}, duration ${brief.budget.maxDurationMs}ms`);
       });
+      await this.refreshMemory(active, [goal.objective, ...goal.userMessages].join("\n"));
       await this.configureStage(active);
       await this.dispatchOutbox(active);
       active.enabled = true;
@@ -688,6 +714,7 @@ export class LocalRuntime {
       const key = `user:${requestId}`;
       if (await active.harness.commit(tx => tx.submissionByRequest(active.root.id, key), ctx)) return;
       const before = await this.goalState(active);
+      await this.refreshMemory(active, message);
       if (!before) {
         const reason = await this.budgetReason(active);
         if (reason) { await this.limit(active, reason); throw new Error(reason); }
@@ -697,6 +724,7 @@ export class LocalRuntime {
           active.meta = meta;
           await atomicJson(this.metaFile(id), meta);
         } else if (Date.now() >= meta.deadlineAt) throw new Error("Task time budget has expired; resume with a fresh budget first");
+        if (meta.entrypoint === "chat") await this.configureStage(active);
         await active.root.submit({ type: "input", content: message, requestId: meta.entrypoint === "chat" ? key : requestId,
           ...(meta.entrypoint === "chat" ? { whenBusy: "steer" as const } : {}) }, ctx);
         active.enabled = true; return;

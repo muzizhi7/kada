@@ -49,6 +49,11 @@ struct PetBubble: View {
     @State private var focusRequest = 0
     @State private var entered = false
     @State private var dropTarget = false
+    @State private var memoryQuery = ""
+    @State private var memoryEdit: String?
+    @State private var memoryText = ""
+    @State private var memoryDomain = "unknown"
+    @State private var forgetting: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -325,6 +330,56 @@ struct PetBubble: View {
             }
         }.padding([.horizontal, .bottom], 24).padding(.top, 10)
     }
+    private func memoryControls(_ memory: PetMemoryView) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let pending = memory.pending, !pending.isEmpty {
+                Text("等待你确认（\(pending.count)）").font(.headline)
+                ForEach(pending) { item in
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(item.agent + " · " + (item.handoff == true ? "任务交接" : PetMemoryFact.domainLabel(item.domain ?? "")))
+                        Text(item.project ?? "全局共享").font(.caption).foregroundColor(Palette.muted)
+                        if let target = item.target {
+                            Text("原记忆  " + (memory.facts.first { $0.id == target }?.text ?? "已变化，请重新核对")).foregroundColor(Palette.muted)
+                        }
+                        Text(item.text).textSelection(.enabled)
+                        HStack {
+                            Button("接受") { model.updateMemory("approve", ["id": item.id]) }.buttonStyle(PetButton())
+                                .disabled(item.target.map { id in !memory.facts.contains { $0.id == id } } ?? false)
+                            Button("拒绝") { model.updateMemory("reject", ["id": item.id]) }.buttonStyle(PetButton(primary: false))
+                        }
+                    }.padding(10).background(Palette.wash, in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
+            if let handoffs = memory.handoffs, !handoffs.isEmpty {
+                DisclosureGroup("已共享的交接（\(handoffs.count)）") {
+                    ForEach(handoffs) { item in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(item.agent + " · " + (item.project ?? "")).font(.caption)
+                            Text(item.text).textSelection(.enabled)
+                            Button("撤回交接") { model.updateMemory("withdraw", ["id": item.id]) }
+                        }.padding(.vertical, 6)
+                    }
+                }
+            }
+            if let archive = memory.archiveOriginals {
+                DisclosureGroup("连接与隐私") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(memory.connections ?? [], id: \.agent) { connection in
+                            Text(connection.agent + (connection.write ? " · 可提议" : " · 只读") + (connection.life ? " · 生活" : "") + (connection.handoff ? " · 交接" : ""))
+                            Text(connection.project).font(.caption).textSelection(.enabled)
+                            Button("撤销连接") { model.updateMemory("revoke", ["agent": connection.agent]) }
+                        }
+                        Toggle("归档来源原文", isOn: Binding(get: { archive }, set: { model.updateMemory("archive", ["enabled": $0]) }))
+                        Text("原文可能包含敏感信息。关闭后停止新增，保留历史版本。").font(.caption).foregroundColor(Palette.muted)
+                    }.padding(.top, 8)
+                }
+            }
+            TextField("搜索记忆", text: $memoryQuery).textFieldStyle(.roundedBorder)
+        }.disabled(model.memoryLoading)
+    }
+    private func matchesMemory(_ fact: PetMemoryFact) -> Bool {
+        memoryQuery.isEmpty || fact.text.localizedCaseInsensitiveContains(memoryQuery)
+    }
     private var memoryContent: some View {
         VStack(alignment: .leading, spacing: 20) {
             heading("我对你的了解")
@@ -334,6 +389,7 @@ struct PetBubble: View {
                         Text(error).foregroundColor(Palette.error)
                         Button("重新读取") { model.openMemory() }.buttonStyle(PetButton())
                     } else if let memory = model.memory {
+                        if memory.enabled { memoryControls(memory) }
                         if !memory.enabled {
                             Text("用户记忆已关闭").font(.system(size: 16, weight: .medium))
                             Text("在本机配置中开启 discovery 后重启后台，即可读取已有记忆线索。").foregroundColor(Palette.muted)
@@ -348,7 +404,7 @@ struct PetBubble: View {
                                     .foregroundColor(Palette.muted)
                             }
                             ForEach(["general", "work", "life", "unknown"], id: \.self) { domain in
-                                let facts = memory.organizedFacts.filter { $0.domainKey == domain }
+                                let facts = memory.organizedFacts.filter { $0.domainKey == domain && matchesMemory($0) }
                                 if !facts.isEmpty {
                                     Text(PetMemoryFact.domainLabel(domain)).font(.system(size: 16, weight: .semibold))
                                     ForEach(facts) { fact in
@@ -362,15 +418,14 @@ struct PetBubble: View {
                             }
                             if !memory.sourceFacts.isEmpty {
                                 DisclosureGroup("来源线索（\(memory.sourceFacts.count)）") {
-                                    VStack(alignment: .leading, spacing: 14) {
+                                    LazyVStack(alignment: .leading, spacing: 14) {
                                         Text("这些是自动提取的原文片段，尚未全部整理成画像。")
                                             .font(.system(size: 13)).foregroundColor(Palette.muted)
-                                        ForEach(Array(memory.sourceFacts.prefix(10))) { fact in
+                                        ForEach(memory.sourceFacts.filter(matchesMemory)) { fact in
                                             memoryFact(fact)
                                             Rectangle().fill(Palette.line).frame(height: 1)
                                         }
-                                        if memory.sourceFacts.count > 10 { Text("这里只显示前 10 条，完整记录可在文件中查看。")
-                                            .font(.system(size: 13)).foregroundColor(Palette.muted) }
+
                                     }.padding(.top, 10)
                                 }.tint(Palette.blue)
                             }
@@ -391,6 +446,33 @@ struct PetBubble: View {
     private func memoryFact(_ fact: PetMemoryFact) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(fact.text).lineSpacing(6).textSelection(.enabled)
+            if memoryEdit == fact.id {
+                TextField("修改记忆", text: $memoryText, axis: .vertical).textFieldStyle(.roundedBorder)
+                Picker("适用范围", selection: $memoryDomain) {
+                    ForEach(["general", "work", "life", "unknown"], id: \.self) { key in
+                        Text(PetMemoryFact.domainLabel(key)).tag(key)
+                    }
+                }
+                Text(fact.project ?? "全局记忆，保存后可供已授权的连接使用").font(.caption).foregroundColor(Palette.muted)
+                HStack {
+                    Button("保存") {
+                        model.updateMemory("edit", ["id": fact.id, "text": memoryText, "domain": memoryDomain])
+                        memoryEdit = nil
+                    }.disabled(memoryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || memoryText.utf16.count > 640)
+                    Button("取消") { memoryEdit = nil }
+                }
+            } else if forgetting == fact.id {
+                Text("将停止使用和重新导入同范围同文记忆。原文件和历史快照保留。").font(.caption)
+                HStack {
+                    Button("确认忘记") { model.updateMemory("forget", ["id": fact.id]); forgetting = nil }
+                    Button("取消") { forgetting = nil }
+                }
+            } else {
+                HStack {
+                    Button("编辑") { memoryText = fact.text; memoryDomain = fact.domainKey; memoryEdit = fact.id; forgetting = nil }
+                    Button("忘记") { forgetting = fact.id; memoryEdit = nil }
+                }.buttonStyle(.plain).foregroundColor(Palette.blue)
+            }
             DisclosureGroup(fact.sourceLabel) {
                 VStack(alignment: .leading, spacing: 12) {
                     if let project = fact.project { Text("项目：" + project).textSelection(.enabled) }

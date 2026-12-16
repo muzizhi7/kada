@@ -6,6 +6,7 @@ import lockfile from "proper-lockfile";
 import type { Config } from "./config.js";
 import { ComputerBridge } from "./computer.js";
 import { VERSION } from "./version.js";
+import { BUILD_ID } from "./build-info.js";
 import { LocalRuntime, type RuntimeOptions } from "./runtime.js";
 import { cloudModels } from "./models.js";
 import { errorText } from "./util.js";
@@ -47,13 +48,14 @@ export async function serve(config: Config, options?: RuntimeOptions) {
     try {
       if (!ready || !runtime) return send(503, { error: "Runtime is starting" });
       const url = new URL(req.url ?? "/", `http://127.0.0.1:${config.port}`);
-      if (url.pathname === "/health" && req.method === "GET") return send(200, { status: "ok", version: VERSION, capabilities: ["ordinary-chat", "work-memory-view"] });
+      if (url.pathname === "/health" && req.method === "GET") return send(200, { status: "ok", version: VERSION, buildId: BUILD_ID, capabilities: ["ordinary-chat", "work-memory-view"] });
       const supplied = Buffer.from(req.headers.authorization?.replace(/^Bearer /, "") ?? "");
       const expected = Buffer.from(token);
       if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return send(401, { error: "Unauthorized" });
       if (req.headers.origin && req.headers.origin !== `http://127.0.0.1:${config.port}`) return send(403, { error: "Cross-origin requests are not allowed" });
       if (url.pathname === "/v1/environment" && req.method === "GET") return send(200, await runtime.localSetup());
       if (url.pathname === "/v1/environment/memory" && req.method === "GET") return send(200, await runtime.localMemory());
+      if (url.pathname === "/v1/environment/memory" && req.method === "POST") return send(200, await runtime.manageMemory(await body(req)));
       if (url.pathname === "/v1/environment/refresh" && req.method === "POST") return send(200, await runtime.localSetup(true));
       if (url.pathname === "/v1/tasks" && req.method === "GET") return send(200, await runtime.list());
       if (url.pathname === "/v1/tasks" && req.method === "POST") {

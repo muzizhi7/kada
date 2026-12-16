@@ -37,6 +37,20 @@ test("a same-version daemon without ordinary-chat support is rejected before any
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); await f.close(); }
 });
 
+test("a daemon with the same version but an older source build is rejected", async () => {
+  const f = await demoFixture();
+  const server = createHttpServer((_req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ status: "ok", version: VERSION, buildId: "a".repeat(64), capabilities: ["ordinary-chat"] }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const config = { ...f.config, port: (server.address() as { port: number }).port };
+  try {
+    assert.equal(await createClient(config).healthy(), false);
+    await assert.rejects(ensureDaemon(config), /构建不一致/);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); await f.close(); }
+});
+
 async function chatFixture(delayMs = 0) {
   const f = await demoFixture();
   const faux = fauxProvider({ provider: "chat-test", models: [{ id: "scripted" }] });
@@ -134,7 +148,10 @@ test("chat starts a separate daemon when needed and reuses the existing one", { 
   let pid: number | undefined;
   const config = { ...f.config, port: await freePort(), model: undefined };
   const file = join(f.directory, "config.json");
+  const cwd = process.cwd();
   try {
+    // The child loads .env from its working directory. Never load the developer's credentials here.
+    process.chdir(f.directory);
     await writeFile(file, JSON.stringify(config));
     const connection = await ensureDaemon(config, file);
     pid = connection.pid;
@@ -143,6 +160,7 @@ test("chat starts a separate daemon when needed and reuses the existing one", { 
     assert.equal(await createClient(config).healthy(), true);
     assert.equal((await ensureDaemon(config, file)).started, false);
   } finally {
+    process.chdir(cwd);
     if (pid) {
       process.kill(pid, "SIGTERM");
       await until(async () => access(`${f.directory}.lock`).then(() => true, () => false), exists => !exists);

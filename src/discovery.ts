@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -6,7 +7,8 @@ import { loadSkills } from "@earendil-works/pi-coding-agent";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseJson, type ParseError } from "jsonc-parser";
 import { atomicJson, readJson, SerialQueue } from "./util.js";
-import { UserMemoryStore, userMemoryInstructions, type MemoryContext } from "./user-memory.js";
+import { UserMemoryStore, userMemoryInstructions, type MemoryContext, type UserMemory } from "./user-memory.js";
+import { distinct, explicit } from "./memory-policy.js";
 import { memoryProject } from "./memory-sources.js";
 
 export type LocalSkill = { name: string; description: string; path: string; owner: string; disabled: boolean };
@@ -221,7 +223,7 @@ export class LocalDiscovery {
       ...inventory.skills.map(s => JSON.stringify({ name: s.name, description: s.description, path: s.path, owner: s.owner, disabled: s.disabled })), ""].join("\n");
     const { writeFile, rename } = await import("node:fs/promises");
     for (const [name, text] of [["overview.md", overview], ["skills.md", catalogue]] as const) {
-      const temp = join(this.directory, name + ".tmp"); await writeFile(temp, text, { mode: 0o600 }); await rename(temp, join(this.directory, name));
+      const temp = join(this.directory, name + "." + randomUUID() + ".tmp"); await writeFile(temp, text, { mode: 0o600 }); await rename(temp, join(this.directory, name));
     }
     await atomicJson(join(this.directory, "inventory.json"), inventory);
     return inventory;
@@ -253,10 +255,12 @@ export class LocalDiscovery {
       notices: [...value.notices, ...(records?.notices ?? ["用户记忆暂不可用，能力发现仍可使用。"]) ] };
   }
   /** Read-only client projection of the existing source-bound memory; no new store or model call. */
-  async memoryView() {
-    const value = await this.memory.refresh(await this.load());
+  async memoryView(existing?: UserMemory) {
+    const value = existing ?? await this.memory.refresh(await this.load());
+    const active = value.facts.filter(f => f.state === "active").sort((a,b) => Number(explicit(b)) - Number(explicit(a)) || Number(b.origin === "organized") - Number(a.origin === "organized"));
     return { enabled: true, updatedAt: value.updatedAt, profile: this.memory.profile,
-      facts: value.facts.filter(f => f.state === "active").map(({ id, text, category, domain, scope, project, certainty, evidence, origin }) => ({ id, text, category, domain, scope, project, certainty, evidence, origin })),
+      archiveOriginals: value.archiveOriginals === true, pending: value.pending ?? [], handoffs: value.handoffs ?? [],
+      facts: distinct(active).map(({ id, text, category, domain, scope, project, certainty, evidence, origin }) => ({ id, text, category, domain, scope, project, certainty, evidence, origin })),
       notices: value.notices };
   }
 }

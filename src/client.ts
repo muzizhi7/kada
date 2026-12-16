@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { VERSION } from "./version.js";
+import { BUILD_ID } from "./build-info.js";
 import { join } from "node:path";
 import type { Config } from "./config.js";
 import type { LocalRuntime, TaskMeta } from "./runtime.js";
@@ -16,8 +17,8 @@ export function createClient(config: Config): HarnessClient {
     async healthy() {
       try {
         const response = await fetch(`${base}/health`, { signal: AbortSignal.timeout(1000) });
-        const data = await response.json() as { status?: string; version?: string; capabilities?: string[] };
-        return response.ok && data.status === "ok" && data.version === VERSION && data.capabilities?.includes("ordinary-chat") === true;
+        const data = await response.json() as { status?: string; version?: string; buildId?: string; capabilities?: string[] };
+        return response.ok && data.status === "ok" && data.version === VERSION && BUILD_ID !== "unbuilt" && data.buildId === BUILD_ID && data.capabilities?.includes("ordinary-chat") === true;
       } catch { return false; }
     },
     async request<T>(path: string, method = "GET", data?: unknown): Promise<T> {

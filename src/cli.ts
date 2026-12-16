@@ -10,21 +10,28 @@ import { loadEnvFile } from "node:process";
 import { readFile } from "node:fs/promises";
 import { briefText, usageText, verificationText } from "./presentation.js";
 
-try { loadEnvFile(".env"); }
-catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-
 const args = parseArgs({ allowPositionals: true, options: {
+  "no-env-file": { type: "boolean" }, write: { type: "boolean" }, life: { type: "boolean" }, handoff: { type: "boolean" }, domain: { type: "string" },
   config: { type: "string" }, workspace: { type: "string" }, acceptance: { type: "string" }, detach: { type: "boolean", default: false }, yes: { type: "boolean", default: false }, refresh: { type: "boolean", default: false }, help: { type: "boolean" },
 } });
 const [command = "chat", id, ...rest] = args.positionals;
+if (args.values["no-env-file"] && command !== "memory") throw new Error("--no-env-file is available for memory commands only");
+if (!args.values["no-env-file"]) {
+  try { loadEnvFile(".env"); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+}
 const config = await loadConfig(args.values.config);
 const client = createClient(config);
 const { request } = client;
 
 try {
   if (args.values.help || command === "help") {
-    console.log(`Kada\n\n  npm run chat                             Chat in the terminal; starts/reuses the daemon\n  npm run harness -- chat [task-id]         Start chat or reconnect to a task\n  npm run dev                              Start only the local daemon\n  npm run demo                             Run the explicit offline simulation\n  npm run discover                         Inspect discovered local Agents/Skills/plugins\n  npm run discover -- --refresh             Refresh local discovery metadata\n  npm run harness -- models [provider]      List the installed Pi model catalog\n  npm run harness -- run "goal" --detach    Create a background task\n  npm run harness -- run "goal" --workspace /absolute/path\n  npm run harness -- status [task-id]       Inspect tasks, workers and usage\n  npm run harness -- pause <task-id>\n  npm run harness -- resume <task-id>       Resume with another configured task budget\n  npm run harness -- cancel <task-id>\n  npm run harness -- follow-up <task-id> "message"\n\nrun also accepts --acceptance <checks.json>. All commands accept --config <file>. Configure cloud model credentials through environment variables.`);
+    console.log(`Kada\n\n  npm run chat                             Chat in the terminal; starts/reuses the daemon\n  npm run harness -- chat [task-id]         Start chat or reconnect to a task\n  npm run dev                              Start only the local daemon\n  npm run demo                             Run the explicit offline simulation\n  npm run discover                         Inspect discovered local Agents/Skills/plugins\n  npm run discover -- --refresh             Refresh local discovery metadata\n  npm run harness -- memory list|pending|edit|forget|approve|reject|archive [--no-env-file]\n  npm run harness -- memory sources [--workspace <dir>] | imports | unregister <path>\n  npm run harness -- memory register <provider> <file-or-directory> [--workspace <dir>] [--domain <domain>]\n  npm run harness -- memory import <provider> --domain general|work|life [--workspace <dir>] < summary.txt\n  npm run harness -- memory export [--domain general|work|life] [--workspace <dir>]\n  npm run harness -- memory edit <id> "text" [--domain general|work|life|unknown] [--workspace <dir>]\n  npm run harness -- memory connect <name> --workspace <dir> [--write] [--life] [--handoff]\n  npm run harness -- memory connections|revoke|share|handoffs|withdraw\n  npm run harness -- models [provider]      List the installed Pi model catalog\n  npm run harness -- run "goal" --detach    Create a background task\n  npm run harness -- run "goal" --workspace /absolute/path\n  npm run harness -- status [task-id]       Inspect tasks, workers and usage\n  npm run harness -- pause <task-id>\n  npm run harness -- resume <task-id>       Resume with another configured task budget\n  npm run harness -- cancel <task-id>\n  npm run harness -- follow-up <task-id> "message"\n\nrun also accepts --acceptance <checks.json>. All commands accept --config <file>. Configure cloud model credentials through environment variables.`);
     console.log("\n默认 run 先准备待确认说明；在 chat 中 /attach 后确认。只有已有明确授权时使用 run --yes 或聊天 /run，沿用配置预算直接执行。");
+  } else if (command === "memory") {
+    const { memoryCommand } = await import("./memory-cli.js");
+    const result = await memoryCommand(config, client, args.positionals.slice(1), args.values);
+    console.log(typeof result === "string" ? result : JSON.stringify(result, null, 2));
   } else if (command === "chat") {
     const { ensureDaemon } = await import("./daemon.js");
     const { runChat } = await import("./chat.js");
@@ -55,6 +62,7 @@ try {
     const { runDemo } = await import("./demo.js");
     await runDemo(resolve(config.dataDir, "demos", randomUUID()));
   } else if (command === "status") {
+    if (!await client.healthy()) throw new Error("后台未就绪或构建不匹配，请先用 npm run chat 连接当前构建。");
     console.log(JSON.stringify(await request(id ? `/v1/tasks/${id}` : "/v1/tasks"), null, 2));
   } else if (command === "run") {
     if (!await client.healthy()) throw new Error("后台未就绪或版本不匹配，请先用 npm run chat 启动/连接当前版本的后台。");
@@ -89,6 +97,7 @@ try {
     console.log(`${command}: ${id}`);
   } else if (command === "follow-up") {
     if (!id) throw new Error("Provide a task ID and a message");
+    if (!await client.healthy()) throw new Error("后台未就绪或构建不匹配，请先用 npm run chat 连接当前构建。");
     await request(`/v1/tasks/${id}/messages`, "POST", { message: rest.join(" "), requestId: randomUUID() });
     console.log(`Follow-up admitted: ${id}`);
   } else { throw new Error(`Unknown command: ${command}`); }

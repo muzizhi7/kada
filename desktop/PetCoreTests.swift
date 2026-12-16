@@ -99,6 +99,12 @@ import AppKit
         let memoryJSON = """
         {"enabled":true,"updatedAt":1234,"facts":[{"id":"f1","text":"偏好中文","category":"preferences","scope":"project","certainty":"inferred","evidence":[{"path":"/tmp/USER.md","quote":"偏好中文","sha256":"hash","observedAt":1234}]}],"notices":[]}
         """
+        let controlsJSON = """
+        {"enabled":true,"facts":[],"notices":[],"pending":[{"agent":"editor","id":"1","text":"简短回复","target":"2","domain":"general"}],"handoffs":[{"id":"3","agent":"Kada","text":"检查报告","project":"/demo"}],"archiveOriginals":false,"connections":[{"agent":"editor","project":"/demo","write":true,"life":false,"handoff":true}]}
+        """
+        let controls = try JSONDecoder().decode(PetMemoryView.self, from: Data(controlsJSON.utf8))
+        try expect(controls.pending?.first?.target == "2" && controls.handoffs?.first?.project == "/demo", "memory review and handoff")
+        try expect(controls.connections?.first?.write == true && controls.archiveOriginals == false, "memory permissions")
         let memory = try JSONDecoder().decode(PetMemoryView.self, from: Data(memoryJSON.utf8))
         try expect(memory.facts.first?.sourceLabel == "USER.md · 项目线索 · 待核实", "memory UI preserves project scope and uncertainty")
         try expect(memory.facts.first?.evidence.first?.quote == "偏好中文", "memory UI receives the actual quoted evidence")

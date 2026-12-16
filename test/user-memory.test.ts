@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, unlink, writeFil
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { fauxAssistantMessage, fauxToolCall, type TranscriptContext } from '@earendil-works/pi-ai';
+import { fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt, type TranscriptContext } from '@earendil-works/pi-ai';
 import { LocalDiscovery, localContextInstructions } from '../src/discovery.js';
 import { LocalRuntime } from '../src/runtime.js';
 import type { UserMemory } from '../src/user-memory.js';
@@ -20,6 +20,59 @@ async function fixture() {
 function fact(sourceId: string, quote: string, extra: Record<string, unknown> = {}) {
   return { text: quote, category: 'preferences', scope: 'global', certainty: 'stated', evidence: [{ sourceId, quote }], ...extra };
 }
+
+test('a continuing conversation refreshes changed and deleted memory sources before the next model request', async () => {
+  const home = await fixture();
+  const path = '.codex/AGENTS.md';
+  await home.put(path, '# 协作偏好\n\n请用中文回复。');
+  const prompts: string[] = [];
+  const f = await scriptedFixture(c => { prompts.push(getCurrentSystemPrompt(c.messages)); return fauxAssistantMessage('收到。'); },
+    { discovery: true }, () => [], { discovery: { home: home.home } });
+  try {
+    const task = await f.runtime.create('你好', f.workspace, [], { chat: true });
+    await until(() => f.runtime.status(task.id), s => s.status === 'answered');
+    assert.match(prompts[0]!, /请用中文回复/);
+    await home.put(path, '# 协作偏好\n\n请用英文回复。');
+    await f.runtime.followUp(task.id, '继续');
+    await until(() => f.runtime.status(task.id), s => s.status === 'answered' && prompts.length === 2);
+    assert.match(prompts[1]!, /请用英文回复/);
+    assert.doesNotMatch(prompts[1]!, /请用中文回复/);
+    await unlink(join(home.home, path));
+    await f.runtime.followUp(task.id, '再继续');
+    await until(() => f.runtime.status(task.id), s => s.status === 'answered' && prompts.length === 3);
+    assert.doesNotMatch(prompts[2]!, /请用(?:中文|英文)回复/);
+  } finally { await f.close(); await home.close(); }
+});
+
+test('confirming a prepared task refreshes memory changed during the confirmation wait', async () => {
+  const home = await fixture();
+  const path = '.codex/AGENTS.md';
+  await home.put(path, '# 协作偏好\n\n请用中文回复。');
+  let preparationPrompt = '', executionPrompt = '';
+  const f = await scriptedFixture(c => {
+    if (hasTool(c, 'task_prepare')) {
+      preparationPrompt = getCurrentSystemPrompt(c.messages);
+      return fauxAssistantMessage(fauxToolCall('task_prepare', {
+        outcome: '交付答复', deliverables: ['答复'], inputs: [], scope: ['本地'], assumptions: [], questions: [], checks: [],
+        criteria: [{ text: '检查答复', method: 'inspect' }], budget: { maxEstimatedCostUsd: .5, maxDurationMs: 20000 },
+      }), { stopReason: 'toolUse' });
+    }
+    executionPrompt = getCurrentSystemPrompt(c.messages);
+    return fauxAssistantMessage(fauxToolCall('task_submit', { summary: '已交付答复。', artifacts: [],
+      criteria: [{ id: 1, status: 'passed', evidence: '已检查答复' }] }), { stopReason: 'toolUse' });
+  }, { discovery: true }, () => [], { discovery: { home: home.home } });
+  try {
+    const task = await f.runtime.create('准备一份答复', f.workspace, [], { prepare: true });
+    const brief = await until(() => f.runtime.status(task.id), s => s.status === 'awaiting_confirmation');
+    assert.match(preparationPrompt, /请用中文回复/);
+    await home.put(path, '# 协作偏好\n\n请用英文回复。');
+    await f.runtime.confirm(task.id, brief.goal!.brief!.revision, brief.briefDigest!);
+    await until(() => f.runtime.status(task.id), s => s.status === 'completed');
+    assert.match(executionPrompt, /请用英文回复/);
+    assert.doesNotMatch(executionPrompt, /请用中文回复/);
+  } finally { await f.close(); await home.close(); }
+});
+
 async function remember(f: Awaited<ReturnType<typeof fixture>>, facts: unknown[], userMessages: string[] = [], operation = 'operation-1') {
   const extension = f.discovery.memory.extension('task-1', f.home, () => f.discovery.load());
   const api = { taskId: operation, commit: async (fn: any) => fn({ doc: async () => ({ objective: '', userMessages }) }) };
@@ -240,6 +293,7 @@ test('large Codex memory keeps all useful excerpts and versioned redacted snapsh
   const f = await fixture();
   try {
     const sourcePath = '.codex/memories/MEMORY.md';
+    await f.discovery.memory.manage(f.home, { action: "archive", enabled: true });
     const original = '# 工作\n\n' + Array.from({ length: 240 }, (_, i) => `工作条目 ${i}：${'长期事实与上下文'.repeat(40)}。`).join('\n\n') + '\n\napi_key=SECRET_SNAPSHOT_SENTINEL\n';
     assert(Buffer.byteLength(original) > 65536);
     await f.put(sourcePath, original); await f.discovery.view();
@@ -319,7 +373,7 @@ test('CodeBuddy global Auto Memory is read and unverified project IDs require a 
     let value = await f.read();
     const globalSource = value.sources.find(s => s.path === join(f.home, global))!;
     assert.equal(globalSource.provider, 'codebuddy'); assert.equal(globalSource.scope, 'global');
-    assert.equal(await readFile(globalSource.original!, 'utf8'), '# 偏好\n\nCODEBUDDY_GLOBAL 请用中文回复。');
+    assert.equal(globalSource.original, undefined, 'originals are opt-in');
     assert(!value.sources.some(s => s.path === join(f.home, project)));
     assert(value.notices.some(n => n.includes('CodeBuddy project Auto Memory')));
     await writeFile(join(f.data, 'local-context/memory-imports.json'), JSON.stringify([{ path: join(f.home, project), provider: 'codebuddy', scope: 'project', domain: 'work', project: a }]));
@@ -346,5 +400,61 @@ test('identical recall is deduplicated without losing separate source citations'
     const matches = JSON.parse(result.output[0].text).matches.filter((x: { text: string }) => x.text === quote);
     assert.equal(matches.length, 1); assert.equal(matches[0].evidence.length, 2);
     assert.equal((await f.read()).facts.filter(x => x.text === quote).length, 2);
+  } finally { await f.close(); }
+});
+
+test('Antigravity imports only always-on rules and separates personal agent memories from history', async () => {
+  const f = await fixture();
+  try {
+    await f.put('.gemini/config/rules/global.md', '---\r\ntrigger: always_on\r\n---\r\n偏好中文回复。');
+    await f.put('.gemini/config/GEMINI.md', '协作约定');
+    await f.put('a/.agents/rules/task.md', '---\ntrigger: "always_on"\n---\nBUILD_ALPHA');
+    await f.put('a/.agent/rules/legacy.md', '---\ntrigger: always_on\n---\nLEGACY_ALPHA');
+    await f.put('a/.agents/rules/manual.md', '---\ntrigger: manual\n---\nSKIP_MANUAL');
+    await f.put('a/.agents/rules/glob.md', '---\ntrigger: glob\n---\nSKIP_GLOB');
+    await f.put('a/.agents/rules/plain.md', 'SKIP_PLAIN');
+    await f.put('a/.agents/AGENTS.md', 'LOCAL_ALPHA');
+    await f.put('.kimi-code/AGENTS.md', 'KIMI_CODE');
+    await f.put('.zcode/AGENTS.md', 'ZCODE_GLOBAL');
+    await f.put('.zcode/workspace/opaque/MEMORY.md', 'SKIP_ZCODE');
+    await f.put('.hermes/memories/USER.md', 'HERMES_PROFILE');
+    await f.put('.hermes/memories/MEMORY.md', 'HERMES_MEMORY');
+    await f.put('.nanobot/workspace/USER.md', 'NANO_PROFILE');
+    await f.put('.nanobot/workspace/memory/MEMORY.md', 'NANO_MEMORY');
+    await f.put('.nanobot/workspace/memory/HISTORY.md', 'SKIP_HISTORY');
+    await f.put('.nanobot/workspace/SOUL.md', 'SKIP_ROLE');
+    const inventory = await f.discovery.load(), a = join(f.home, 'a');
+    const value = await f.discovery.memory.refresh(inventory, a);
+    assert.equal(value.sources.filter(s => s.provider === 'antigravity').length, 5);
+    assert.equal(value.sources.filter(s => s.provider === 'hermes').length, 2);
+    assert.equal(value.sources.filter(s => s.provider === 'nanobot').length, 2);
+    assert(value.sources.some(s => s.provider === 'kimi-code' && s.kind === 'guidance'));
+    assert(value.sources.some(s => s.provider === 'zcode' && s.kind === 'guidance'));
+    assert(!JSON.stringify(value.sources).includes('SKIP_'));
+    assert(value.facts.some(x => x.project === a && x.text === 'BUILD_ALPHA'));
+    await f.put('a/.agents/rules/task.md', '---\ntrigger: manual\n---\nBUILD_ALPHA');
+    assert.equal((await f.discovery.memory.refresh(inventory, a)).facts.find(x => x.text === 'BUILD_ALPHA')?.state, 'stale');
+  } finally { await f.close(); }
+});
+
+test('WorkBuddy AI requires a single matching account, never mixing profiles or backups', async () => {
+  const f = await fixture();
+  try {
+    const id = '12000000-1234-1234-1234-123456789012';
+    const inventory = await f.discovery.load();
+    const refresh = () => f.discovery.memory.refresh(inventory);
+    await f.put('.workbuddy-ai/memory/' + id + '_memory.md', '偏好中文回复。');
+    assert(!(await refresh()).sources.some(s => s.provider === 'workbuddy'));
+    await f.put('.workbuddy-ai/user-' + id + '-personal/USER.md', '用户喜欢喝茶。');
+    await f.put('.workbuddy-ai/user-' + id + '-personal/SOUL.md', 'SKIP_ROLE');
+    await f.put('.workbuddy-ai/memory/' + id + '_memory.md.bak', 'SKIP_BACKUP');
+    let value = await refresh();
+    assert.equal(value.sources.filter(s => s.provider === 'workbuddy' && s.kind === 'memory').length, 2);
+    assert(!JSON.stringify(value.sources).includes('SKIP_'));
+    await f.put('.workbuddy-ai/memory/22000000-1234-1234-1234-123456789012_memory.md', 'Some other user');
+    value = await refresh();
+    assert(!value.sources.some(s => s.provider === 'workbuddy'));
+    assert(value.notices.some(n => n.includes('Multiple WorkBuddy')));
+    assert.equal(value.facts.find(x => x.text === '偏好中文回复。')?.state, 'stale');
   } finally { await f.close(); }
 });

@@ -2,38 +2,69 @@
 
 [![checks](https://github.com/muzizhi7/kada/actions/workflows/ci.yml/badge.svg)](https://github.com/muzizhi7/kada/actions/workflows/ci.yml)
 
-**Your work has context. Your goals deserve follow-through.**
+**Switch agents without introducing yourself all over again.**
 
-Kada is a goal-driven agent built on Pi. It takes your existing working environment into account, turns a goal into clear deliverables, and keeps working locally toward them.
+Kada keeps a shared memory for your AI agents on your computer. Bring your preferences, project conventions and selected task updates with you. Inspect where each memory came from, correct it and choose which agents can use it.
 
-[中文](README.md) · [Releases](https://github.com/muzizhi7/kada/releases) · [MIT](LICENSE)
+[中文](README.md) · [Supported agents](docs/agent-memory-sources.md) · [Connection guide](docs/memory-bridge.md) · [Privacy](docs/PRIVACY.md) · [MIT](LICENSE)
 
-![Kada: idle, working, delivery](docs/images/kada-states.png)
+> Use the 0.8.1 source on `main` for cross-agent memory. The [v0.8.0-alpha.1 preview](https://github.com/muzizhi7/kada/releases) predates these features. The detailed setup guides are in Chinese.
 
-Kada discovers existing local agent configuration and Skills, then works with you to clarify the deliverables, scope, checks and budget for a goal. Once confirmed, it uses local tools in the background, attempts to fix concrete check failures within the budget, and returns files with the checks actually performed. Use the terminal or the optional native macOS companion.
+## What follows you to the next agent?
 
-**First public source preview: v0.8.0-alpha.1.** Bring your own cloud-model credentials. There is no standalone installer yet. The desktop companion compiles from source. Features marked “main branch” below are not included in that preview archive.
+Say you fixed a bug in Codex and want another assistant to verify it.
 
-## What is included
+| What the next agent needs | What you control |
+| --- | --- |
+| “Lead with the conclusion.” | Confirm a general preference that connected agents can use across projects. |
+| “Run these checks before committing.” | Bind the convention to this project. Connections for other projects cannot retrieve that project memory. |
+| “What is left to verify?” | Review and share a task summary with clients authorized for handoffs in this project. |
 
-- Natural-language task preparation and one explicit confirmation.
-- Background execution, pause/resume/cancel, budget tracking and reconnecting.
-- File/version-bound command evidence and bounded repair after concrete failures.
-- Native Pi Skills and optional discovery of existing local Agent/Skill/plugin metadata; discovered plugins are not automatically executed.
-- Proactive user work memory (main branch): bounded existing guidance and Agent memories become source-bound local context for new tasks, without an onboarding questionnaire. [Scope and data flow](docs/local-discovery.md)
-- A native macOS pixel companion with attachments, budget confirmation, customizable appearance and deliverable opening.
-- Native handoff UI (main branch): ordinary chat, inline source-bound memory, revised task briefs and quiet delivery in a collapsed status strip. [Implementation and verification](docs/verification-2026-11-03-handoff.md)
+Kada reads supported local files from tools such as Codex, Claude Code and WorkBuddy, along with rules from Antigravity. You can register a ZCode memory folder for a project or import a summary from Kimi, Doubao, Muse or Grok Bot. You choose what to bring back from cloud services. Kada does not sign in to those accounts or scrape chats.
 
-Pi **1.4.0** provides model access, the agent loop, tools, sessions, compaction, persistence, recovery and child sessions. Kada adds task-specific goal continuity, budget boundaries, delivery checks and local clients.
+Local MCP clients can request relevant context for their authorized project. You review proposed changes. For other assistants, preview and copy a text export. Revoking a connection cannot recall copies already shared.
 
-## Quick start
+## Try memory first
 
-Requires **Node.js 24.7+** and npm. The optional desktop client also requires **macOS 13+** and Apple Swift command-line tools. Linux has a CI job; Windows is unverified.
+You need **Node.js 24.7+** and npm. Memory management requires no model key. Run these commands in a trusted local folder. The last command reads supported files, saves local snapshots and lists source paths.
 
 ```sh
 git clone https://github.com/muzizhi7/kada.git
 cd kada
 npm ci --ignore-scripts
+npm run build
+node dist/cli.js memory sources
+```
+
+Find a preference and preview the general context available to share.
+
+```sh
+node dist/cli.js memory list "reply"
+node dist/cli.js memory export
+```
+
+If there is nothing to export, check your sources, confirm a preference or import a summary. [Connect an agent](docs/memory-bridge.md) · [Register folders and transfer summaries](docs/agent-memory-sources.md)
+
+## Continue a task with Kada
+
+![Kada idle, working and delivering results](docs/images/kada-states.png)
+
+Kada can also use your preferences and project context to run and verify tasks through Pi in the terminal or the macOS companion.
+
+- Natural-language task preparation and one explicit confirmation.
+- Background execution, pause/resume/cancel, budget tracking and reconnecting.
+- File/version-bound command evidence and bounded repair after concrete failures.
+- Native Pi Skills and optional discovery of existing local Agent/Skill/plugin metadata; discovered plugins are not automatically executed.
+- A native macOS pixel companion with attachments, budget confirmation, customizable appearance and deliverable opening.
+- Native handoff UI (main branch): ordinary chat, inline source-bound memory, revised task briefs and quiet delivery in a collapsed status strip. [Implementation and verification](docs/verification-2026-11-03-handoff.md)
+
+Pi **1.4.0** provides model access, the agent loop, tools, sessions, compaction, persistence, recovery and child sessions. Kada adds task-specific goal continuity, budget boundaries, delivery checks and local clients.
+
+### Start the task assistant
+
+After the setup above, configure your model in the Kada directory. The optional desktop client requires **macOS 13+** and Apple Swift command-line tools. Linux has a CI job. Windows is unverified. Your model provider may charge for usage.
+
+```sh
 cp -n .env.example .env
 npm run harness -- models deepseek
 ```

@@ -47,6 +47,7 @@ struct LaunchConfiguration: Decodable {
     let dataDir: String
     let port: Int
     let version: String
+    var buildId: String?
     var apiToken: String?
     var smokeDirectory: String?
     var appearanceSmokeVerifyOnly: Bool?
@@ -132,7 +133,7 @@ struct PetTask: Decodable, Equatable {
 struct PetTaskItem: Decodable { let id: String; let objective: String; let status: String }
 struct PetCreated: Decodable { let id: String }
 struct PetOK: Decodable { let ok: Bool }
-struct PetHealth: Decodable { let status: String; let version: String; var capabilities: [String]? }
+struct PetHealth: Decodable { let status: String; let version: String; var buildId: String?; var capabilities: [String]? }
 struct PetEnvironment: Decodable { let enabled: Bool; let agents: Int; let skills: Int; let plugins: Int; let overview: String?; let memory: String? }
 struct PetMemoryCitation: Decodable, Equatable {
     let path: String
@@ -155,11 +156,31 @@ struct PetMemoryFact: Decodable, Identifiable, Equatable {
         switch key { case "general": return "通用"; case "work": return "工作"; case "life": return "个人生活"; default: return "待分类" }
     }
     var sourceLabel: String {
-        let name = evidence.first.map { $0.path.hasPrefix("pi-task:") || $0.path.hasPrefix("user:") ? "你的对话" : ($0.path as NSString).lastPathComponent } ?? "来源"
+        let name = evidence.first.map { $0.path.hasPrefix("pi-task:") ? "你的对话" : $0.path.hasPrefix("user:") ? "你已确认 · " + String($0.path.dropFirst(5)) : ($0.path as NSString).lastPathComponent } ?? "来源"
         return name + " · " + (scope == "project" ? "项目线索" : "全局线索") + (certainty == "inferred" ? " · 待核实" : "")
     }
 }
+struct PetMemoryItem: Decodable, Identifiable {
+    let id: String
+    let agent: String
+    let text: String
+    let project: String?
+    let domain: String?
+    let target: String?
+    let handoff: Bool?
+}
+struct PetMemoryConnection: Decodable {
+    let agent: String
+    let project: String
+    let write: Bool
+    let life: Bool
+    let handoff: Bool
+}
 struct PetMemoryView: Decodable {
+    let pending: [PetMemoryItem]?
+    let handoffs: [PetMemoryItem]?
+    let connections: [PetMemoryConnection]?
+    let archiveOriginals: Bool?
     let enabled: Bool
     let updatedAt: Double?
     let profile: String?
@@ -220,7 +241,8 @@ final class PetAPI {
     }
     func checkHealth() async throws {
         let health: PetHealth = try await request("/health")
-        guard health.status == "ok", health.version == configuration.version, health.capabilities?.contains("ordinary-chat") == true else {
+        guard health.status == "ok", health.version == configuration.version, health.capabilities?.contains("ordinary-chat") == true,
+              configuration.buildId == nil || health.buildId == configuration.buildId else {
             throw PetError.message("后台版本已更新，请关闭旧后台后重新启动桌面伙伴。")
         }
     }
