@@ -106,13 +106,15 @@ test("waiting, pause and reopen do not imply consent or consume the execution ti
   const f = await scriptedFixture(c => {
     if (hasTool(c, "task_prepare")) { preparations++; return call("task_prepare", proposal({ budget: { maxEstimatedCostUsd: .25, maxDurationMs: 20000 } })); }
     return call("task_submit", { summary: "Inspected answer.", artifacts: [], criteria: [{ id: 1, status: "passed", evidence: "已阅读最终答复" }] });
-  }, { maxDurationMs: 80 });
+  // Leave enough time for the bounded preparation run even when other test files
+  // are active; the wait below still exceeds the original preparation window.
+  }, { maxDurationMs: 1500 });
   let reopened: LocalRuntime | undefined;
   try {
     const task = await f.runtime.create("Draft a task.", f.workspace, [], { prepare: true });
     const before = await until(() => f.runtime.status(task.id), s => s.status === "awaiting_confirmation");
     await f.runtime.close();
-    await setTimeout(120);
+    await setTimeout(1650);
     reopened = new LocalRuntime(f.settings, { models: f.models });
     await reopened.recover();
     assert.equal((await reopened.status(task.id)).status, "awaiting_confirmation");
@@ -219,12 +221,38 @@ test("the confirmed fee cap includes preparation spend; only explicit resume gra
     assert.equal(completed.budget.costLimit, .5, "approval sets the total cap, not an extra .5 on top of preparation");
     await reopened.confirm(task.id, 1, brief.briefDigest!);
     assert.deepEqual((await reopened.status(task.id)).budget, completed.budget);
-    await reopened.resume(task.id);
+    await reopened.resume(task.id, { refill: true });
     const replenished = await reopened.status(task.id);
-    assert.equal(replenished.budget.costLimit, .6);
-    assert.ok(replenished.deadlineAt <= Date.now() + 20000);
+    assert.equal(replenished.budget.costLimit, 1, "explicitly adding .5 preserves the unused .4");
+    assert.ok(replenished.deadlineAt >= completed.deadlineAt + 20000);
     await reopened.confirm(task.id, 1, brief.briefDigest!);
-    assert.equal((await reopened.status(task.id)).budget.costLimit, .6);
+    assert.equal((await reopened.status(task.id)).budget.costLimit, 1);
+  } finally { await reopened?.close(); await f.close(); }
+});
+
+test("unknown Pi costs prevent confirming or refilling a capped task", async () => {
+  const f = await scriptedFixture(() => call("task_prepare", proposal({ budget: { maxEstimatedCostUsd: .5, maxDurationMs: 20000 } })));
+  let reopened: LocalRuntime | undefined;
+  try {
+    const task = await f.runtime.create("准备目标说明。", f.workspace, [], { prepare: true });
+    const brief = await until(() => f.runtime.status(task.id), s => s.status === "awaiting_confirmation");
+    await f.runtime.close();
+    const storage = await openNodeSqliteStorage(join(f.directory, "tasks", task.id, "session.sqlite"));
+    const harness = await Harness.open(storage, { models: f.models, registry: createRegistry() }, ctx);
+    try {
+      const root = await harness.root(ctx);
+      await harness.commit(async tx => {
+        const usage = await tx.doc(UsageDoc, root.id);
+        usage.models["local-test/scripted"]!.cost.total = -1;
+      }, ctx);
+    } finally { await harness.close(ctx); }
+    reopened = new LocalRuntime(f.settings, { models: f.models });
+    await reopened.recover();
+    assert.ok((await reopened.status(task.id)).budget.unknownCostBuckets.length);
+    await assert.rejects(reopened.confirm(task.id, 1, brief.briefDigest!), /部分费用无法估算/);
+    await reopened.pause(task.id);
+    await assert.rejects(reopened.resume(task.id), /部分费用无法估算/);
+    await assert.rejects(reopened.resume(task.id, { refill: true }), /部分费用无法估算/);
   } finally { await reopened?.close(); await f.close(); }
 });
 

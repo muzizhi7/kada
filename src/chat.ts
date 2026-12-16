@@ -12,7 +12,7 @@ type Message = TaskStatus["messages"][number];
 export type ChatEvent = { kind: "info" | "answer" | "error"; text: string };
 
 function answerKey(message: Message, text: string): string { return `${message.timestamp}:${text}`; }
-const HELP = `直接输入消息：普通问答直接回复，需要实际交付时再提出任务说明与预算。\n\n/new [消息]       新建对话，原任务继续在后台运行\n/confirm          确认刚展示的任务说明与预算\n/run 目标         已有明确授权，沿用配置预算直接执行\n/tasks            列出最近的对话与任务\n/attach 任务ID    接回已有对话或任务\n/status           查看状态、预算、核验范围和进度\n/pause            暂停当前对话或任务\n/resume           恢复；显式补充一份配置/已确认预算，不代替目标确认\n/cancel           取消当前对话或任务\n/help             显示帮助\n/quit             退出聊天，后台任务继续运行`;
+const HELP = `直接输入消息：普通问答直接回复，需要实际交付时再提出任务说明与预算。\n\n/new [消息]       新建对话，原任务继续在后台运行\n/confirm          确认刚展示的任务说明与预算\n/run 目标         已有明确授权，沿用配置预算直接执行\n/tasks            列出最近的对话与任务\n/attach 任务ID    接回已有对话或任务\n/status           查看状态、预算、核验范围和进度\n/pause            暂停当前对话或任务\n/resume           按剩余预算恢复，不追加预算\n/refill           显式追加一份配置/已确认预算后恢复\n/cancel           取消当前对话或任务\n/help             显示帮助\n/quit             退出聊天，后台任务继续运行`;
 
 /** Conversation selection and delivery are independent of terminal rendering. */
 export class ChatSession {
@@ -69,16 +69,21 @@ export class ChatSession {
         }
         return true;
       }
-      if (["/status", "/pause", "/resume", "/cancel"].includes(command!)) {
+      if (["/status", "/pause", "/resume", "/refill", "/cancel"].includes(command!)) {
         if (!this.taskId) throw new Error("还未选择对话。直接输入消息，或使用 /attach 任务ID。");
         if (command === "/status") {
           const status = await this.client.request<TaskStatus>(`/v1/tasks/${this.taskId}`);
           const goal = status.goal;
           this.info(`${status.interaction === "chat" ? "对话" : "任务"}：${status.id}\n状态：${status.status === "completed" ? "已交付（核验范围见下）" : status.status}\n子 Agent：${status.activeWorkerCount} 个运行 / ${status.workerCount} 个累计\n输出目录：${status.workspace}\n${usageText(status)}${goal ? `\n目标修订：${goal.revision}\n计划${status.planPolicy === "advisory" ? "（辅助进度）" : "（历史交付约束）"}：${goal.plan.filter(s => s.status === "done").length}/${goal.plan.length}\n自动返工：${goal.reworks}${goal.reason ? `\n原因：${goal.reason}` : ""}${goal.question ? `\n待回答：${goal.question}` : ""}` : ""}\n${verificationText(status)}${goal?.brief ? `\n${briefText(status)}${goal.confirmation ? "\n该版本已确认；预算不会因普通消息或重复确认补充。" : ""}` : ""}`);
         } else {
-          await this.client.request(`/v1/tasks/${this.taskId}/${command!.slice(1)}`, "POST", {});
+          if (command === "/refill") {
+            const status = await this.client.request<TaskStatus>(`/v1/tasks/${this.taskId}`);
+            const grant = status.resumeBudget;
+            this.info(`明确追加预算：${grant.maxEstimatedCostUsd === null ? "无费用上限" : `$${grant.maxEstimatedCostUsd}`}，${grant.maxTotalTokens === null ? "无累计 token 上限" : `${grant.maxTotalTokens} token`}，时限 ${grant.maxDurationMs / 60_000} 分钟。`);
+          }
+          await this.client.request(`/v1/tasks/${this.taskId}/${command === "/refill" ? "resume" : command!.slice(1)}`, "POST", command === "/refill" ? { refill: true } : {});
           this.activity = "";
-          this.info(command === "/pause" ? "已暂停。" : command === "/resume" ? "已恢复。" : "已取消；输入 /new 开始新对话。");
+          this.info(command === "/pause" ? "已暂停。" : command === "/resume" ? "已按剩余预算恢复。" : command === "/refill" ? "已追加预算并恢复。" : "已取消；输入 /new 开始新对话。");
         }
         return true;
       }
@@ -154,7 +159,7 @@ export class ChatSession {
     else if (status.status === "waiting_user") this.info(`需要补充信息：${goal?.question ?? goal?.reason}`);
     else if (["blocked", "needs_attention"].includes(status.status)) this.info(`任务已停止自动推进：${goal?.reason}\n可补充要求，或输入 /resume 重试。`);
     else if (status.status === "failed") this.emit({ kind: "error", text: `执行失败：${goal?.reason ?? (status.submission?.status === "unanswered" ? status.submission.reason : "未知原因")}。可以补充要求重试，或输入 /resume。` });
-    else if (status.status === "budget_limited") this.info(`任务预算已耗尽：${goal?.reason ?? "达到时限"}。输入 /resume 可按配置补充一份任务预算后继续。`);
+    else if (status.status === "budget_limited") this.info(`任务预算已耗尽：${goal?.reason ?? "达到时限"}。输入 /refill 可明确追加一份任务预算后继续。`);
   }
 }
 

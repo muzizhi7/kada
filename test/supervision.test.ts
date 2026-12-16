@@ -204,7 +204,8 @@ test("token budget is persistent, includes the coordinator and requires explicit
     reopened = new LocalRuntime(f.settings, { models: f.models });
     await reopened.recover();
     assert.equal((await reopened.status(task.id)).status, "budget_limited");
-    await reopened.resume(task.id);
+    await assert.rejects(reopened.resume(task.id), /显式追加/);
+    await reopened.resume(task.id, { refill: true });
     const replenished = await reopened.status(task.id);
     assert.ok(replenished.goal!.tokenLimit > limited.goal!.tokenLimit);
   } finally { await reopened?.close(); await f.close(); }

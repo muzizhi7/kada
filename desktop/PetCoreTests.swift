@@ -12,6 +12,13 @@ import AppKit
         var object = try JSONSerialization.jsonObject(with: fixture) as! [String: Any]
         func decode(_ value: [String: Any]) throws -> PetTask { try JSONDecoder().decode(PetTask.self, from: JSONSerialization.data(withJSONObject: value)) }
         let ready = try decode(object)
+        try expect(!ready.budget.hasUnknownCosts && !ready.budget.cannotCheckCostLimit, "older budget responses remain decodable")
+        var unknownCost = object
+        unknownCost["budget"] = ["estimatedCostUsd": 0.001, "costLimit": 0.25, "unknownCostBuckets": ["model:missing"]]
+        try expect(try decode(unknownCost).budget.cannotCheckCostLimit, "missing cost data disables resuming a capped task")
+        unknownCost["budget"] = ["estimatedCostUsd": 0.001, "costLimit": NSNull(), "unknownCostBuckets": ["model:missing"]]
+        let uncapped = try decode(unknownCost).budget
+        try expect(uncapped.hasUnknownCosts && !uncapped.cannotCheckCostLimit, "missing cost data remains visible without inventing a cost cap")
         let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let bottomPet = CGRect(x: 1248, y: 22, width: 160, height: 146)
         let desiredPanel = CGSize(width: 444, height: 640)
@@ -30,6 +37,19 @@ import AppKit
         try expect(!reducedPanel.intersects(middlePet) && smallDisplay.contains(reducedPanel) && reducedPanel.height > 0, "a small screen keeps the pet unobstructed")
         let status = PetWindowLayout.status(pet: bottomPet, visible: display, desired: CGSize(width: 282, height: 100))
         try expect(status.maxX <= bottomPet.minX && !status.intersects(bottomPet) && display.contains(status), "task status remains beside the desktop pet")
+        let byPet = PetWindowLayout.dragged(pet: bottomPet, panel: above, byTitle: false,
+                                            origin: CGPoint(x: 1100, y: 46), visible: display)
+        try expect(byPet.pet.origin == CGPoint(x: 1100, y: 46) && byPet.panel == above.offsetBy(dx: -148, dy: 24), "bubble follows pet without snapping")
+        let byHeader = PetWindowLayout.dragged(pet: bottomPet, panel: above, byTitle: true,
+                                               origin: CGPoint(x: 700, y: 200), visible: display)
+        try expect(byHeader.panel.origin == CGPoint(x: 700, y: 200) && !byHeader.panel.intersects(byHeader.pet), "title drag stays under the pointer")
+        let second = CGRect(x: -1440, y: -240, width: 1440, height: 900)
+        for byTitle in [false, true] {
+            for corner in [CGPoint(x: -1500, y: -300), CGPoint(x: -10, y: 650)] {
+                let pair = PetWindowLayout.dragged(pet: bottomPet, panel: above, byTitle: byTitle, origin: corner, visible: second)
+                try expect(second.contains(pair.pet) && second.contains(pair.panel) && !pair.pet.intersects(pair.panel), "dragging across screens keeps both windows accessible")
+            }
+        }
         try expect(ready.mode == .confirm, "confirmation state")
         try expect(ready.confirmation?["revision"] as? Int == 2, "exact displayed revision")
         try expect(ready.confirmation?["digest"] as? String == String(repeating: "a", count: 64), "exact displayed digest")

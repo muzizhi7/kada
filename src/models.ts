@@ -1,9 +1,9 @@
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, type Models, type TranscriptContext } from "@earendil-works/pi-ai";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall, type CredentialStore, type Models, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import type { ModelRef } from "./config.js";
 
-export function cloudModels(): Models { return builtinModels(); }
+export function cloudModels(credentials?: CredentialStore): Models { return builtinModels({ credentials }); }
 export function validateModel(models: Models, ref: ModelRef | undefined): ModelRef {
   if (!ref) throw new Error("No model configured. Set MODEL_PROVIDER and MODEL_ID, or create harness.config.json. Use the models command to list providers and model IDs.");
   if (!models.getModel(ref.provider, ref.modelId)) throw new Error(`Unknown model ${ref.provider}/${ref.modelId}. Use the models command to list the installed Pi catalog.`);

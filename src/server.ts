@@ -8,7 +8,7 @@ import { ComputerBridge } from "./computer.js";
 import { VERSION } from "./version.js";
 import { BUILD_ID } from "./build-info.js";
 import { LocalRuntime, type RuntimeOptions } from "./runtime.js";
-import { cloudModels } from "./models.js";
+import { Portrait } from "./portrait.js";
 import { errorText } from "./util.js";
 import { taskView } from "./task-view.js";
 
@@ -28,6 +28,8 @@ async function body(request: IncomingMessage): Promise<Record<string, unknown>> 
 export async function serve(config: Config, options?: RuntimeOptions) {
   await mkdir(config.dataDir, { recursive: true, mode: 0o700 });
   const release = await lockfile.lock(config.dataDir, { stale: 5000, update: 1000, retries: { retries: 6, minTimeout: 1000, maxTimeout: 1000 } });
+  config = { ...config };
+  const portrait = new Portrait(config, options?.models);
   const computer = new ComputerBridge();
   let runtime: LocalRuntime | undefined;
   let token: string;
@@ -48,11 +50,19 @@ export async function serve(config: Config, options?: RuntimeOptions) {
     try {
       if (!ready || !runtime) return send(503, { error: "Runtime is starting" });
       const url = new URL(req.url ?? "/", `http://127.0.0.1:${config.port}`);
-      if (url.pathname === "/health" && req.method === "GET") return send(200, { status: "ok", version: VERSION, buildId: BUILD_ID, capabilities: ["ordinary-chat", "work-memory-view"] });
+      if (url.pathname === "/health" && req.method === "GET") return send(200, { status: "ok", version: VERSION, buildId: BUILD_ID, capabilities: ["ordinary-chat", "work-memory-view", "memory-portrait"] });
       const supplied = Buffer.from(req.headers.authorization?.replace(/^Bearer /, "") ?? "");
       const expected = Buffer.from(token);
       if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return send(401, { error: "Unauthorized" });
       if (req.headers.origin && req.headers.origin !== `http://127.0.0.1:${config.port}`) return send(403, { error: "Cross-origin requests are not allowed" });
+      if (url.pathname === "/v1/portrait" && req.method === "GET") return send(200, portrait.status());
+      if (url.pathname === "/v1/portrait" && req.method === "POST") {
+        try { return send(200, await portrait.action(runtime.discovery, await body(req))); }
+        catch (e) {
+          // Never echo a request body, provider response or validation details containing a key.
+          return send(400, { error: e instanceof Error && /^[\u4e00-\u9fff]/.test(e.message) ? e.message : "操作未完成，请检查所选内容后重试" });
+        }
+      }
       if (url.pathname === "/v1/environment" && req.method === "GET") return send(200, await runtime.localSetup());
       if (url.pathname === "/v1/environment/memory" && req.method === "GET") return send(200, await runtime.localMemory());
       if (url.pathname === "/v1/environment/memory" && req.method === "POST") return send(200, await runtime.manageMemory(await body(req)));
@@ -75,7 +85,9 @@ export async function serve(config: Config, options?: RuntimeOptions) {
       const input = await body(req);
       switch (match[2]) {
         case "pause": await runtime.pause(id); break;
-        case "resume": await runtime.resume(id); break;
+        case "resume":
+          if (input.refill !== undefined && typeof input.refill !== "boolean") throw new Error("refill must be a boolean");
+          await runtime.resume(id, { refill: input.refill === true }); break;
         case "cancel": await runtime.cancel(id); break;
         case "confirm":
           if (!Number.isSafeInteger(input.revision) || typeof input.digest !== "string") throw new Error("Confirm requires the displayed brief revision and digest");
@@ -89,11 +101,12 @@ export async function serve(config: Config, options?: RuntimeOptions) {
     } catch (error) { send((error as NodeJS.ErrnoException).code === "ENOENT" ? 404 : 400, { error: errorText(error) }); }
   });
   try {
+    await portrait.initialize();
     const extensions = config.computer ? [await computer.connect(config.computer)] : [];
-    runtime = new LocalRuntime(config, { ...options, models: options?.models ?? cloudModels(), extensions: [...extensions, ...(options?.extensions ?? [])], computer: config.computer ? computer : options?.computer });
+    runtime = new LocalRuntime(config, { ...options, models: portrait.models, extensions: [...extensions, ...(options?.extensions ?? [])], computer: config.computer ? computer : options?.computer });
     await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(config.port, "127.0.0.1", resolve); });
     await runtime.recover();
-    await runtime.localSetup();
+    await runtime.localSetup(true);
     ready = true;
   } catch (error) {
     server.close();
@@ -109,6 +122,7 @@ export async function serve(config: Config, options?: RuntimeOptions) {
       if (closing) return;
       closing = true;
       ready = false;
+      portrait.close();
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
       try { await runtime!.close(); await computer.close(); } finally { await release(); }

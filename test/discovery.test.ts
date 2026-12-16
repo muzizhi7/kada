@@ -158,7 +158,7 @@ test('a newly confirmed task discovers another Agent Skill, reads it natively an
   }finally{await reopened?.close();await f.close();await home.close();}
 });
 
-test('startup discovery works with no model and authenticated refresh is separate from task execution',async()=>{
+test('consent gates startup discovery and works with no model and authenticated refresh is separate from task execution',async()=>{
   const f=await populated();const model=await scriptedFixture(()=>{throw new Error('Discovery must not call a model');});
   await writeFile(join(f.home,'USER.md'),'偏好中文，交付时保留原始来源。');
   const socket=createServer();await new Promise<void>(r=>socket.listen(0,'127.0.0.1',r));const port=(socket.address()as any).port;await new Promise<void>(r=>socket.close(()=>r()));
@@ -167,6 +167,14 @@ test('startup discovery works with no model and authenticated refresh is separat
     const token=(await readFile(join(model.directory,'token'),'utf8')).trim(),headers={Authorization:`Bearer ${token}`};
     assert.equal((await fetch(`http://127.0.0.1:${port}/v1/environment`)).status,401);
     assert.equal((await fetch(`http://127.0.0.1:${port}/v1/environment/memory`)).status,401);
+    const urlPortrait = "http://127.0.0.1:" + port + "/v1/portrait";
+    assert.equal((await fetch(urlPortrait)).status, 401);
+    const action = (action: string) => fetch(urlPortrait, { method: "POST", headers, body: JSON.stringify({ action }) });
+    assert.equal((await server.runtime.localSetup(true)).enabled, false);
+    assert.equal((await action("skip")).status, 200);
+    assert.equal((await server.runtime.localMemory()).enabled, false);
+    await assert.rejects(stat(join(model.directory, "local-context", "inventory.json")), {code: "ENOENT"});
+    assert.equal((await action("allow")).status, 200);
     const first=await(await fetch(`http://127.0.0.1:${port}/v1/environment`,{headers})).json()as any;assert(first.agents>0);assert(first.skills>0);
     const memory=await(await fetch(`http://127.0.0.1:${port}/v1/environment/memory`,{headers})).json()as any;
     assert.equal(memory.enabled,true);assert(memory.facts.some((x:any)=>x.text.includes('偏好中文')&&x.evidence.some((e:any)=>e.quote.includes('保留原始来源'))));

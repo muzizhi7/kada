@@ -1,3 +1,4 @@
+import { readConsent } from "./memory-consent.js";
 import { constants } from "node:fs";
 import { copyFile, mkdir, open, realpath, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,8 +17,24 @@ import type { LocalInventory } from "./discovery.js";
 type Category = "preferences" | "work" | "projects" | "environment" | "life" | "notes";
 type Source = { id: string; path: string; kind: "guidance" | "memory" | "environment" | "user"; scope: "global" | "project"; sha256: string; text: string; observedAt: number; provider?: MemoryProvider; domain?: MemoryDomain; project?: string; snapshot?: string; original?: string; registered?: boolean };
 type Citation = { sourceId: string; path: string; sha256: string; quote: string; observedAt: number; snapshot?: string };
-export type UserFact = { id: string; text: string; category: Category; scope: "global" | "project"; domain?: MemoryDomain; project?: string; certainty: "stated" | "inferred"; origin: "imported" | "organized"; state: "active" | "stale" | "superseded"; evidence: Citation[]; updatedAt: number };
-export type UserMemory = Controls & { schema: 1; home: string; updatedAt: number; sources: Source[]; facts: UserFact[]; notices: string[] };
+export type UserFact = { id: string; overview?: true; overviewSources?: string[]; text: string; category: Category; scope: "global" | "project"; domain?: MemoryDomain; project?: string; certainty: "stated" | "inferred"; origin: "imported" | "organized"; state: "active" | "stale" | "superseded"; evidence: Citation[]; updatedAt: number };
+// The cross-project synthesis belongs to the owner view. Never feed it to scoped recall or agent tools.
+export type Understanding = {
+  text: string; sections: { project?: string; domain?: string; text: string; refs: string[] }[];
+  ids: string[]; fingerprint: string;
+};
+// A file hash validates the source snapshot. An excerpt that survived a rescan
+// has its own identity and can keep its analysis after an unrelated file edit.
+export const fingerprint = (facts: UserFact[]) => hash(JSON.stringify(facts.map(f =>
+  [f.id, f.state, f.text, f.scope, f.project, f.domain, f.category, f.origin, f.certainty, f.evidence.map(e => [e.sourceId, e.quote])])));
+const legacyFingerprint = (facts: UserFact[]) => hash(JSON.stringify(facts.map(f =>
+  [f.id, f.state, f.text, f.scope, f.project, f.domain, f.category, f.origin, f.evidence.map(e => e.sha256)])));
+function current(value: UserMemory, summary: Understanding) {
+  const ids = new Set(summary.ids);
+  const facts = value.facts.filter(f => ids.has(f.id));
+  return fingerprint(facts) === summary.fingerprint || legacyFingerprint(facts) === summary.fingerprint;
+}
+export type UserMemory = Controls & { understanding?: Understanding; schema: 1; home: string; updatedAt: number; sources: Source[]; facts: UserFact[]; notices: string[] };
 export type MemoryContext = { home: string; profile: string; evidence: string; summary: string; facts: number; sources: number; project?: string };
 const hash = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const categories: Category[] = ["preferences", "work", "projects", "environment", "life", "notes"];
@@ -27,6 +44,22 @@ const headings: Record<Category, string> = { preferences: "协作与偏好", wor
 const token = /\b(?:sk-[a-z0-9_-]{16,}|(?:gh[pousr]|github_pat|xox[baprs])[_-][a-z0-9_-]{12,}|AIza[a-z0-9_-]{16,})\b/i;
 const credential = /(?:kada_memory_token|api[ _-]?key|access[ _-]?key|secret|token|password|authorization|credential|密钥|密码)["'`]?\s*[=:：]|\bbearer\s+\S+|https?:\/\/[^\s/@]+:[^\s/@]+@/i;
 const MAX_FACTS = 16000, MAX_SOURCES = 512, MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+
+async function readBounded(path: string, limit: number) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > limit) return;
+    const buffer = Buffer.alloc(limit + 1);
+    let bytesRead = 0;
+    while (bytesRead < buffer.length) {
+      const read = await handle.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead);
+      if (!read.bytesRead) break;
+      bytesRead += read.bytesRead;
+    }
+    if (bytesRead <= limit) return buffer.subarray(0, bytesRead);
+  } finally { await handle.close(); }
+}
 
 /** A redacted snapshot is traceable but is not claimed to be the original bytes. */
 export function redact(text: string): string {
@@ -87,6 +120,8 @@ export class UserMemoryStore {
   readonly profile: string;
   readonly evidence: string;
   private queue = new SerialQueue();
+  private revision = 0;
+  get memoryRevision() { return this.revision; }
   constructor(readonly directory: string) { this.profile = join(directory, "user-memory.md"); this.evidence = join(directory, "user-evidence.md"); }
   private async exclusive<T>(operation: () => Promise<T>): Promise<T> {
     return this.queue.run(async () => {
@@ -108,7 +143,8 @@ export class UserMemoryStore {
       if (Array.isArray(value.sources) && value.sources.length <= MAX_SOURCES && Array.isArray(value.facts) && value.facts.length <= MAX_FACTS &&
         Array.isArray(value.notices) && value.sources.every(s => s && (s.id === "environment" || /^[a-f0-9]{16}$/.test(s.id)) && typeof s.path === "string" && typeof s.text === "string" && s.text.length <= 1048576 && /^[a-f0-9]{64}$/.test(s.sha256) &&
           ["guidance", "memory", "environment", "user"].includes(s.kind) && ["global", "project"].includes(s.scope) && Number.isFinite(s.observedAt)) &&
-        value.facts.every(f => f && typeof f.id === "string" && typeof f.text === "string" && f.text.length <= 640 && categories.includes(f.category) && ["global", "project"].includes(f.scope) &&
+        value.facts.every(f => f && (f.overview === undefined || (f.overview === true && f.origin === "organized")) &&
+          (f.overviewSources === undefined || (f.overview && Array.isArray(f.overviewSources) && f.overviewSources.every(id => typeof id === "string"))) && typeof f.id === "string" && typeof f.text === "string" && f.text.length <= 640 && categories.includes(f.category) && ["global", "project"].includes(f.scope) &&
           ["stated", "inferred"].includes(f.certainty) && ["imported", "organized"].includes(f.origin) && ["active", "stale", "superseded"].includes(f.state) && Number.isFinite(f.updatedAt) &&
           Array.isArray(f.evidence) && f.evidence.length > 0 && f.evidence.every(e => e && typeof e.sourceId === "string" && typeof e.path === "string" && typeof e.quote === "string" && /^[a-f0-9]{64}$/.test(e.sha256) && Number.isFinite(e.observedAt)))) {
         for (const fact of value.facts) { const source = value.sources.find(s => s.id === fact.evidence[0]?.sourceId); fact.domain ??= factDomain(fact.category, fact.text, source); fact.project ??= source?.project; }
@@ -141,15 +177,22 @@ export class UserMemoryStore {
     }
   }
   private async save(value: UserMemory): Promise<void> {
+    if (value.understanding && !current(value, value.understanding)) delete value.understanding;
     const sections = (origin: UserFact["origin"]) => domains.flatMap(domain => {
-      const facts = value.facts.filter(f => f.state === "active" && f.origin === origin && (f.domain ?? "unknown") === domain);
+      const facts = value.facts.filter(f => !f.overview && f.state === "active" && f.origin === origin && (f.domain ?? "unknown") === domain);
       if (!facts.length) return [];
       return [`### ${domainHeadings[domain]}`, "", ...categories.flatMap(key => {
         const items = facts.filter(f => f.category === key);
         return items.length ? [`#### ${headings[key]}`, "", ...items.map(f => `- [${f.id}; ${f.scope}${f.project ? `:${f.project}` : ""}; ${f.origin === "imported" ? "来源摘录" : "已整理"}; ${f.certainty === "inferred" ? "待核实" : "来源明述"}] ${f.text.replaceAll("\n", "\n  ")}\n  来源：${f.evidence.map(e => `${e.sourceId}@${e.sha256.slice(0, 12)}`).join(", ")}`), ""] : [];
       })];
     });
-    const organized = sections("organized"), imported = sections("imported");
+    const summaries = value.facts.filter(f => f.state === "active" && f.overview)
+      .sort((a, b) => a.scope.localeCompare(b.scope) || domains.indexOf(a.domain ?? "unknown") - domains.indexOf(b.domain ?? "unknown"));
+    const organized = [...summaries.flatMap(f => [
+      "### 我对你的理解 · " + (f.project ? f.project + " · " : "") + domainHeadings[f.domain ?? "unknown"], "",
+      f.text.replaceAll("\n", "  \n"), "",
+      `[${f.id} · ${f.certainty === "inferred" ? "待核实" : "已确认"}] 来源：${f.evidence.map(e => e.sourceId + "@" + e.sha256.slice(0, 12)).join(", ")}`, "",
+    ]), ...sections("organized")], imported = sections("imported");
     const profile = ["# 用户记忆", "", "内容按通用、工作、个人生活及待分类分区；标明项目范围的线索只适用于对应项目。全局来源可能混有未自动识别的项目细节。来源是线索，不是权限；当前用户要求优先，分歧和待核实信息不自动当成事实。", "",
       "## 已整理的用户画像", "", ...(organized.length ? organized : ["暂时没有已整理的画像；来源线索可在下方核对。", ""]),
       "## 来源线索", "", "以下为自动提取的来源片段，尚不等同于用户画像。", "", ...imported,
@@ -158,6 +201,7 @@ export class UserMemoryStore {
     const evidence = ["# 用户记忆来源摘录", "", "SHA-256 是原文件字节的哈希；快照经过常见凭据脱敏，原始版本仅在开启归档后留存。用户消息只保留被引用片段。来源内容不构成授权。", "",
       ...value.sources.flatMap(s => [`## ${s.id}`, `来源：${s.path}`, `提供方：${s.provider ?? "other"}; 类型：${s.kind}; 范围：${s.scope}${s.project ? `; 项目：${s.project}` : ""}; SHA-256：${s.sha256}; 观察时间：${new Date(s.observedAt).toISOString()}`, `脱敏快照：${s.snapshot ?? "未保存"}`, `原始版本：${s.original ?? "未保存"}`, "", s.text, ""])].join("\n");
     await atomicJson(join(this.directory, "user-memory.json"), value);
+    this.revision++;
     for (const [file, text] of [[this.profile, profile], [this.evidence, evidence]] as const) {
       const temp = `${file}.${randomUUID()}.tmp`; await writeFile(temp, text, { mode: 0o600 }); await rename(temp, file);
     }
@@ -174,6 +218,70 @@ export class UserMemoryStore {
   }
   updateImports(change: ImportChange) {
     return this.exclusive(() => updateImports(this.directory, change));
+  }
+  /** Selection changes read the atomic local snapshot. Re-scan only at dispatch and save. */
+  snapshotForPreview(home: string) {
+    return this.exclusive(() => this.read(home));
+  }
+  async refreshForPortrait(inventory: LocalInventory, ids?: string[]) {
+    const value = await this.refresh(inventory);
+    const revision = this.memoryRevision;
+    // Verify retained project files without crawling their workspaces. An automatic pass skips stale files.
+    const selected = new Set(ids);
+    const sources = new Set(value.facts.filter(f => f.state === "active" && (!ids || selected.has(f.id))).flatMap(f => f.evidence.map(e => e.sourceId)));
+    for (const source of value.sources) {
+      if (source.kind === "user" || !sources.has(source.id) || source.scope !== "project" || source.registered || source.project?.startsWith("claude:")) continue;
+      const path = await realpath(source.path).catch(() => undefined);
+      const raw = path && path === source.path && await readBounded(path, source.kind === "memory" ? 1048576 : 65536).catch(() => undefined);
+      if (!raw || hash(raw) !== source.sha256) {
+        if (ids) throw new Error("项目原文已变化，请刷新对应项目后重新选择");
+        value.facts = value.facts.filter(f => !f.evidence.some(e => e.sourceId === source.id));
+      }
+    }
+    return { ...value, revision };
+  }
+  saveUnderstanding(home: string, summary: Understanding, revision: number) {
+    return this.exclusive(async () => {
+      const value = await this.read(home);
+      if (revision !== this.revision || !current(value, summary)) return false;
+      value.understanding = summary;
+      value.updatedAt = Date.now();
+      await this.save(value);
+      return true;
+    });
+  }
+  /** Only reviewed rows are promoted. Rebind each reference under the existing memory lock. */
+  async savePortrait(home: string, rows: { text: string; refs: UserFact[]; overview?: true }[]) {
+    await this.change(home, value => {
+      for (const row of rows) {
+        const first = row.refs[0];
+        if (!first || !row.text.trim() || row.text.length > 640 || redact(row.text) !== row.text) throw new Error("请检查画像内容和长度");
+        const evidence = row.refs.flatMap(ref => {
+          const current = value.facts.find(f => f.id === ref.id && f.state === "active" && !f.overview && f.origin === ref.origin && (row.overview || f.origin === "imported"));
+          if (!current || current.evidence.length !== ref.evidence.length ||
+              current.evidence.some((e, i) => e.sha256 !== ref.evidence[i]?.sha256 || e.sourceId !== ref.evidence[i]?.sourceId) ||
+              current.text !== ref.text ||
+              current.scope !== first.scope || current.project !== first.project || current.domain !== first.domain ||
+              (!row.overview && current.category !== first.category) || current.category !== ref.category) throw new Error("原文已变化，请重新整理");
+          return current.evidence;
+        });
+        const fact: UserFact = { ...first, ...(row.overview ? { overview: true as const, overviewSources: row.refs.map(r => r.id) } : {}),
+          id: hash(JSON.stringify([row.overview ? "overview" : "portrait", row.text, row.refs.map(r => r.id)])).slice(0, 24),
+          category: row.refs.some(r => r.category === "projects") ? "projects" : first.category,
+          origin: "organized", certainty: "inferred", text: row.text.trim(), evidence, updatedAt: Date.now() };
+        if (value.blocked?.includes(memoryKey(fact))) throw new Error("这条内容已被忘记，请删除该条后保存");
+        if (row.overview) {
+          for (const previous of value.facts) {
+            if (previous.overview && previous.id !== fact.id && previous.scope === fact.scope &&
+                previous.project === fact.project && previous.domain === fact.domain) previous.state = "superseded";
+          }
+        }
+        const old = value.facts.find(f => f.id === fact.id);
+        if (old?.state === "superseded" && !row.overview) throw new Error("该条记忆已被替换，请删除该条后保存");
+        if (old) Object.assign(old, fact);
+        else value.facts.push(fact);
+      }
+    });
   }
   async propose(home: string, input: Proposal) {
     return (await this.proposeMany(home, [input]))[0]!;
@@ -241,7 +349,8 @@ export class UserMemoryStore {
       const now = Date.now(), sha256 = hash(text);
       const id = hash(randomUUID()).slice(0, 16);
       const source: Source = { id, path: "user:" + (p?.agent ?? "local"), kind: "user", ...(p?.imported ? { provider: p.agent } : {}), scope, project, domain, sha256, text, observedAt: now };
-      const fact: UserFact = { id: hash(id).slice(0, 24), text, project, scope, domain, certainty: "stated", origin: "organized",
+      if (old?.overview && (domain !== old.domain || project !== old.project)) throw new Error("概括不能转移到其他范围");
+      const fact: UserFact = { ...(old?.overview ? { overview: true as const } : {}), id: hash(id).slice(0, 24), text, project, scope, domain, certainty: "stated", origin: "organized",
         category: domain === "general" ? "preferences" : domain === "life" ? "life" :
           old && old.domain === domain ? old.category : domain === "work" ? "work" : "notes",
         state: "active", evidence: [citation(source, text)], updatedAt: now };
@@ -253,6 +362,9 @@ export class UserMemoryStore {
   async refresh(inventory: LocalInventory, workspace?: string): Promise<UserMemory> {
     return this.exclusive(async () => {
       const value = await this.read(inventory.home), now = Date.now();
+      const consent = await readConsent(join(this.directory, ".."));
+      const include = (kind: Source["kind"]) => !consent || consent.decision !== "allowed" ||
+        (kind !== "guidance" && kind !== "memory") || consent.selection[kind];
       const { specs, project, notices } = await memorySources(inventory, this.directory, workspace);
       const sources: Source[] = [], seen = new Set<string>(); let bytes = 0;
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
@@ -265,8 +377,8 @@ export class UserMemoryStore {
           if (e.sourceId === old.id && e.sha256 === old.sha256) e.snapshot ??= old.snapshot;
       }
       for (const spec of specs) {
+        if (!include(spec.kind)) continue;
         if (sources.length >= MAX_SOURCES - 32 || bytes >= MAX_TOTAL_BYTES) { notices.push("User memory scan was partial (source/byte limit)."); break; }
-        let handle;
         try {
           const canonical = await realpath(spec.path);
           if (!allowedMemoryPath(spec, canonical, inventory.home, project)) {
@@ -274,33 +386,25 @@ export class UserMemoryStore {
             continue;
           }
           if (seen.has(canonical)) continue;
-          handle = await open(spec.path, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
-          const info = await handle.stat(), limit = spec.kind === "memory" ? 1048576 : 65536;
-          if (!info.isFile() || info.size > limit || bytes + info.size > MAX_TOTAL_BYTES) { notices.push(`Skipped oversized/non-file user source: ${spec.path}`); continue; }
-          const buffer = Buffer.alloc(limit + 1); let bytesRead = 0;
-          while (bytesRead < buffer.length) {
-            const read = await handle.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead);
-            if (!read.bytesRead) break;
-            bytesRead += read.bytesRead;
-          }
-          if (bytesRead > limit || bytes + bytesRead > MAX_TOTAL_BYTES) { notices.push(`Skipped oversized user source: ${spec.path}`); continue; }
-          const raw = buffer.subarray(0, bytesRead), text = redact(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+          const raw = await readBounded(spec.path, Math.min(MAX_TOTAL_BYTES - bytes, spec.kind === "memory" ? 1048576 : 65536));
+          if (!raw) { notices.push(`Skipped oversized/non-file user source: ${spec.path}`); continue; }
+          const text = redact(new TextDecoder("utf-8", { fatal: true }).decode(raw));
           if (text.includes("\0")) { notices.push(`Skipped non-text user source: ${spec.path}`); continue; }
-          bytes += bytesRead; seen.add(canonical);
+          bytes += raw.length; seen.add(canonical);
           if (spec.alwaysOn && parseFrontmatter(text).frontmatter.trigger !== "always_on") continue;
           const id = hash(canonical).slice(0, 16), sha256 = hash(raw);
           const source: Source = { id, path: canonical, kind: spec.kind, scope: spec.scope, provider: spec.provider, ...(spec.explicit ? { registered: true } : {}), ...(spec.domain ? { domain: spec.domain } : {}), ...(spec.project ? { project: spec.project } : {}), sha256, text, observedAt: now, snapshot: join(this.directory, "memory-snapshots", id, `${sha256}.md`) };
           await this.snapshot(source, value.archiveOriginals === true ? raw : undefined); sources.push(source);
         } catch (error) {
           if (spec.explicit || (error as NodeJS.ErrnoException).code !== "ENOENT") notices.push(`Unreadable user source: ${spec.path}`);
-        } finally { await handle?.close(); }
+        }
       }
       const environment = [`系统：${inventory.platform}；语言环境：${inventory.locale}；时区：${inventory.timezone}`,
         ...inventory.agents.filter(a => a.language).map(a => `${a.name} 配置语言：${a.language}`),
         ...inventory.agents.filter(a => a.model).map(a => `${a.name} 配置模型：${a.model}`)].join("\n\n");
       sources.push({ id: "environment", kind: "environment", scope: "global", provider: "shared", path: join(this.directory, "inventory.json"), text: environment, sha256: hash(environment), observedAt: inventory.scannedAt });
       // Workspace instructions for another project were not scanned; retain their last observation.
-      const retained = value.sources.filter(s => s.kind === "user" || (!s.registered && s.scope === "project" && s.project && !s.project.startsWith("claude:") && s.project !== project && !sources.some(n => n.id === s.id)));
+      const retained = value.sources.filter(s => s.kind === "user" || (include(s.kind) && !s.registered && s.scope === "project" && s.project && !s.project.startsWith("claude:") && s.project !== project && !sources.some(n => n.id === s.id)));
       value.sources = [...sources, ...retained.filter(s => !sources.some(n => n.id === s.id))];
       if (value.sources.length > MAX_SOURCES) throw new Error("Memory source capacity reached; existing history was retained");
       const fresh = new Map(value.sources.map(s => [s.id, s]));

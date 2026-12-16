@@ -38,7 +38,14 @@ export function replaceGroup(value: UserMemory, old: UserFact) {
   const key = memoryKey(old);
   const blocked = value.blocked ??= [];
   if (!blocked.includes(key)) blocked.push(key);
-  for (const fact of value.facts) if (memoryKey(fact) === key) fact.state = "superseded";
+  const removed = new Set<string>();
+  for (const fact of value.facts) if (memoryKey(fact) === key) {
+    fact.state = "superseded";
+    removed.add(fact.id);
+  }
+  for (const fact of value.facts) {
+    if (fact.overviewSources?.some(id => removed.has(id))) fact.state = "superseded";
+  }
 }
 export function explicit(f: UserFact) {
   return f.evidence.some(e => /^(user:|pi-task:)/.test(e.path));

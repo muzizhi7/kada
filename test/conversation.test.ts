@@ -151,7 +151,8 @@ test("conversation budgets survive recovery and refill only on explicit resume w
     assert.equal((await reopened.status(task.id)).status, "budget_limited");
     await assert.rejects(reopened.followUp(task.id, "继续聊"), /resume it first/);
     assert.equal(requests, 1);
-    await reopened.resume(task.id);
+    await assert.rejects(reopened.resume(task.id), /显式追加/);
+    await reopened.resume(task.id, { refill: true });
     const resumed = await reopened.status(task.id);
     assert.equal(resumed.budget.tokenLimit, limited.budget.totalTokens + 1);
     await reopened.followUp(task.id, "继续聊");

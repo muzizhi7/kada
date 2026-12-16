@@ -20,7 +20,11 @@ Kada runs locally and calls the cloud model you configure. Local storage does no
 
 ## 本机发现
 
-首次发现默认开启。主分支的 2026-11-03 增量会扫描约定位置的 Agent 配置、Skills、插件/MCP 元数据和少量白名单偏好，并自动读取约定的用户指导、USER.md 和已有 Agent 记忆，形成带来源的本地工作记忆；已发布 v0.8.0-alpha.1 仍只发现元数据。
+当前源码的后台在你选择“开始了解我”后才自动发现本机材料。按选择读取已知位置的指导规则和记忆文件，同时发现 Agent、Skills 和插件元数据。跳过会保留已有资料和 MCP 授权。显式运行命令行发现或读取记忆仍可访问本机来源。选择记录保存在数据目录的 `memory-consent.json`。
+
+桌面模型连接测试只发送 `Reply OK`，成功后将所选模型与各供应商的 API Key 保存在数据目录下的 `desktop-model.json`。这是权限为 `0600` 的明文文件，同一用户运行的程序和工具可能读取。请勿将数据目录放在同步或共享目录中。更换供应商会保留旧供应商的密钥，以支持旧任务。不会改写 `.env`。
+
+点击“开始了解我”后，Kada 会将所有符合条件的记忆和规则分批发送给已配置的模型，并发送整理所需的中间摘要，不再单独确认范围。内容可能含个人信息和项目资料。没有模型时先展开配置，点击“连接并开始”并通过测试后自动整理。连接测试和整理都可能产生费用。进度、中间摘要和最终结果保存在本机，同一模型可复用未变化的批次。
 
 启动时不调用模型。新任务获得短概况和最多六项短记忆，按需读取匹配的证据、项目记忆与 Skill 内容；这些相关内容会进入所选供应商的模型上下文。当前任务会话可整理记忆和保存用户明确给出的纠正，费用计入原任务。原文来源不被改写，发现的插件不会执行；常见秘密会省略，但该处理不能保证识别所有秘密格式。扫描不覆盖普通聊天、会话、命令历史或整个硬盘。
 
@@ -41,4 +45,4 @@ Kada runs locally and calls the cloud model you configure. Local storage does no
 
 ## English summary
 
-Task context and tool-read material can be sent to the configured cloud provider. Web integrations send queries/URLs to their configured service. Local discovery is on by default and can be disabled. The main branch also reads bounded, known user guidance and Agent memory files; short source-bound memories enter new tasks, and the existing Pi session can organize them. Startup makes no model call. Plugins are not executed by discovery. Task storage stays local, but shell tools have the OS user's permissions and are not sandboxed. Do not post raw sessions, .env, local API tokens or private task files in public issues.
+Task context and tool-read material can be sent to the configured cloud provider. Web integrations send queries/URLs to their configured service. Automatic daemon discovery requires opt-in. Explicit CLI reads and existing MCP grants are independent. The desktop connection test sends only a fixed prompt. Keys are stored in plaintext in desktop-model.json (0600). Keep the data directory out of shared or synced folders. Starting the profile sends all eligible memories and rules in batches, including personal and project material, followed by intermediate summaries as needed. There is no separate scope confirmation. If you need to configure a model, analysis starts once the connection test succeeds. Both steps may incur charges. Progress, summaries and the profile are saved locally. The same model can reuse unchanged batches. The main branch also reads bounded, known user guidance and Agent memory files; short source-bound memories enter new tasks, and the existing Pi session can organize them. Startup makes no model call. Plugins are not executed by discovery. Task storage stays local, but shell tools have the OS user's permissions and are not sandboxed. Do not post raw sessions, .env, local API tokens or private task files in public issues.

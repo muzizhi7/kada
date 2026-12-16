@@ -98,7 +98,9 @@ test("a real cost limit persists across restart and only explicit resume grants 
     await reopened.recover();
     assert.equal((await reopened.status(task.id)).status, "budget_limited");
     assert.equal((await reopened.status(task.id)).budget.costLimit, 0.0005);
-    await reopened.resume(task.id);
+    await assert.rejects(reopened.resume(task.id), /显式追加/);
+    assert.equal((await reopened.status(task.id)).budget.costLimit, 0.0005);
+    await reopened.resume(task.id, { refill: true });
     const status = await until(() => reopened!.status(task.id), s => s.status === "completed");
     assert.equal(status.budget.costLimit, 0.00125);
     assert.equal(status.goal?.epoch, 2);

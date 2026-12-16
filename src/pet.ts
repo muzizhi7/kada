@@ -21,7 +21,7 @@ export async function buildPet(dataDir: string) {
   if (process.platform !== "darwin") throw new Error("桌面小伙伴首版支持 macOS 13 及以上；其他平台可继续使用 npm run chat。");
   const app = join(dataDir, "desktop", "Local Pi Pet.app");
   const contents = join(app, "Contents"), executable = join(contents, "MacOS", "LocalPiPet");
-  const sources = ["PetCore.swift", "PetAppearance.swift", "PetInput.swift", "PetHandoff.swift", "PetApp.swift"].map(name => join(desktop, name));
+  const sources = ["PetCore.swift", "PetAppearance.swift", "PetInput.swift", "PetHandoff.swift", "PetPortrait.swift", "PetApp.swift"].map(name => join(desktop, name));
   const identity = `local.piharness.pet.${createHash("sha256").update(resolve(dataDir)).digest("hex").slice(0, 12)}`;
   await mkdir(dirname(executable), { recursive: true, mode: 0o700 });
   const signature = createHash("sha256").update(VERSION);
@@ -51,11 +51,11 @@ export async function buildPet(dataDir: string) {
   return { app, executable, identity };
 }
 
-export async function launchPet(config: Config, configFile?: string) {
+export async function launchPet(config: Config, configFile?: string, skipEnv = false) {
   const built = await buildPet(config.dataDir);
   // This entry point does not opt into a computer-use driver.
   if (config.computer) throw new Error("桌面入口当前只连接终端任务，请先关闭 computer 配置；不会安装或启动电脑驱动。");
-  await ensureDaemon(config, configFile);
+  await ensureDaemon(config, configFile, skipEnv);
   // A standalone macOS app should not read project files just to connect to localhost.
   const support = join(homedir(), "Library", "Application Support", "Local Pi Pet", built.identity);
   await mkdir(support, { recursive: true, mode: 0o700 });
@@ -68,10 +68,12 @@ export async function launchPet(config: Config, configFile?: string) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    try { loadEnvFile(".env"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    const args = parseArgs({ options: { config: { type: "string" }, build: { type: "boolean" } } });
+    const args = parseArgs({ options: { "no-env-file": { type: "boolean" }, config: { type: "string" }, build: { type: "boolean" } } });
+    if (!args.values["no-env-file"]) {
+      try { loadEnvFile(".env"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
     const config = await loadConfig(args.values.config);
     if (args.values.build) console.log((await buildPet(config.dataDir)).app);
-    else await launchPet(config, args.values.config);
+    else await launchPet(config, args.values.config, args.values["no-env-file"]);
   } catch (error) { console.error(errorText(error)); process.exitCode = 1; }
 }

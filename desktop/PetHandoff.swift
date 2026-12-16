@@ -40,10 +40,88 @@ struct PetButton: ButtonStyle {
     }
 }
 
+/// Both windows use screen coordinates, so moving the window cannot change the drag delta.
+class PetDragView: NSView {
+    var drag: ((_ origin: NSPoint, _ pointer: NSPoint, _ finished: Bool) -> Void)?
+    var press: (() -> Void)?
+    private var start: (point: NSPoint, origin: NSPoint)?
+    private var dragging = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        start = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
+        dragging = false
+    }
+    private func track(_ event: NSEvent, finished: Bool) {
+        guard let start, let window else { return }
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        let dx = point.x - start.point.x, dy = point.y - start.point.y
+        if !dragging && hypot(dx, dy) >= 4 { dragging = true }
+        if dragging {
+            drag?(NSPoint(x: start.origin.x + dx, y: start.origin.y + dy), point, finished)
+        } else if finished {
+            press?()
+        }
+    }
+    override func mouseDragged(with event: NSEvent) { track(event, finished: false) }
+    override func mouseUp(with event: NSEvent) {
+        track(event, finished: true)
+        start = nil
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+}
+
+private struct PetTitleHandle: NSViewRepresentable {
+    let drag: (NSPoint, NSPoint, Bool) -> Void
+    func makeNSView(context: Context) -> PetDragView { PetDragView() }
+    func updateNSView(_ view: PetDragView, context: Context) { view.drag = drag }
+}
+
+final class PetCollapseButton: NSButton {
+    var collapse: (() -> Void)?
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+    override var intrinsicContentSize: NSSize { NSSize(width: 44, height: 44) }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func mouseDown(with event: NSEvent) { highlight(true) }
+    override func mouseDragged(with event: NSEvent) { highlight(mouseInside(event)) }
+    override func mouseUp(with event: NSEvent) {
+        highlight(false)
+        if isEnabled && mouseInside(event) { sendAction(action, to: target) }
+    }
+    private func mouseInside(_ event: NSEvent) -> Bool {
+        bounds.contains(convert(event.locationInWindow, from: nil))
+    }
+    @objc func performCollapse() { collapse?() }
+}
+
+private struct CollapseControl: NSViewRepresentable {
+    let close: () -> Void
+    func makeNSView(context: Context) -> PetCollapseButton {
+        let button = PetCollapseButton()
+        button.title = ""
+        button.bezelStyle = .regularSquare
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.imageScaling = .scaleNone
+        button.image = NSImage(systemSymbolName: "minus", accessibilityDescription: "收起气泡")
+        button.contentTintColor = Palette.textColor
+        button.toolTip = "收起，当前输入和任务会保留"
+        button.setAccessibilityLabel("收起气泡")
+        button.target = button
+        button.action = #selector(PetCollapseButton.performCollapse)
+        return button
+    }
+    func updateNSView(_ button: PetCollapseButton, context: Context) { button.collapse = close }
+}
+
 struct PetBubble: View {
     @ObservedObject var model: PetModel
     var close: () -> Void
     var menu: () -> Void
+    var drag: (NSPoint, NSPoint, Bool) -> Void = { _, _, _ in }
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var focused = false
     @State private var focusRequest = 0
@@ -58,7 +136,7 @@ struct PetBubble: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if let error = model.error, !model.showingMemory {
+            if let error = model.error, !model.overlay {
                 HStack(alignment: .top, spacing: 10) {
                     Text(error).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -68,15 +146,18 @@ struct PetBubble: View {
                     .padding(.horizontal, 22).padding(.bottom, 14)
             }
             ZStack(alignment: .topLeading) {
-                content.opacity(model.showingMemory ? 0 : 1)
-                    .allowsHitTesting(!model.showingMemory).accessibilityHidden(model.showingMemory)
-                    .disabled(model.showingMemory)
+                content.opacity(model.overlay ? 0 : 1)
+                    .allowsHitTesting(!model.overlay).accessibilityHidden(model.overlay)
+                    .disabled(model.overlay)
                 if model.showingMemory { memoryContent.transition(.opacity) }
+                if let page = model.portraitPage { PortraitPanel(model: model, page: page) }
+
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if model.showProgress { PortraitProgress(model: model) }
         }
         .foregroundColor(Palette.ink).font(.system(size: 14))
         .background(Palette.surface, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Palette.line, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Palette.line, lineWidth: 1).allowsHitTesting(false))
         .compositingGroup()
         .shadow(color: Palette.shadow.opacity(0.07), radius: 15, y: 8)
         .shadow(color: Palette.shadow.opacity(0.05), radius: 3, y: 1)
@@ -84,32 +165,33 @@ struct PetBubble: View {
         .onAppear { entered = true; focusInput() }
         .onChange(of: model.task?.status) { _ in focusInput() }
         .onChange(of: model.editing) { _ in focusInput() }
-        .onChange(of: model.showingMemory) { showing in if !showing { focusInput() } }
+        .onChange(of: model.overlay) { showing in if !showing { focusInput() } }
         .onExitCommand {
             if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.hasMarkedText() { return }
-            if model.showingMemory { model.showingMemory = false }
+            if model.overlay { model.exitOverlay() }
             else if model.resumePrompt { model.resumePrompt = false }
             else if model.editing { model.editing = false }
             else { close() }
         }
     }
     private func focusInput() {
-        if !model.showingMemory && (model.mode == nil || model.mode == .chat || model.mode == .clarify || model.mode == .attention || model.editing) { focusRequest += 1 }
+        if !model.overlay && (model.mode == nil || model.mode == .chat || model.mode == .clarify || model.mode == .attention || model.editing) { focusRequest += 1 }
     }
     private var header: some View {
         HStack(spacing: 8) {
-            if model.showingMemory {
-                Button { model.showingMemory = false } label: { Image(systemName: "arrow.left").frame(width: 28, height: 32) }
+            if model.overlay && (model.portraitPage != .welcome || model.portrait?.decision != "pending") {
+                Button { model.exitOverlay() } label: { Image(systemName: "arrow.left").frame(width: 32, height: 40).contentShape(Rectangle()) }
                     .buttonStyle(.plain).accessibilityLabel("返回当前工作")
             }
-            Text(model.appearance.name).font(.system(size: 15, weight: .medium))
-            Text(model.stateLabel).font(.system(size: 13)).foregroundColor(Palette.muted)
-            Spacer(minLength: 4)
-            Button(action: menu) { Image(systemName: "ellipsis").frame(width: 32, height: 32) }
+            HStack(spacing: 8) {
+                Text(model.appearance.name).font(.system(size: 15, weight: .medium))
+                Text(model.stateLabel).font(.system(size: 13)).foregroundColor(Palette.muted)
+                Spacer(minLength: 4)
+            }.lineLimit(1).frame(height: 56).overlay(PetTitleHandle(drag: drag))
+            Button(action: menu) { Image(systemName: "ellipsis").frame(width: 40, height: 40).contentShape(Rectangle()) }
                 .buttonStyle(.plain).help("最近对话、记忆与设置").accessibilityLabel("更多")
-            Button(action: close) { Image(systemName: "minus").frame(width: 32, height: 32) }
-                .buttonStyle(.plain).help("收起，当前输入和任务会保留").accessibilityLabel("收起气泡")
-        }.foregroundColor(Palette.ink).padding(.horizontal, 22).frame(height: 60)
+            CollapseControl(close: close).frame(width: 44, height: 44)
+        }.foregroundColor(Palette.ink).padding(.leading, 22).padding(.trailing, 12).frame(height: 60)
     }
     @ViewBuilder private var content: some View {
         switch model.mode {
@@ -125,6 +207,9 @@ struct PetBubble: View {
     }
     private var compose: some View {
         VStack(spacing: 0) {
+            if model.showProgress {
+                Text("今天想做点什么？").font(.system(size: 21, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading)
+            }
             HStack(alignment: .top, spacing: 12) {
                 VStack(spacing: 12) {
                     editor("想到什么，直接说。\n要做的事也可以交给我。", height: 88)
@@ -138,6 +223,7 @@ struct PetBubble: View {
                     .animation(reduced ? nil : .easeOut(duration: 0.26).delay(0.05), value: entered)
             }.padding(.top, 14)
             Spacer(minLength: 20)
+            if !model.showProgress {
             Button { model.openMemory() } label: {
                 HStack(spacing: 8) {
                     RoundedRectangle(cornerRadius: 2).fill(Palette.blue).frame(width: 5, height: 5)
@@ -149,6 +235,7 @@ struct PetBubble: View {
                     .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("查看我对你的了解与来源")
                 .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+            }
         }.padding(.horizontal, 22)
             .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropTarget, perform: acceptDrop)
             .background(dropTarget ? Palette.wash : Color.clear)
@@ -282,7 +369,7 @@ struct PetBubble: View {
             HStack {
                 Button("新的目标") { model.newGoal() }.buttonStyle(.plain).foregroundColor(Palette.muted)
                 Spacer()
-                Text("本次估算 $\(PetBudget.money(model.task?.budget.estimatedCostUsd ?? 0))").foregroundColor(Palette.muted)
+                Text("本次估算 $\(PetBudget.money(model.task?.budget.estimatedCostUsd ?? 0))\(model.task?.budget.hasUnknownCosts == true ? "（部分费用未知）" : "")").foregroundColor(Palette.muted)
             }.font(.system(size: 13))
         }.padding([.horizontal, .bottom], 24).padding(.top, 10)
     }
@@ -295,7 +382,7 @@ struct PetBubble: View {
                     else if model.mode == .attention { Text("请补充影响结果的必要说明。") }
                     if model.mode != .attention {
                         Text(model.resumeMessage).foregroundColor(Palette.muted)
-                        if !model.resumePrompt { Text("继续前，先确认要追加的预算。").foregroundColor(Palette.muted) }
+                        if !model.resumePrompt && model.mode == .budget { Text("继续前，先确认要追加的预算。").foregroundColor(Palette.muted) }
                     }
                 }.lineSpacing(6).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
             }
@@ -307,13 +394,14 @@ struct PetBubble: View {
                 HStack {
                     Button("保持暂停") { model.resumePrompt = false }.buttonStyle(.plain).foregroundColor(Palette.muted)
                     Spacer()
-                    Button("追加并继续") { model.control("resume") }.buttonStyle(PetButton()).disabled(model.busy)
+                    Button("追加并继续") { model.control("resume", refill: true) }.buttonStyle(PetButton()).disabled(model.busy || model.task?.budget.cannotCheckCostLimit == true)
                 }
             } else {
                 HStack {
                     Button("新的目标") { model.newGoal() }.buttonStyle(.plain).foregroundColor(Palette.muted)
                     Spacer()
-                    Button("查看追加预算") { model.resumePrompt = true }.buttonStyle(PetButton()).disabled(model.busy)
+                    if model.mode == .paused { Button("继续") { model.control("resume") }.buttonStyle(PetButton()).disabled(model.busy || model.task?.budget.cannotCheckCostLimit == true) }
+                    Button("查看追加预算") { model.resumePrompt = true }.buttonStyle(PetButton()).disabled(model.busy || model.task?.budget.cannotCheckCostLimit == true)
                 }
             }
         }.padding([.horizontal, .bottom], 24).padding(.top, 10)
@@ -380,59 +468,109 @@ struct PetBubble: View {
     private func matchesMemory(_ fact: PetMemoryFact) -> Bool {
         memoryQuery.isEmpty || fact.text.localizedCaseInsensitiveContains(memoryQuery)
     }
+    @ViewBuilder private func sections(_ items: [PetUnderstanding.Section], _ title: String) -> some View {
+        if !items.isEmpty {
+            DisclosureGroup("\(title)（\(items.count)）") {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(items.indices, id: \.self) { index in
+                        let item = items[index]
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(item.project.map { ($0 as NSString).lastPathComponent } ?? PetMemoryFact.domainLabel(item.domain ?? "unknown"))
+                                .fontWeight(.semibold).foregroundColor(Palette.blue)
+                            Text(item.text).lineSpacing(5).textSelection(.enabled)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12).background(Palette.wash, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                }.padding(.top, 10)
+            }
+        }
+    }
+    private func details(_ memory: PetMemoryView) -> some View {
+        LazyVStack(alignment: .leading, spacing: 16) {
+            if memory.enabled {
+                ForEach(memory.summaries.filter(matchesMemory)) { fact in
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text((fact.project.map { ($0 as NSString).lastPathComponent + " · " } ?? "") + PetMemoryFact.domainLabel(fact.domainKey) + " · 个人概括")
+                            .font(.system(size: 13, weight: .medium)).foregroundColor(Palette.blue)
+                        memoryFact(fact)
+                    }.padding(14).background(Palette.wash, in: RoundedRectangle(cornerRadius: 12))
+                }
+                memoryControls(memory)
+            }
+            if !memory.enabled {
+                Text("用户记忆已关闭").font(.system(size: 16, weight: .medium))
+                Text("在本机配置中开启 discovery 后重启后台，即可读取已有记忆线索。").foregroundColor(Palette.muted)
+            } else if memory.facts.isEmpty {
+                Text("还没有可用的记忆线索。").foregroundColor(Palette.muted)
+                Text("你可以直接开始，后续交流中的明确偏好会逐步整理进来。").foregroundColor(Palette.muted)
+            } else {
+                Text("根据本地智能体的记录整理。你可以在对话中补充或纠正；标记为待核实的内容保留原文来源。")
+                    .font(.system(size: 13)).foregroundColor(Palette.muted).lineSpacing(5)
+                if memory.understanding == nil && memory.organizedFacts.isEmpty {
+                    Text("暂时还没有整理好的画像，原始线索保留在下方。")
+                        .foregroundColor(Palette.muted)
+                }
+                ForEach(["general", "work", "life", "unknown"], id: \.self) { domain in
+                    let facts = memory.organizedFacts.filter { $0.overview != true && $0.domainKey == domain && matchesMemory($0) }
+                    if !facts.isEmpty {
+                        Text(PetMemoryFact.domainLabel(domain)).font(.system(size: 16, weight: .semibold))
+                        ForEach(facts) { fact in
+                            memoryFact(fact)
+                            Rectangle().fill(Palette.line).frame(height: 1)
+                        }
+                    }
+                }
+                if memory.understanding == nil && !memory.organizedFacts.contains(where: { $0.domainKey == "life" }) {
+                    Text("个人生活 · 尚未整理").font(.system(size: 13)).foregroundColor(Palette.muted)
+                }
+                if !memory.sourceFacts.isEmpty {
+                    DisclosureGroup("来源线索（\(memory.sourceFacts.count)）") {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            Text("这些是自动提取的原文片段，尚未全部整理成画像。")
+                                .font(.system(size: 13)).foregroundColor(Palette.muted)
+                            ForEach(memory.sourceFacts.filter(matchesMemory)) { fact in
+                                memoryFact(fact)
+                                Rectangle().fill(Palette.line).frame(height: 1)
+                            }
+
+                        }.padding(.top, 10)
+                    }.tint(Palette.blue)
+                }
+                if let path = memory.profile {
+                    Button("打开完整记忆文件") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                        .buttonStyle(.plain).foregroundColor(Palette.blue)
+                }
+            }
+        }
+    }
     private var memoryContent: some View {
         VStack(alignment: .leading, spacing: 20) {
-            heading("我对你的了解")
+            heading("我对你的理解")
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if let error = model.memoryError {
                         Text(error).foregroundColor(Palette.error)
                         Button("重新读取") { model.openMemory() }.buttonStyle(PetButton())
                     } else if let memory = model.memory {
-                        if memory.enabled { memoryControls(memory) }
-                        if !memory.enabled {
-                            Text("用户记忆已关闭").font(.system(size: 16, weight: .medium))
-                            Text("在本机配置中开启 discovery 后重启后台，即可读取已有记忆线索。").foregroundColor(Palette.muted)
-                        } else if memory.facts.isEmpty {
-                            Text("还没有可用的记忆线索。").foregroundColor(Palette.muted)
-                            Text("你可以直接开始，后续交流中的明确偏好会逐步整理进来。").foregroundColor(Palette.muted)
-                        } else {
-                            Text("根据本地智能体的记录整理。你可以在对话中补充或纠正；标记为待核实的内容保留原文来源。")
-                                .font(.system(size: 13)).foregroundColor(Palette.muted).lineSpacing(5)
-                            if memory.organizedFacts.isEmpty {
-                                Text("暂时还没有整理好的画像，原始线索保留在下方。")
-                                    .foregroundColor(Palette.muted)
-                            }
-                            ForEach(["general", "work", "life", "unknown"], id: \.self) { domain in
-                                let facts = memory.organizedFacts.filter { $0.domainKey == domain && matchesMemory($0) }
-                                if !facts.isEmpty {
-                                    Text(PetMemoryFact.domainLabel(domain)).font(.system(size: 16, weight: .semibold))
-                                    ForEach(facts) { fact in
-                                        memoryFact(fact)
-                                        Rectangle().fill(Palette.line).frame(height: 1)
-                                    }
+                        if let summary = memory.understanding {
+                            Text(summary.text).font(.system(size: 17)).lineSpacing(7).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("根据 \(summary.count) 条记忆整理 · AI 生成").font(.caption).foregroundColor(Palette.muted)
+                            Divider()
+                            sections(summary.sections.filter { $0.project != nil }, "各项目的理解")
+                            sections(summary.sections.filter { $0.project == nil }, "习惯与偏好")
+                            DisclosureGroup("记忆与来源") { details(memory) }
+                        } else { details(memory) }
+                        if memory.enabled {
+                            HStack {
+                                Button("浏览原文") { model.presentPortrait(.library) }
+                                Spacer()
+                                if model.portrait?.state == "idle" {
+                                    Button(memory.understanding == nil ? "开始了解我" : "更新理解") { model.presentPortrait(.welcome) }
+                                } else {
+                                    Button("查看整理进度") { model.presentPortrait(.progress) }
                                 }
-                            }
-                            if !memory.organizedFacts.contains(where: { $0.domainKey == "life" }) {
-                                Text("个人生活 · 尚未整理").font(.system(size: 13)).foregroundColor(Palette.muted)
-                            }
-                            if !memory.sourceFacts.isEmpty {
-                                DisclosureGroup("来源线索（\(memory.sourceFacts.count)）") {
-                                    LazyVStack(alignment: .leading, spacing: 14) {
-                                        Text("这些是自动提取的原文片段，尚未全部整理成画像。")
-                                            .font(.system(size: 13)).foregroundColor(Palette.muted)
-                                        ForEach(memory.sourceFacts.filter(matchesMemory)) { fact in
-                                            memoryFact(fact)
-                                            Rectangle().fill(Palette.line).frame(height: 1)
-                                        }
-
-                                    }.padding(.top, 10)
-                                }.tint(Palette.blue)
-                            }
-                            if let path = memory.profile {
-                                Button("打开完整记忆文件") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
-                                    .buttonStyle(.plain).foregroundColor(Palette.blue)
-                            }
+                            }.buttonStyle(.plain).foregroundColor(Palette.blue)
                         }
                         ForEach(memory.notices, id: \.self) { Text($0).font(.system(size: 13)).foregroundColor(Palette.muted) }
                     }
@@ -445,12 +583,14 @@ struct PetBubble: View {
     }
     private func memoryFact(_ fact: PetMemoryFact) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(fact.text).lineSpacing(6).textSelection(.enabled)
+            Text(fact.text).font(.system(size: fact.overview == true ? 17 : 15)).lineSpacing(6).textSelection(.enabled)
             if memoryEdit == fact.id {
                 TextField("修改记忆", text: $memoryText, axis: .vertical).textFieldStyle(.roundedBorder)
-                Picker("适用范围", selection: $memoryDomain) {
-                    ForEach(["general", "work", "life", "unknown"], id: \.self) { key in
-                        Text(PetMemoryFact.domainLabel(key)).tag(key)
+                if fact.overview != true {
+                    Picker("适用范围", selection: $memoryDomain) {
+                        ForEach(["general", "work", "life", "unknown"], id: \.self) { key in
+                            Text(PetMemoryFact.domainLabel(key)).tag(key)
+                        }
                     }
                 }
                 Text(fact.project ?? "全局记忆，保存后可供已授权的连接使用").font(.caption).foregroundColor(Palette.muted)

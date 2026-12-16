@@ -62,7 +62,9 @@ Pi **1.4.0** provides model access, the agent loop, tools, sessions, compaction,
 
 ### Start the task assistant
 
-After the setup above, configure your model in the Kada directory. The optional desktop client requires **macOS 13+** and Apple Swift command-line tools. Linux has a CI job. Windows is unverified. Your model provider may charge for usage.
+On macOS, run `npm run pet` and opt in to browse, search and export local excerpts without a model. Choosing “开始了解我” sends all eligible memories and rules, including personal and project material, to the configured model in batches. If needed, connect a model on the same screen to start. Charges may apply. Kada saves progress and results locally and reuses unchanged batches with the same model. You can skip onboarding. Desktop keys are saved in plaintext in the data directory as `desktop-model.json` (0600). Keep this directory out of sync services. Use `npm run pet -- --no-env-file` to skip loading the project’s `.env`.
+
+You can also configure your model in the Kada directory. The optional desktop client requires **macOS 13+** and Apple Swift command-line tools. Linux has a CI job. Windows is unverified. Your model provider may charge for usage.
 
 ```sh
 cp -n .env.example .env

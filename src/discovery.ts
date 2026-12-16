@@ -1,3 +1,4 @@
+import { readConsent } from "./memory-consent.js";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, readdir, realpath, stat } from "node:fs/promises";
@@ -212,6 +213,8 @@ export class LocalDiscovery {
   }
   private async write(inventory: LocalInventory) {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
+    const consent = await readConsent(join(this.directory, ".."));
+    if (consent?.decision === "allowed" && !consent.selection.guidance) inventory.guidance = [];
     const overview = ["# 本机 Agent 环境", "", "这是本机约定目录中观察到的配置，不代表登录状态、工具已接通或新的操作授权。", "",
       `扫描时间：${new Date(inventory.scannedAt).toISOString()}`, `系统：${inventory.platform}；语言环境：${inventory.locale}；时区：${inventory.timezone}`, "", "## 已有 Agent 配置", "",
       ...inventory.agents.map(a => `- ${a.name}${a.model ? `；模型偏好：${a.model}` : ""}${a.language ? `；语言：${a.language}` : ""}；${a.root}`), "", "## 已有用户指导文件（按需读取）", "",
@@ -257,10 +260,14 @@ export class LocalDiscovery {
   /** Read-only client projection of the existing source-bound memory; no new store or model call. */
   async memoryView(existing?: UserMemory) {
     const value = existing ?? await this.memory.refresh(await this.load());
+    const providers = new Map(value.sources.map(s => [s.id, s.provider]));
     const active = value.facts.filter(f => f.state === "active").sort((a,b) => Number(explicit(b)) - Number(explicit(a)) || Number(b.origin === "organized") - Number(a.origin === "organized"));
-    return { enabled: true, updatedAt: value.updatedAt, profile: this.memory.profile,
+    const summary = value.understanding;
+    return { understanding: summary && { text: summary.text, count: summary.ids.length, sections: summary.sections },
+      enabled: true, updatedAt: value.updatedAt, profile: this.memory.profile,
       archiveOriginals: value.archiveOriginals === true, pending: value.pending ?? [], handoffs: value.handoffs ?? [],
-      facts: distinct(active).map(({ id, text, category, domain, scope, project, certainty, evidence, origin }) => ({ id, text, category, domain, scope, project, certainty, evidence, origin })),
+      // Keep selectable excerpts independent of their summaries and of identical text from another file.
+      facts: [...active.filter(f => f.overview), ...distinct(active.filter(f => f.origin === "organized" && !f.overview)), ...active.filter(f => f.origin === "imported")].map(({ id, text, category, domain, scope, project, certainty, evidence, origin, overview }) => ({ id, overview, text, category, domain, scope, project, certainty, evidence, origin, provider: providers.get(evidence[0]!.sourceId) })),
       notices: value.notices };
   }
 }

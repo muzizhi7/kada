@@ -30,6 +30,8 @@ export type GoalState = {
   verification: { completedAt: number; reviewer: ConversationId | null; result: ReviewVerdict; method?: "checks" | "model" } | null;
   reworks: number;
   stalls: number;
+  /** Persisted only for tasks using the verified-progress repair policy. */
+  repairProgress?: { seen: string[]; withoutProgress: number };
   lastFingerprint: string | null;
   lastEvaluated: string | null;
   outbox: { requestId: string; content: string } | null;

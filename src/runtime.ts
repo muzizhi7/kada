@@ -35,6 +35,8 @@ export interface TaskMeta {
   subagentModel?: ModelRef;
   createdAt: number;
   deadlineAt: number;
+  /** Remaining active time saved when the user pauses; absent on older tasks. */
+  pausedRemainingMs?: number;
   maxSubagents: number;
   control: Control;
   schemaVersion?: 2 | 3;
@@ -58,6 +60,8 @@ export interface TaskMeta {
   review?: boolean;
   maxReworks?: number;
   maxStalls?: number;
+  /** Older tasks retain the policy with which they were created. */
+  repairPolicy?: "verified-progress";
 }
 interface Active {
   harness: Harness;
@@ -87,7 +91,7 @@ export class LocalRuntime {
   private timer: NodeJS.Timeout;
   private methodStore?: Promise<MethodStore>;
   private skillStore?: Promise<SkillStore>;
-  private discovery: LocalDiscovery;
+  readonly discovery: LocalDiscovery;
   constructor(readonly config: Config, private options: RuntimeOptions) {
     this.discovery = new LocalDiscovery(config.dataDir, options.discovery);
     this.timer = setInterval(() => {
@@ -213,7 +217,7 @@ export class LocalRuntime {
         ...((options.prepare || options.chat) && this.config.learning ? { learning: true } : {}),
         ...(this.config.maxTotalTokens === undefined ? {} : { maxTotalTokens: this.config.maxTotalTokens }),
         maxEstimatedCostUsd: this.config.maxEstimatedCostUsd ?? 1, review: this.config.review ?? false,
-        maxReworks: this.config.maxReworks ?? 3, maxStalls: this.config.maxStalls ?? 2 };
+        maxReworks: this.config.maxReworks ?? 3, maxStalls: this.config.maxStalls ?? 2, repairPolicy: "verified-progress" };
       await atomicJson(this.metaFile(id), meta);
       await this.open(meta, true);
       return meta;
@@ -421,6 +425,7 @@ export class LocalRuntime {
     const used = usage ?? taskUsage(await active.harness.usage(ctx));
     const costLimit = goal ? goal.costLimit : active.meta.chatBudget?.costLimit ?? active.meta.maxEstimatedCostUsd ?? 1;
     const tokenLimit = goal ? goal.tokenLimit : active.meta.chatBudget?.tokenLimit ?? active.meta.maxTotalTokens ?? null;
+    if (costLimit !== undefined && used.unknownCostBuckets.length) return `Task estimated cost is unavailable for ${used.unknownCostBuckets.join(", ")}; cannot safely enforce the cost budget`;
     if (costLimit !== undefined && used.estimatedCostUsd >= costLimit) return `Task estimated cost budget exhausted ($${used.estimatedCostUsd.toFixed(4)} / $${costLimit})`;
     if (tokenLimit !== null && used.totalTokens >= tokenLimit) return `Task token budget exhausted (${tokenLimit})`;
   }
@@ -610,13 +615,39 @@ export class LocalRuntime {
       ...(active.meta.planPolicy === "advisory" ? { failure: reason } : { plan: goal.plan.map(s => [s.id, s.status]) }),
       files: goal.mechanical?.files ?? [], directories: goal.mechanical?.directories ?? [], results: goal.mechanical?.results ?? [],
     })).digest("hex");
+    // Only count newly passed user checks or explicitly confirmed command receipts.
+    // Arbitrary changed files, model self-inspection, and agent-added checks are not proof of progress.
+    const passed: string[] = [];
+    const report = goal.mechanical;
+    if (report && goal.candidate) {
+      const offset = goal.candidate.artifacts.length;
+      for (const [index, item] of goal.checks.entries()) {
+        if (item.source === "user" && report.results[offset + index]?.passed) passed.push(`check:${JSON.stringify(item.check)}`);
+      }
+      for (const [index, criterion] of (goal.brief?.criteria ?? []).entries()) {
+        if (criterion.method === "check" && criterion.verification && report.results.some(r => r.label === `confirmed criterion ${index + 1}: ${criterion.text}` && r.passed)) {
+          passed.push(`criterion:${index + 1}`);
+        }
+      }
+    }
     await this.updateGoal(active, state => {
       state.lastEvaluated = evaluated; state.reason = reason; state.stalls = state.lastFingerprint === fingerprint ? state.stalls + 1 : 0; state.lastFingerprint = fingerprint;
       goalEvent(state, "rejected", reason);
-      if (state.reworks >= (active.meta.maxReworks ?? 3) || state.stalls >= (active.meta.maxStalls ?? 2)) {
+      let attempts = state.reworks;
+      if (active.meta.repairPolicy === "verified-progress") {
+        const previous = state.repairProgress;
+        const seen = new Set(previous?.seen ?? []);
+        const progressed = !!previous && passed.some(key => !seen.has(key));
+        for (const key of passed) seen.add(key);
+        attempts = progressed ? 0 : previous?.withoutProgress ?? 0;
+        state.repairProgress = { seen: [...seen], withoutProgress: attempts };
+        if (progressed) goalEvent(state, "repair_progress", "A previously unmet user check now passes; continuing within the existing budget.");
+      }
+      if (attempts >= (active.meta.maxReworks ?? 3) || state.stalls >= (active.meta.maxStalls ?? 2)) {
         state.phase = "needs_attention"; goalEvent(state, "needs_attention", reason); return;
       }
       state.reworks++;
+      if (state.repairProgress && active.meta.repairPolicy === "verified-progress") state.repairProgress.withoutProgress++;
       state.phase = "working"; state.candidate = null; state.review = null; state.verification = null;
       const preparing = active.meta.preparation && !state.confirmation;
       state.outbox = { requestId: `supervisor:${state.revision}:${state.epoch}:${state.reworks}`, content: `SUPERVISOR_REWORK ${state.reworks}: The goal is NOT complete.\n${reason}\n${preparing ? "Use the read-only tools and task_prepare; execution has not been authorized." : `Read task_status, inspect actual files, fix these failures${active.meta.planPolicy === "advisory" ? "" : ", update checkpoints"}, then call task_submit. Do not weaken existing acceptance checks. If blocked, call task_blocked with a concrete reason/question.`}` };
@@ -679,6 +710,7 @@ export class LocalRuntime {
       const inspection = await active.harness.inspect(ctx);
       if (inspection.tasks.length || inspection.submissions.length) throw new Error("任务说明仍在保存，请稍后确认。");
       const used = taskUsage(await active.harness.usage(ctx)), budget = goal.brief.budget;
+      if (used.unknownCostBuckets.length) throw new Error("澄清阶段部分费用无法估算，无法验证总预算；请先核对用量记录。");
       if (used.estimatedCostUsd >= budget.maxEstimatedCostUsd || (budget.maxTotalTokens !== undefined && used.totalTokens >= budget.maxTotalTokens)) throw new Error("澄清阶段用量已达到所提议的总预算，请先调整任务说明中的预算。");
       const verificationInputs: NonNullable<Confirmation["verificationInputs"]> = {};
       for (const [index, criterion] of goal.brief.criteria.entries()) if (criterion.verification) {
@@ -693,7 +725,7 @@ export class LocalRuntime {
         state.tokenLimit = brief.budget.maxTotalTokens ?? null;
         for (const check of brief.checks) if (!state.checks.some(c => JSON.stringify(c.check) === JSON.stringify(check))) state.checks.push({ source: "user", check });
         state.phase = "working"; state.reason = null; state.question = null; state.reworks = 0; state.stalls = 0;
-        state.lastFingerprint = null; state.lastEvaluated = null;
+        state.lastFingerprint = null; state.lastEvaluated = null; delete state.repairProgress;
         state.outbox = { requestId: `confirm:${revision}`, content: `USER_CONFIRMED_BRIEF ${revision}: ${JSON.stringify(brief)}\nThe user approved this exact brief and total budget. Preparation usage remains included; do not ask for ordinary continuation. Execute, verify all standards, repair concrete failures, and submit evidence.${meta.learning && meta.resourcePolicy !== "pi-skills" ? learningReminder : ""}` };
         goalEvent(state, "confirmed", `Brief ${revision}; total fee cap $${brief.budget.maxEstimatedCostUsd}, duration ${brief.budget.maxDurationMs}ms`);
       });
@@ -742,7 +774,7 @@ export class LocalRuntime {
       if (before.review) await (await active.harness.conversation(before.review.conversationId, ctx))?.abort(ctx, { background: true });
       await this.updateGoal(active, goal => {
         goal.revision++; goal.phase = "working"; goal.candidate = null; goal.review = null; goal.mechanical = null; goal.verification = null;
-        goal.reworks = 0; goal.stalls = 0; goal.lastFingerprint = null; goal.lastEvaluated = null; goal.reason = null; goal.question = null;
+        goal.reworks = 0; goal.stalls = 0; goal.lastFingerprint = null; goal.lastEvaluated = null; delete goal.repairProgress; goal.reason = null; goal.question = null;
         goal.userMessages.push(message);
         goalEvent(goal, "user_input", message);
         goal.outbox = { requestId: key, content: message };
@@ -756,35 +788,57 @@ export class LocalRuntime {
     await this.withTask(id, async () => {
       const meta = await this.metadata(id);
       if (meta.control === "cancelled") throw new Error("Cancelled tasks cannot be paused");
+      if (meta.control === "paused") return;
+      const active = await this.open(meta, false), goal = await this.goalState(active);
+      meta.pausedRemainingMs = Math.max(0, this.deadline(active, goal) - Date.now());
       meta.control = "paused"; await atomicJson(this.metaFile(id), meta); await this.closeTask(id);
     });
   }
-  async resume(id: string): Promise<void> {
+  async resume(id: string, options: { refill?: boolean } = {}): Promise<void> {
     await this.withTask(id, async () => {
       const meta = await this.metadata(id);
       if (meta.control === "cancelled") throw new Error("Cancelled tasks cannot be resumed");
+      const activeBefore = await this.open(meta, false), priorGoal = await this.goalState(activeBefore);
+      const priorSubmission = priorGoal ? undefined : await this.latest(activeBefore);
+      const idle = priorGoal ? !!meta.preparation && !priorGoal.confirmation && ["clarifying", "awaiting_confirmation"].includes(priorGoal.phase)
+        : meta.entrypoint === "chat" && priorSubmission?.status === "done";
+      const used = taskUsage(await activeBefore.harness.usage(ctx));
+      const currentCostLimit = priorGoal ? priorGoal.costLimit : meta.chatBudget?.costLimit ?? meta.maxEstimatedCostUsd ?? 1;
+      if (currentCostLimit !== undefined && used.unknownCostBuckets.length) throw new Error("部分费用无法估算，无法验证总预算；请先核对用量记录。");
+      const remaining = meta.control === "paused" ? meta.pausedRemainingMs ?? Math.max(0, this.deadline(activeBefore, priorGoal) - Date.now())
+        : Math.max(0, this.deadline(activeBefore, priorGoal) - Date.now());
+      if (!options.refill) {
+        if (meta.control === "budget_limited") throw new Error("任务预算已耗尽；请显式追加预算后继续。");
+        const reason = await this.budgetReason(activeBefore, priorGoal);
+        if (reason) throw new Error(`${reason}; explicitly refill the budget to continue`);
+        if (!idle && remaining <= 0) throw new Error("Task time budget has expired; explicitly refill the budget to continue");
+        if (meta.control === "active" && (priorGoal ? !["failed", "needs_attention", "blocked", "waiting_user"].includes(priorGoal.phase) : priorSubmission?.status !== "unanswered")) return;
+        meta.deadlineAt = meta.control === "paused" ? Date.now() + remaining : this.deadline(activeBefore, priorGoal);
+      }
       await this.closeTask(id);
-      meta.control = "active"; meta.deadlineAt = Date.now() + this.config.maxDurationMs;
+      const grant = this.resumeBudget(meta, priorGoal);
+      if (options.refill) meta.deadlineAt = Date.now() + remaining + grant.maxDurationMs;
+      delete meta.pausedRemainingMs;
+      meta.control = "active";
       await atomicJson(this.metaFile(id), meta);
       const active = await this.open(meta, false);
-      if (await this.goalState(active)) {
-        const used = taskUsage(await active.harness.usage(ctx));
+      if (priorGoal) {
         await this.updateGoal(active, goal => {
-          const grant = this.resumeBudget(meta, goal);
-          goal.tokenLimit = grant.maxTotalTokens === null ? null : used.totalTokens + grant.maxTotalTokens;
-          if (grant.maxEstimatedCostUsd !== null) goal.costLimit = used.estimatedCostUsd + grant.maxEstimatedCostUsd;
-          if (goal.confirmation) goal.confirmation.deadlineAt = Date.now() + grant.maxDurationMs;
-          goal.epoch++; goal.reworks = 0; goal.stalls = 0; goal.lastFingerprint = null;
+          if (options.refill) {
+            goal.tokenLimit = grant.maxTotalTokens === null ? null : Math.max(goal.tokenLimit ?? 0, used.totalTokens) + grant.maxTotalTokens;
+            if (grant.maxEstimatedCostUsd !== null) goal.costLimit = Math.max(goal.costLimit ?? 0, used.estimatedCostUsd) + grant.maxEstimatedCostUsd;
+          }
+          if (goal.confirmation) goal.confirmation.deadlineAt = meta.deadlineAt;
+          goal.epoch++; goal.reworks = 0; goal.stalls = 0; goal.lastFingerprint = null; delete goal.repairProgress;
           if (["failed", "needs_attention", "blocked", "waiting_user"].includes(goal.phase)) {
             goal.phase = "working"; goal.candidate = null; goal.review = null; goal.lastEvaluated = null;
             goal.outbox = { requestId: `resume:${randomUUID()}`, content: "Resume the original objective from saved files and history. Read task_status and inspect previous failures and actual state before further actions. Submit actual deliverables for verification." };
           }
-          goal.reason = null; goal.question = null; goalEvent(goal, "resumed", `New deadline ${meta.deadlineAt}, cost limit ${goal.costLimit ?? "unset"}, token limit ${goal.tokenLimit ?? "unset"}`);
+          goal.reason = null; goal.question = null; goalEvent(goal, "resumed", `${options.refill ? "Budget explicitly refilled" : "Remaining budget preserved"}; deadline ${meta.deadlineAt}, cost limit ${goal.costLimit ?? "unset"}, token limit ${goal.tokenLimit ?? "unset"}`);
         });
-      } else if (meta.entrypoint === "chat") {
-        const used = taskUsage(await active.harness.usage(ctx));
-        meta.chatBudget = { costLimit: used.estimatedCostUsd + (meta.maxEstimatedCostUsd ?? 1),
-          tokenLimit: meta.maxTotalTokens === undefined ? null : used.totalTokens + meta.maxTotalTokens };
+      } else if (meta.entrypoint === "chat" && options.refill) {
+        meta.chatBudget = { costLimit: Math.max(currentCostLimit ?? 0, used.estimatedCostUsd) + (meta.maxEstimatedCostUsd ?? 1),
+          tokenLimit: meta.maxTotalTokens === undefined ? null : Math.max(meta.chatBudget?.tokenLimit ?? meta.maxTotalTokens, used.totalTokens) + meta.maxTotalTokens };
         await atomicJson(this.metaFile(id), meta);
       }
       await this.open(meta, true);

@@ -50,6 +50,18 @@ console.log((await execute(testExecutable, [fixtureFile])).stdout.trim());
 
 const f = await scriptedFixture(async (context, signal) => {
   const latestUser = [...context.messages].reverse().find(m => m.role === "user");
+  if (latestUser?.content === "Reply OK") return fauxAssistantMessage("OK");
+  if (typeof latestUser?.content === "string" && latestUser.content.startsWith("Kada 画像整理")) {
+    await setTimeout(1200, undefined, { signal });
+    return fauxAssistantMessage(JSON.stringify([{ text: "你偏好简明的中文回复。", refs: [1] }]));
+  }
+  if (typeof latestUser?.content === "string" && latestUser.content.startsWith("Kada 画像概括")) {
+    await setTimeout(1250, undefined, { signal });
+    const rows: { id: number; text: string }[] = JSON.parse(latestUser.content.split("\n").at(-1)!);
+    const refs = rows.filter(row => row.text.includes("星河项目")).map(row => row.id);
+    const projects = refs.length ? [{ name: "星河", text: "你在星河项目中习惯先验证交互。", refs }] : undefined;
+    return fauxAssistantMessage(JSON.stringify({ projects, text: "你喜欢先看结论，再决定要不要了解细节。和你沟通时，我会用简洁的中文说清重点，并附上原始来源，方便你核对。", refs: [1] }));
+  }
   if (latestUser?.content === "你了解我吗") return fauxAssistantMessage("可以直接聊天。");
   if (latestUser?.content === "不用了,退下吧") return fauxAssistantMessage("好的，有需要再叫我。");
   if (hasTool(context, "task_prepare")) {
@@ -79,8 +91,10 @@ await new Promise<void>(done => socket.close(() => done()));
 const nativeHome = join(directory, "first-install-home");
 await mkdir(join(nativeHome, ".agents/skills/native-smoke"), { recursive: true });
 await writeFile(join(nativeHome, ".agents/skills/native-smoke/SKILL.md"), "---\nname: native-smoke\ndescription: Local first-install fixture for native pet smoke.\n---\n\nUse existing local tools.\n");
-await writeFile(join(nativeHome, "USER.md"), "偏好简洁中文答复，交付时保留原始来源。\n");
-const server = await serve({ ...f.settings, port, discovery: true }, { models: f.models, discovery: { home: nativeHome } });
+await writeFile(join(nativeHome, "USER.md"), "偏好简洁中文答复，交付时保留原始来源。星河项目要先验证交互。\n");
+await mkdir(join(nativeHome, ".codex"), { recursive: true });
+await writeFile(join(nativeHome, ".codex/AGENTS.md"), "用中文回答，先说结论。\n");
+const server = await serve({ ...f.settings, model: undefined, port, discovery: true }, { models: f.models, discovery: { home: nativeHome } });
 const supportRoot = join(homedir(), "Library", "Application Support", "Local Pi Pet", "tests");
 await mkdir(supportRoot, { recursive: true, mode: 0o700 });
 const nativeDirectory = await mkdtemp(join(supportRoot, "smoke-"));
@@ -103,7 +117,8 @@ try {
   assert.equal(result.environmentReachable, true);
   assert.equal(result.startupPetVisible, true);
   assert.equal(result.petVisibleWhileOpen, true);
-  for (const name of ["00-kada-goal.png", "01-goal.png", "02-question.png", "03-confirm.png", "04-quiet.png", "05-delivery.png", "06-personalization.png", "07-custom-pet.png", "08-kada-states.png", "09-chat.png", "10-memory.png", "11-edit.png", "12-dark.png", "13-narrow.png", "14-resume.png", "15-quiet-delivery.png"]) await copyFile(join(nativeDirectory, name), join(directory, name));
+  for (const name of ["00-kada-goal.png", "01-goal.png", "02-question.png", "03-confirm.png", "04-quiet.png", "05-delivery.png", "06-personalization.png", "07-custom-pet.png", "08-kada-states.png", "09-chat.png", "10-memory.png", "11-edit.png", "12-dark.png", "13-narrow.png", "14-resume.png", "15-quiet-delivery.png",
+    "16-welcome.png", "17-inline.png", "18-progress.png", "19-understanding.png", "20-library.png", "21-connected.png"]) await copyFile(join(nativeDirectory, name), join(directory, name));
   assert.equal(result.quietWhileWorking, true);
   assert.equal(result.nativeInputChecks, 12);
   assert.equal(result.appearanceChecks, 6);
@@ -132,7 +147,7 @@ try {
   assert.match(report, /来源/);
   await writeFile(join(directory, "report.md"), report);
   await writeFile(join(directory, "delivery-view.json"), JSON.stringify(taskView(done), null, 2));
-  console.log(JSON.stringify({ nativeFlow: "passed", normalChat: true, nativeInputChecks: result.nativeInputChecks, appearanceChecks: result.appearanceChecks, environmentReachable: result.environmentReachable, realProcessReopen: true, confirmations: 1, briefRevisions: 3, explicitResume: true, cloudRequests: 0, screenshots: 16, record: directory }));
+  console.log(JSON.stringify({ nativeFlow: "passed", normalChat: true, nativeInputChecks: result.nativeInputChecks, appearanceChecks: result.appearanceChecks, environmentReachable: result.environmentReachable, realProcessReopen: true, confirmations: 1, briefRevisions: 3, explicitResume: true, cloudRequests: 0, screenshots: 22, record: directory }));
 } finally {
   for (const child of nativeProcesses) if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
   for (const name of await readdir(nativeDirectory)) if (name.endsWith(".png")) await copyFile(join(nativeDirectory, name), join(directory, name));

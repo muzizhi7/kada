@@ -10,7 +10,7 @@ import { VERSION } from "./version.js";
 import { BUILD_ID } from "./build-info.js";
 
 /** Start a separate daemon so exiting the terminal chat does not stop a long task. */
-export async function ensureDaemon(config: Config, configFile?: string): Promise<{ started: boolean; pid?: number }> {
+export async function ensureDaemon(config: Config, configFile?: string, skipEnv = false): Promise<{ started: boolean; pid?: number }> {
   const client = createClient(config);
   if (await client.healthy()) {
     // Validate the state directory/token too, rather than using an unrelated daemon on the port.
@@ -40,7 +40,7 @@ export async function ensureDaemon(config: Config, configFile?: string): Promise
   const loader = source ? ["--import", createRequire(import.meta.url).resolve("tsx")] : [];
   let failure: string | undefined;
   let ended = false;
-  const child = spawn(process.execPath, [...loader, cli, "serve", ...(configFile ? ["--config", resolve(configFile)] : [])], {
+  const child = spawn(process.execPath, [...loader, cli, "serve", ...(skipEnv ? ["--no-env-file"] : []), ...(configFile ? ["--config", resolve(configFile)] : [])], {
     cwd: process.cwd(), env: process.env, detached: true, windowsHide: true,
     stdio: ["ignore", log.fd, log.fd],
   });

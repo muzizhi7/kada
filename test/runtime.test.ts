@@ -38,16 +38,38 @@ test("pause survives reopening and resume reuses the same child conversations", 
     const before = await until(() => f.runtime.status(task.id), s => s.conversations.length === 3);
     const ids = before.conversations.filter(c => c.owner).map(c => c.id);
     await f.runtime.pause(task.id);
-    assert.equal((await f.runtime.status(task.id)).status, "paused");
+    const paused = await f.runtime.status(task.id);
+    assert.equal(paused.status, "paused");
+    assert.ok(paused.pausedRemainingMs! > 0);
     await f.runtime.close();
     reopened = new LocalRuntime(f.config, { models: f.models });
     await reopened.recover();
     await setTimeout(150);
     assert.equal((await reopened.status(task.id)).status, "paused");
     await reopened.resume(task.id);
+    const resumed = await reopened.status(task.id);
+    assert.equal(resumed.budget.costLimit, paused.budget.costLimit);
+    assert.equal(resumed.budget.tokenLimit, paused.budget.tokenLimit);
+    assert.ok(resumed.deadlineAt - Date.now() <= paused.pausedRemainingMs!);
     const after = await until(() => reopened!.status(task.id), s => s.status === "completed");
     assert.deepEqual(after.conversations.filter(c => c.owner).map(c => c.id), ids);
   } finally { await reopened?.close(); await f.close(); }
+});
+
+test("explicit refill while paused adds to the remaining cost and time budget", async () => {
+  const f = await demoFixture(100);
+  try {
+    const task = await f.runtime.create("Complete the offline demonstration.", f.workspace);
+    await until(() => f.runtime.status(task.id), s => s.conversations.length === 3);
+    await f.runtime.pause(task.id);
+    const paused = await f.runtime.status(task.id);
+    const grant = paused.resumeBudget;
+    assert.ok(paused.pausedRemainingMs! > 0);
+    await f.runtime.resume(task.id, { refill: true });
+    const resumed = await f.runtime.status(task.id);
+    assert.equal(resumed.budget.costLimit, paused.budget.costLimit! + grant.maxEstimatedCostUsd!);
+    assert.ok(resumed.deadlineAt - Date.now() >= paused.pausedRemainingMs! + grant.maxDurationMs - 1000);
+  } finally { await f.close(); }
 });
 
 test("cancellation stops owned workers and a cancelled task cannot restart", async () => {
@@ -73,7 +95,8 @@ test("wall-time limit persists and reopening does not silently replenish it", as
     reopened = new LocalRuntime({ ...f.config, maxDurationMs: 30_000 }, { models: f.models });
     await reopened.recover();
     assert.equal((await reopened.status(task.id)).status, "budget_limited");
-    await reopened.resume(task.id);
+    await assert.rejects(reopened.resume(task.id), /显式追加/);
+    await reopened.resume(task.id, { refill: true });
     await until(() => reopened!.status(task.id), s => s.status === "completed");
   } finally { await reopened?.close(); await f.close(); }
 });

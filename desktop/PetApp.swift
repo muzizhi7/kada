@@ -16,7 +16,15 @@ import UniformTypeIdentifiers
     @Published var editMinutes = ""
     @Published var collapsed = false
     @Published var showingMemory = false
-    @Published private(set) var memory: PetMemoryView?
+    @Published var portrait: PortraitStatus?
+    @Published var portraitPage: PortraitPage?
+    @Published var portraitBusy = false
+    @Published var portraitError: String?
+    @Published var inlineSetup = false
+    @Published var memory: PetMemoryView?
+    var overlay: Bool { showingMemory || portraitPage != nil }
+    var showProgress: Bool { portrait?.state != nil && portrait?.state != "idle" && !overlay }
+    var portraitRevision = 0
     @Published private(set) var memoryLoading = false
     @Published private(set) var memoryError: String?
     @Published private(set) var appearance: PetAppearance
@@ -33,6 +41,8 @@ import UniformTypeIdentifiers
     var mode: PetTask.Mode? { task?.mode ?? (selectedID == nil ? nil : .working) }
     var taskTitle: String { task?.brief?.outcome ?? task?.objective.components(separatedBy: "\n").first ?? appearance.name }
     var stateLabel: String {
+        if portraitPage == .welcome && portrait?.decision == "allowed" { return "本机记忆" }
+        if let page = portraitPage { return page.title }
         if showingMemory { return "用户记忆" }
         if resumePrompt { return "追加预算" }
         switch mode {
@@ -49,7 +59,14 @@ import UniformTypeIdentifiers
     }
     var dockStatus: String { mode == .delivered ? "文件已就绪" : mode == .working ? "正在推进任务" : task == nil ? "草稿已保留" : stateLabel }
     var panelHeight: CGFloat {
+        if let page = portraitPage {
+            let space: CGFloat = portraitError == nil ? 0 : 52
+            if page == .welcome && inlineSetup { return 500 + space }
+            if page == .library { return min(page.height, 288 + 88 * CGFloat(snippets.count)) + space }
+            return page.height + space
+        }
         if showingMemory {
+            if memory?.understanding != nil { return 570 }
             let lines = memory?.facts.reduce(0) { total, fact in total + max(1, Int(ceil(Double(fact.text.count) / 25))) } ?? 3
             return min(640, max(380, 220 + CGFloat(lines) * 25 + CGFloat(memory?.facts.count ?? 0) * 48))
         }
@@ -69,7 +86,7 @@ import UniformTypeIdentifiers
         case .attention: height = 448
         case .cancelled: height = 280
         }
-        return height + (error == nil ? 0 : 64)
+        return height + (error == nil ? 0 : 64) + (showProgress ? 142 : 0)
     }
     init(_ configuration: LaunchConfiguration, appearanceDirectory: URL) {
         api = PetAPI(configuration)
@@ -86,12 +103,27 @@ import UniformTypeIdentifiers
         if appearance != saved { appearance = saved }
         customPicture = appearanceStore.imageData(for: saved).flatMap { NSImage(data: $0) }
     }
-    func start() {
+    func start(openOrganizerOnLaunch: Bool = false) {
         polling = Task { [weak self] in
             guard let self = self else { return }
             do { try await self.api.checkHealth(); if self.error != nil { self.error = nil } }
             catch { self.error = "暂时联系不上本地后台。请稍后重试，已有任务会保留。"; self.showBubble?(false) }
+            if openOrganizerOnLaunch {
+                await self.pollPortrait(first: false)
+                if self.portrait?.state == "ready" {
+                    self.openMemory()
+                } else if self.portrait?.decision != "disabled" {
+                    self.presentPortrait(self.portrait?.state == "idle" ? .welcome : .progress)
+                }
+                self.showBubble?(true)
+            }
             while !Task.isCancelled {
+                // Another client can connect a model while the idle form is already on screen.
+                let viewingSettings = self.portraitPage == .welcome || self.portraitPage == .setup
+                if self.portrait == nil || self.portrait?.state == "running" ||
+                    (!self.collapsed && (viewingSettings || self.showingMemory || self.portraitPage == .progress)) {
+                    await self.pollPortrait(first: self.selectedID == nil && !self.overlay && self.draft.isEmpty)
+                }
                 if !self.busy { await self.refresh() }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
@@ -126,7 +158,7 @@ import UniformTypeIdentifiers
         generation += 1
         selectedID = id
         restoringSelectedTask = false
-        task = nil; draft = ""; editing = false; error = nil; attachments = []; lastAttention = ""; resumePrompt = false; showingMemory = false
+        task = nil; draft = ""; editing = false; error = nil; attachments = []; lastAttention = ""; resumePrompt = false; showingMemory = false; portraitPage = nil
         UserDefaults.standard.set(id, forKey: api.configuration.defaultsKey)
         await refresh()
         showBubble?(true)
@@ -134,12 +166,16 @@ import UniformTypeIdentifiers
     func newGoal() {
         generation += 1; selectedID = nil; lastAttention = ""; restoringSelectedTask = false
         UserDefaults.standard.removeObject(forKey: api.configuration.defaultsKey)
-        task = nil; draft = ""; attachments = []; editing = false; error = nil; resumePrompt = false; showingMemory = false
+        task = nil; draft = ""; attachments = []; editing = false; error = nil; resumePrompt = false; showingMemory = false; portraitPage = nil
         showBubble?(true)
     }
     func submit() {
         var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (!text.isEmpty || editing), !busy, !showingMemory else { return }
+        guard (!text.isEmpty || editing), !busy, !overlay else { return }
+        if selectedID == nil, let status = portrait, status.model == nil {
+            presentPortrait(.setup)
+            return
+        }
         if editing {
             do { text = try PetBriefEdit.message(text, cost: editCost, minutes: editMinutes) }
             catch { self.error = error.localizedDescription; return }
@@ -167,10 +203,10 @@ import UniformTypeIdentifiers
             if self.mode == .working { self.hideBubble?() }
         }
     }
-    func control(_ action: String) {
+    func control(_ action: String, refill: Bool = false) {
         guard let current = task, ["pause", "resume", "cancel"].contains(action) else { return }
         perform {
-            let _: PetOK = try await self.api.request("/v1/tasks/\(current.id)/\(action)", method: "POST", body: [:])
+            let _: PetOK = try await self.api.request("/v1/tasks/\(current.id)/\(action)", method: "POST", body: refill ? ["refill": true] : [:])
             if action == "resume" { self.resumePrompt = false }
             await self.refresh()
             if action == "resume", self.mode == .working { self.hideBubble?() }
@@ -196,13 +232,18 @@ import UniformTypeIdentifiers
         }
     }
     func openMemory() {
+        if portrait?.decision == "pending" || portrait?.decision == "skipped" { presentPortrait(.welcome); return }
+        portraitPage = nil
         NSApp.keyWindow?.makeFirstResponder(nil)
         showingMemory = true
         guard !memoryLoading else { return }
         memoryLoading = true; memoryError = nil
         Task {
             defer { memoryLoading = false }
-            do { memory = try await api.request("/v1/environment/memory") }
+            do {
+                memory = try await api.request("/v1/environment/memory")
+                if portrait?.state == "ready" { portraitAction("ack") }
+            }
             catch { memoryError = "暂时无法读取用户记忆。可以重试，当前输入和任务会保留。" }
         }
     }
@@ -249,16 +290,17 @@ import UniformTypeIdentifiers
     }
     var resumeMessage: String {
         guard let task = task else { return "" }
+        if task.budget.cannotCheckCostLimit { return "部分费用无法估算，无法核对总预算。请先核对用量记录。" }
+        let incomplete = task.budget.hasUnknownCosts ? "部分费用无法估算；" : ""
+        if task.mode == .paused && !resumePrompt { return "\(incomplete)已用约 $\(PetBudget.money(task.budget.estimatedCostUsd))。继续将使用剩余预算与剩余时限。" }
         let cap = task.resumeBudget.maxEstimatedCostUsd.map { "$" + PetBudget.money($0) } ?? "\(task.resumeBudget.maxTotalTokens ?? 500000) token"
-        return "已用约 $\(PetBudget.money(task.budget.estimatedCostUsd))。这次会追加 \(cap)，时限 \(max(1, Int(task.resumeBudget.maxDurationMs / 60000))) 分钟。已完成的工作会保留。"
+        return "\(incomplete)已用约 $\(PetBudget.money(task.budget.estimatedCostUsd))。这次会追加 \(cap)，时限 \(max(1, Int(task.resumeBudget.maxDurationMs / 60000))) 分钟。已完成的工作会保留。"
     }
 }
 
 /** Original vector artwork. Only blink frames are timed; no assets or render engine. */
-final class CompanionView: NSView {
-    var press: (() -> Void)?
+final class CompanionView: PetDragView {
     var showMenu: (() -> Void)?
-    var moved: (() -> Void)?
     var resting = false { didSet { needsDisplay = true } }
     var delivered = false { didSet { needsDisplay = true } }
     var petAppearance = PetAppearance.original {
@@ -273,9 +315,6 @@ final class CompanionView: NSView {
     var animates = true { didSet { if !animates { timer?.invalidate(); timer = nil } } }
     private var blink = false
     private var timer: Timer?
-    private var startMouse = NSPoint.zero
-    private var startFrame = NSPoint.zero
-    private var dragged = false
     override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityElement(true); setAccessibilityRole(.button); setAccessibilityLabel("\(petAppearance.name)，点击交谈，拖动换位置，右键打开菜单")
@@ -289,15 +328,7 @@ final class CompanionView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     deinit { timer?.invalidate() }
     override var isFlipped: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func accessibilityPerformPress() -> Bool { press?(); return true }
-    override func mouseDown(with event: NSEvent) { startMouse = NSEvent.mouseLocation; startFrame = window?.frame.origin ?? .zero; dragged = false }
-    override func mouseDragged(with event: NSEvent) {
-        let now = NSEvent.mouseLocation
-        if hypot(now.x - startMouse.x, now.y - startMouse.y) > 4 { dragged = true }
-        if dragged { window?.setFrameOrigin(NSPoint(x: startFrame.x + now.x - startMouse.x, y: startFrame.y + now.y - startMouse.y)); moved?() }
-    }
-    override func mouseUp(with event: NSEvent) { if !dragged { press?() }; moved?() }
     override func rightMouseDown(with event: NSEvent) { showMenu?() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func draw(_ dirtyRect: NSRect) {
@@ -474,9 +505,6 @@ struct PetPreview: NSViewRepresentable {
     var picture: NSImage?
     var resting = false
     var delivered = false
-    var press: (() -> Void)?
-    var moved: (() -> Void)?
-    var menu: (() -> Void)?
     func makeNSView(context: Context) -> CompanionView {
         let view = CompanionView(frame: NSRect(x: 0, y: 0, width: 160, height: 146))
         view.animates = false; view.showsName = false
@@ -487,7 +515,6 @@ struct PetPreview: NSViewRepresentable {
         if view.customPicture !== picture { view.customPicture = picture }
         if view.resting != resting { view.resting = resting }
         if view.delivered != delivered { view.delivered = delivered }
-        view.press = press; view.moved = moved; view.showMenu = menu
     }
 }
 
@@ -576,7 +603,6 @@ private final class PetPanel: NSPanel {
         frameSetRequests += 1
         super.setFrame(frameRect, display: flag)
     }
-    override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval { 0.26 }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
@@ -594,14 +620,19 @@ private final class PetPanel: NSPanel {
     private var appearanceEditor: PetAppearanceEditor?
     private var restoreBubbleAfterSettings = false
     private var companionHidden = false
-    private var lastBubbleFrame: NSRect?
+    private var dragStart: (pet: NSRect, panel: NSRect)?
+    private var placement: (pet: NSRect, visible: NSRect, height: CGFloat)?
     init(_ configuration: LaunchConfiguration, appearanceDirectory: URL) { model = PetModel(configuration, appearanceDirectory: appearanceDirectory); super.init() }
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         pet = panel(NSSize(width: 160, height: 146), interactive: false)
         pet.title = model.appearance.name
         cat = CompanionView(frame: NSRect(x: 0, y: 0, width: 160, height: 146)); pet.contentView = cat
-        cat.press = { [weak self] in self?.toggle() }; cat.showMenu = { [weak self] in self?.showMenu() }; cat.moved = { [weak self] in self?.keepOnScreen(); self?.positionBubble(); self?.savePosition() }
+        cat.press = { [weak self] in self?.toggle() }
+        cat.showMenu = { [weak self] in self?.showMenu() }
+        cat.drag = { [weak self] origin, pointer, finished in
+            self?.moveWindows(byTitle: false, origin: origin, pointer: pointer, finished: finished)
+        }
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         if let stored = UserDefaults.standard.string(forKey: model.api.configuration.defaultsKey + ".position") {
             pet.setFrameOrigin(NSPointFromString(stored))
@@ -609,7 +640,10 @@ private final class PetPanel: NSPanel {
         keepOnScreen()
         bubble = panel(NSSize(width: 444, height: model.panelHeight), interactive: true) as? PetPanel
         bubble.title = "和桌面伙伴交谈"
-        let hosting = NSHostingView(rootView: PetBubble(model: model, close: { [weak self] in self?.hide() }, menu: { [weak self] in self?.showMenu() }))
+        let hosting = NSHostingView(rootView: PetBubble(model: model, close: { [weak self] in self?.hide() },
+            menu: { [weak self] in self?.showMenu() }, drag: { [weak self] origin, pointer, finished in
+                self?.moveWindows(byTitle: true, origin: origin, pointer: pointer, finished: finished)
+            }))
         hosting.sizingOptions = []
         bubble.contentView = hosting
         dock = panel(NSSize(width: 382, height: 100), interactive: true) as? PetPanel
@@ -625,7 +659,7 @@ private final class PetPanel: NSPanel {
         statusItem.button?.image = NSImage(systemSymbolName: "square.stack.3d.up.fill", accessibilityDescription: "Kada")
         statusItem.button?.target = self; statusItem.button?.action = #selector(statusPressed)
         updateAppearance()
-        positionBubble(); model.start()
+        positionBubble(); model.start(openOrganizerOnLaunch: CommandLine.arguments.contains("--open-organizer"))
         if let directory = model.api.configuration.smokeDirectory {
             Task {
                 if self.model.api.configuration.appearanceSmokeVerifyOnly == true { await verifyAppearanceReopen(directory) }
@@ -639,29 +673,56 @@ private final class PetPanel: NSPanel {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]; p.isFloatingPanel = true
         return p
     }
-    private func screen() -> NSScreen { NSScreen.screens.first { $0.frame.intersects(pet.frame) } ?? NSScreen.main! }
+    private func screen() -> NSScreen {
+        let center = NSPoint(x: pet.frame.midX, y: pet.frame.midY)
+        return NSScreen.screens.first { $0.frame.contains(center) } ?? pet.screen ?? NSScreen.main!
+    }
     private func keepOnScreen() {
-        let f = screen().visibleFrame
-        var origin = pet.frame.origin
-        origin.x = min(max(origin.x, f.minX), f.maxX - pet.frame.width)
-        origin.y = min(max(origin.y, f.minY), f.maxY - pet.frame.height)
-        pet.setFrameOrigin(origin)
+        let frame = PetWindowLayout.clamped(pet.frame, to: screen().visibleFrame)
+        if frame != pet.frame { pet.setFrameOrigin(frame.origin) }
+    }
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        guard pet != nil, bubble != nil, dock != nil else { return }
+        keepOnScreen()
+        positionBubble()
     }
     private func savePosition() { UserDefaults.standard.set(NSStringFromPoint(pet.frame.origin), forKey: model.api.configuration.defaultsKey + ".position") }
-    private func positionBubble() {
-        guard bubble != nil else { return }
-        let f = screen().visibleFrame
-        let target = PetWindowLayout.bubble(pet: pet.frame, visible: f, desired: NSSize(width: 444, height: model.panelHeight))
-        if lastBubbleFrame != target {
-            lastBubbleFrame = target
-            if bubble.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                // Do not invoke a final Swift override on animator()'s proxy as if it were PetPanel.
-                // AppKit's window resize entry point keeps the receiver a real window.
-                bubble.setFrame(target, display: true, animate: true)
-            } else { bubble.setFrame(target, display: true) }
+    private func moveWindows(byTitle: Bool, origin: NSPoint, pointer: NSPoint, finished: Bool) {
+        let start = dragStart ?? (pet: pet.frame, panel: bubble.frame)
+        dragStart = start
+        let visible = (NSScreen.screens.first { $0.frame.contains(pointer) } ?? screen()).visibleFrame
+        let frames = PetWindowLayout.dragged(pet: start.pet, panel: start.panel, byTitle: byTitle, origin: origin, visible: visible)
+        if frames.pet.origin != pet.frame.origin { pet.setFrameOrigin(frames.pet.origin) }
+        if bubble.isVisible { place(bubble, at: frames.panel) }
+        if dock.isVisible { positionDock(visible) }
+        if finished {
+            dragStart = nil
+            // Keep a manually moved panel in place across polling and collapse/reopen.
+            if bubble.isVisible && placement?.height == model.panelHeight && frames.panel.size == start.panel.size {
+                placement = (pet.frame, visible, model.panelHeight)
+            } else {
+                placement = nil
+                positionBubble()
+            }
+            savePosition()
         }
-        let dockFrame = PetWindowLayout.status(pet: pet.frame, visible: f, desired: NSSize(width: 282, height: 100))
-        if !NSEqualRects(dock.frame, dockFrame) { dock.setFrame(dockFrame, display: true) }
+    }
+    private func place(_ panel: NSPanel, at frame: NSRect) {
+        guard panel.frame != frame else { return }
+        if panel.frame.size == frame.size { panel.setFrameOrigin(frame.origin) }
+        else { panel.setFrame(frame, display: true) }
+    }
+    private func positionDock(_ visible: NSRect) {
+        place(dock, at: PetWindowLayout.status(pet: pet.frame, visible: visible, desired: NSSize(width: 282, height: 100)))
+    }
+    private func positionBubble() {
+        guard bubble != nil, dragStart == nil else { return }
+        let visible = screen().visibleFrame, height = model.panelHeight
+        if placement?.pet != pet.frame || placement?.visible != visible || placement?.height != height {
+            placement = (pet.frame, visible, height)
+            place(bubble, at: PetWindowLayout.bubble(pet: pet.frame, visible: visible, desired: NSSize(width: 444, height: height)))
+        }
+        positionDock(visible)
     }
     private func updateAppearance() {
         if cat.petAppearance != model.appearance { cat.petAppearance = model.appearance }
@@ -706,6 +767,7 @@ private final class PetPanel: NSPanel {
         add(menu, "新对话", #selector(newGoal))
         add(menu, "本机 Agent 与 Skills…", #selector(openEnvironment))
         add(menu, "用户记忆…", #selector(openUserMemory))
+        add(menu, "模型设置…", #selector(openModelSetup))
         let recent = NSMenu(title: "最近对话与任务")
         let recentItem = NSMenuItem(title: "最近对话与任务", action: nil, keyEquivalent: ""); recentItem.submenu = recent; menu.addItem(recentItem)
         recent.addItem(withTitle: "正在读取…", action: nil, keyEquivalent: "")
@@ -765,6 +827,7 @@ private final class PetPanel: NSPanel {
     @objc private func openFolder() { model.openFolder() }
     @objc private func reconnect() { Task { do { try await model.api.checkHealth(); model.error = nil; await model.refresh() } catch { model.error = "暂时联系不上本地后台。请重新启动桌面伙伴后重试。" }; show(focus: true) } }
     @objc private func openEnvironment() {
+        if model.portrait?.decision == "pending" || model.portrait?.decision == "skipped" { openUserMemory(); return }
         Task {
             do {
                 let environment: PetEnvironment = try await model.api.request("/v1/environment")
@@ -772,6 +835,9 @@ private final class PetPanel: NSPanel {
                 NSWorkspace.shared.open(URL(fileURLWithPath: path))
             } catch { model.error = error.localizedDescription; show(focus: false) }
         }
+    }
+    @objc private func openModelSetup() {
+        model.presentPortrait(.setup); show(focus: true)
     }
     @objc private func openUserMemory() {
         model.openMemory(); show(focus: true)
@@ -785,11 +851,42 @@ private final class PetPanel: NSPanel {
     private func runSmoke(_ directory: String) async {
         do {
             try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+            try await waitUntil { self.model.portraitPage == .welcome && self.bubble.isVisible }
+            let before: PetEnvironment = try await model.api.request("/v1/environment")
+            guard !before.enabled else { throw PetError.message("Unexpected access before consent") }
+            try snapshot(directory + "/16-welcome.png")
+            try verifyWindowGestures()
+            model.beginUnderstanding()
+            try await waitUntil { self.model.inlineSetup && self.model.portraitPage == .welcome }
+            let untouched: PetEnvironment = try await model.api.request("/v1/environment")
+            guard !untouched.enabled else { throw PetError.message("Expanding setup must not start a scan") }
+            try snapshot(directory + "/17-inline.png")
+            model.portraitAction("connectAndStart", ["model":"local-test/scripted","apiKey":"offline-fixture"])
+            try await waitUntil { self.model.portraitPage == .progress && self.model.portrait?.count != nil }
+            try snapshot(directory + "/18-progress.png")
+            hide()
+            try await waitUntil { self.model.showingMemory && !self.model.memoryLoading && self.model.memory?.understanding != nil && self.model.portrait?.state == "idle" }
+            guard !bubble.isVisible else { throw PetError.message("Profile must not interrupt the user") }
+            show(focus: false)
+            try await waitUntil { abs(self.bubble.frame.height - self.model.panelHeight) < 0.5 }
+            guard model.memory?.understanding?.sections.contains(where: { $0.project == "星河" }) == true else { throw PetError.message("Missing project from a shared memory file") }
+            try snapshot(directory + "/19-understanding.png")
+            model.presentPortrait(.library)
+            try await waitUntil { abs(self.bubble.frame.height - self.model.panelHeight) < 0.5 }
+            try snapshot(directory + "/20-library.png")
+            model.presentPortrait(.welcome)
+            try await waitUntil { self.model.portrait?.model == "local-test/scripted" && !self.model.inlineSetup }
+            try snapshot(directory + "/21-connected.png")
+            model.beginUnderstanding()
+            try await waitUntil { self.model.portraitPage == .progress }
+            try await waitUntil { self.model.showingMemory && !self.model.memoryLoading && self.model.portrait?.state == "idle" }
+            model.exitOverlay()
+            hide()
             let environment: PetEnvironment = try await model.api.request("/v1/environment")
             guard environment.enabled, environment.skills > 0, let overview = environment.overview,
                   FileManager.default.fileExists(atPath: overview) else { throw PetError.message("First-run local discovery must be available through the native client") }
             try await Task.sleep(nanoseconds: 350_000_000)
-            guard pet.isVisible, !bubble.isVisible else { throw PetError.message("Startup must show the desktop pet without opening the conversation") }
+            guard pet.isVisible, !bubble.isVisible else { throw PetError.message("Closing the profile should leave the desktop pet visible") }
             show(focus: false)
             guard pet.isVisible, bubble.isVisible, !pet.frame.intersects(bubble.frame) else { throw PetError.message("Opening the conversation must leave the desktop pet visible and unobstructed") }
             let availableAbove = screen().visibleFrame.maxY - 4 - pet.frame.maxY - 8
@@ -866,7 +963,7 @@ private final class PetPanel: NSPanel {
             let url = try PetFiles.artifact(file, workspace: task.workspace)
             guard try String(contentsOf: url).contains("来源") else { throw PetError.message("Missing source in actual deliverable") }
             try snapshot(directory + "/05-delivery.png")
-            let result: [String: Any] = ["ok": true, "pid": ProcessInfo.processInfo.processIdentifier, "taskId": task.id, "confirmed": task.confirmed, "artifacts": task.delivery?.artifacts ?? [], "screenshots": 16, "normalChat": true, "startupPetVisible": true, "petVisibleWhileOpen": true, "quietWhileWorking": true, "quietDelivery": true, "memoryPreservedDraft": true, "nativeInputChecks": inputChecks, "appearanceChecks": appearanceChecks, "petName": model.appearance.name, "environmentReachable": true]
+            let result: [String: Any] = ["ok": true, "pid": ProcessInfo.processInfo.processIdentifier, "taskId": task.id, "confirmed": task.confirmed, "artifacts": task.delivery?.artifacts ?? [], "screenshots": 24, "normalChat": true, "startupPetVisible": true, "petVisibleWhileOpen": true, "quietWhileWorking": true, "quietDelivery": true, "memoryPreservedDraft": true, "nativeInputChecks": inputChecks, "appearanceChecks": appearanceChecks, "petName": model.appearance.name, "environmentReachable": true]
             let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
             try data.write(to: URL(fileURLWithPath: directory + "/result.json"))
         } catch {
@@ -875,6 +972,59 @@ private final class PetPanel: NSPanel {
             try? data?.write(to: URL(fileURLWithPath: directory + "/result.json"))
         }
         NSApp.terminate(nil)
+    }
+    private func verifyWindowGestures() throws {
+        func find<T: NSView>(_ type: T.Type, in root: NSView) -> T? {
+            if let target = root as? T { return target }
+            for child in root.subviews { if let result = find(type, in: child) { return result } }
+            return nil
+        }
+        let host = bubble.contentView!
+        guard let button = find(PetCollapseButton.self, in: host),
+              let handle = find(PetDragView.self, in: host),
+              button.acceptsFirstMouse(for: nil), handle.acceptsFirstMouse(for: nil) else {
+            throw PetError.message("Missing first-click controls")
+        }
+        guard button.bounds.width >= 44, button.bounds.height >= 44, handle.bounds.width > 40, handle.bounds.height > 40 else {
+            throw PetError.message("Small collapse or drag target: \(button.bounds), \(handle.bounds)")
+        }
+        func event(_ kind: NSEvent.EventType, _ window: NSWindow, _ point: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: kind, location: window.convertPoint(fromScreen: point), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        let corner = bubble.convertPoint(toScreen: button.convert(NSPoint(x: 6, y: 6), to: nil))
+        bubble.sendEvent(event(.leftMouseDown, bubble, corner))
+        bubble.sendEvent(event(.leftMouseUp, bubble, corner))
+        guard !bubble.isVisible, model.collapsed else {
+            let target = host.hitTest(bubble.convertPoint(fromScreen: corner))
+            throw PetError.message("One edge click must collapse the bubble. Hit \(String(describing: target))")
+        }
+        let center = NSPoint(x: pet.frame.midX, y: pet.frame.midY)
+        pet.sendEvent(event(.leftMouseDown, pet, center))
+        pet.sendEvent(event(.leftMouseUp, pet, NSPoint(x: center.x + 2, y: center.y)))
+        guard bubble.isVisible else { throw PetError.message("Small pointer jitter must still count as a click") }
+        let original = pet.frame
+        defer {
+            pet.setFrameOrigin(original.origin); placement = nil
+            positionBubble(); savePosition()
+        }
+        for view in [handle, cat!] {
+            let window = view.window!, frame = window.frame
+            let point = window.convertPoint(toScreen: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil))
+            let dx: CGFloat = frame.midX > screen().visibleFrame.midX ? -30 : 30
+            let end = NSPoint(x: point.x + dx, y: point.y)
+            window.sendEvent(event(.leftMouseDown, window, point))
+            window.sendEvent(event(.leftMouseDragged, window, NSPoint(x: point.x + dx / 2, y: point.y)))
+            window.sendEvent(event(.leftMouseDragged, window, end))
+            guard abs(window.frame.minX - frame.minX - dx) < 1 else { throw PetError.message("Dragged panel lagged behind the pointer") }
+            window.sendEvent(event(.leftMouseUp, window, end))
+            let released = window.frame
+            updateAppearance()
+            guard window.frame == released, bubble.isVisible, !pet.frame.intersects(bubble.frame) else {
+                throw PetError.message("Release toggled or repositioned the bubble")
+            }
+        }
     }
     private func verifyPersonalization(_ directory: String) async throws -> Int {
         var checks = 0

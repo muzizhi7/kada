@@ -10,3 +10,5 @@ coverage/
 *.tsbuildinfo
 __pycache__/
 *.pyc
+desktop-model.json
+memory-consent.json

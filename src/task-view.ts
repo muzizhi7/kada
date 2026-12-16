@@ -12,7 +12,7 @@ export function taskView(status: TaskStatus) {
     reply: message ? { timestamp: message.timestamp, text: conversationAnswer(message)! } : null,
     brief: goal?.brief ?? null, briefDigest: status.briefDigest,
     confirmed: Boolean(goal?.confirmation), question: goal?.question ?? null, reason: goal?.reason ?? null,
-    budget: { estimatedCostUsd: status.budget.estimatedCostUsd, costLimit: status.budget.costLimit },
+    budget: { estimatedCostUsd: status.budget.estimatedCostUsd, costLimit: status.budget.costLimit, unknownCostBuckets: status.budget.unknownCostBuckets },
     resumeBudget: status.resumeBudget,
     delivery: status.status === "completed" && goal?.candidate ? {
       summary: goal.candidate.summary, artifacts: goal.candidate.artifacts,

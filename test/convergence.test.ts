@@ -18,6 +18,42 @@ import { scriptedFixture, until } from "./helpers.js";
 
 const call = (name: string, args: JsonObject) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
 
+test("verified progress allows more than three different repairs without extending the budget", async () => {
+  const paths = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
+  const f = await scriptedFixture(c => {
+    const writes = c.messages.filter(m => m.role === "toolResult" && m.toolName === "write" && !m.isError).length;
+    const repairs = c.messages.filter(m => m.role === "user" && typeof m.content === "string" && m.content.includes("SUPERVISOR_REWORK")).length;
+    if (writes < repairs && writes < paths.length) return call("write", { path: paths[writes]!, content: "done" });
+    return call("task_submit", { summary: "Files submitted.", artifacts: [] });
+  });
+  try {
+    const task = await f.runtime.create("Create five files.", f.workspace, paths.map(path => ({ type: "file_exists", path })));
+    const done = await until(() => f.runtime.status(task.id), s => s.status === "completed");
+    assert.equal(done.goal?.reworks, 5);
+    assert.equal(done.goal?.stalls, 0);
+    assert.equal(done.goal?.events.filter(event => event.type === "repair_progress").length, 4);
+    assert.equal(done.budget.costLimit, task.maxEstimatedCostUsd);
+  } finally { await f.close(); }
+});
+
+test("repeatedly losing and regaining one check cannot reset the progress limit", async () => {
+  const f = await scriptedFixture(c => {
+    const writes = c.messages.filter(m => m.role === "toolResult" && m.toolName === "write" && !m.isError).length;
+    const repairs = c.messages.filter(m => m.role === "user" && typeof m.content === "string" && m.content.includes("SUPERVISOR_REWORK")).length;
+    if (writes < repairs) return call("write", { path: "a.txt", content: repairs % 2 ? "YES" : "NO" });
+    return call("task_submit", { summary: "Files submitted.", artifacts: [] });
+  }, { maxReworks: 3, maxStalls: 8 });
+  try {
+    const task = await f.runtime.create("Create both required results.", f.workspace, [
+      { type: "file_contains", path: "a.txt", text: "YES" }, { type: "file_exists", path: "never.txt" },
+    ]);
+    const stopped = await until(() => f.runtime.status(task.id), s => s.status === "needs_attention");
+    assert.equal(stopped.goal?.reworks, 4);
+    assert.equal(stopped.goal?.events.filter(event => event.type === "repair_progress").length, 1);
+    assert.equal(stopped.goal?.repairProgress?.withoutProgress, 3);
+  } finally { await f.close(); }
+});
+
 test("new tasks keep optional plans advisory while real user and appended checks still trigger repair", async () => {
   const f = await scriptedFixture(c => {
     const results = c.messages.filter(m => m.role === "toolResult");

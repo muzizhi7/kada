@@ -2,6 +2,31 @@ import Foundation
 
 /// Places auxiliary panels without covering the draggable desktop companion.
 enum PetWindowLayout {
+    static func clamped(_ rect: CGRect, to bounds: CGRect) -> CGRect {
+        CGRect(x: max(bounds.minX, min(rect.minX, bounds.maxX - rect.width)),
+               y: max(bounds.minY, min(rect.minY, bounds.maxY - rect.height)),
+               width: rect.width, height: rect.height)
+    }
+
+    /// Keep the grabbed window under the pointer. Its companion can slide along the
+    /// edge, and only changes sides if it would cover the grabbed window.
+    static func dragged(pet: CGRect, panel: CGRect, byTitle: Bool, origin: CGPoint,
+                        visible: CGRect) -> (pet: CGRect, panel: CGRect) {
+        let leader = byTitle ? panel : pet, follower = byTitle ? pet : panel
+        let moved = clamped(CGRect(origin: origin, size: leader.size), to: visible)
+        let shifted = follower.offsetBy(dx: moved.minX - leader.minX, dy: moved.minY - leader.minY)
+        var other = clamped(shifted, to: visible)
+        if moved.insetBy(dx: -8, dy: -8).intersects(other) || !visible.contains(other) {
+            other = bubble(pet: moved, visible: visible, desired: follower.size)
+            // A narrow display may not fit the pair at this location. Keep the pet full size.
+            if byTitle && other.size != pet.size {
+                let fixedPet = clamped(pet, to: visible)
+                return (fixedPet, bubble(pet: fixedPet, visible: visible, desired: panel.size))
+            }
+        }
+        return byTitle ? (other, moved) : (moved, other)
+    }
+
     static func bubble(pet: CGRect, visible: CGRect, desired: CGSize, gap: CGFloat = 8) -> CGRect {
         let bounds = visible.insetBy(dx: 4, dy: 4)
         let width = min(desired.width, bounds.width)
@@ -78,7 +103,13 @@ struct PetBrief: Decodable, Equatable {
     let questions: [String]
     let budget: PetBudget
 }
-struct PetUsage: Decodable, Equatable { let estimatedCostUsd: Double; let costLimit: Double? }
+struct PetUsage: Decodable, Equatable {
+    let estimatedCostUsd: Double
+    let costLimit: Double?
+    let unknownCostBuckets: [String]?
+    var hasUnknownCosts: Bool { !(unknownCostBuckets ?? []).isEmpty }
+    var cannotCheckCostLimit: Bool { costLimit != nil && hasUnknownCosts }
+}
 struct PetDelivery: Decodable, Equatable {
     let summary: String
     let artifacts: [String]
@@ -135,7 +166,7 @@ struct PetCreated: Decodable { let id: String }
 struct PetOK: Decodable { let ok: Bool }
 struct PetHealth: Decodable { let status: String; let version: String; var buildId: String?; var capabilities: [String]? }
 struct PetEnvironment: Decodable { let enabled: Bool; let agents: Int; let skills: Int; let plugins: Int; let overview: String?; let memory: String? }
-struct PetMemoryCitation: Decodable, Equatable {
+struct PetMemoryCitation: Decodable, Hashable {
     let path: String
     let quote: String
     let sha256: String
@@ -150,7 +181,9 @@ struct PetMemoryFact: Decodable, Identifiable, Equatable {
     let project: String?
     let certainty: String
     let evidence: [PetMemoryCitation]
+    let provider: String?
     let origin: String?
+    let overview: Bool?
     var domainKey: String { ["general", "work", "life"].contains(domain ?? "") ? domain! : "unknown" }
     static func domainLabel(_ key: String) -> String {
         switch key { case "general": return "通用"; case "work": return "工作"; case "life": return "个人生活"; default: return "待分类" }
@@ -176,7 +209,19 @@ struct PetMemoryConnection: Decodable {
     let life: Bool
     let handoff: Bool
 }
+struct PetUnderstanding: Decodable {
+    struct Section: Decodable {
+        let project: String?
+        let domain: String?
+        let text: String
+        let refs: [String]
+    }
+    let text: String
+    let count: Int
+    let sections: [Section]
+}
 struct PetMemoryView: Decodable {
+    let understanding: PetUnderstanding?
     let pending: [PetMemoryItem]?
     let handoffs: [PetMemoryItem]?
     let connections: [PetMemoryConnection]?
@@ -187,6 +232,10 @@ struct PetMemoryView: Decodable {
     let facts: [PetMemoryFact]
     let notices: [String]
     var organizedFacts: [PetMemoryFact] { facts.filter { $0.origin == "organized" } }
+    var summaries: [PetMemoryFact] { organizedFacts.filter { $0.overview == true }.sorted {
+        if $0.scope != $1.scope { return $0.scope == "global" }
+        return $0.domainKey == "general" && $1.domainKey != "general"
+    } }
     var sourceFacts: [PetMemoryFact] { facts.filter { $0.origin != "organized" } }
 }
 

@@ -50,6 +50,7 @@ export function usageText(status: TaskStatus): string {
   const context = status.contextUsage;
   return [
     `估算费用：$${budget.estimatedCostUsd.toFixed(4)}${budget.costLimit === null ? "" : ` / $${budget.costLimit}`}（Pi 用量估算，非供应商账单）`,
+    ...(budget.unknownCostBuckets.length ? [`部分费用缺失，已计金额不完整：${budget.unknownCostBuckets.join("、")}。`] : []),
     `累计 token：${budget.totalTokens}${budget.tokenLimit === null ? "；未设累计 token 硬限" : ` / ${budget.tokenLimit}`}`,
     `非缓存输入：${budget.inputTokens}；缓存读取：${budget.cachedTokens}；缓存写入：${budget.cacheWriteTokens ?? 0}；输出：${budget.outputTokens}`,
     context ? `主 Agent 当前上下文：约 ${context.estimatedTokens}${context.contextWindow === null ? "" : ` / ${context.contextWindow}`} token（Pi 估算；不是累计用量）` : "主 Agent 当前上下文：暂无估算。",
