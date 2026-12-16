@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Type } from "@earendil-works/pi-ai";
 import { createReadTool } from "@earendil-works/pi-durable/tools";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
-import { acceptanceChecks, CheckSchema, type AcceptanceCheck } from "./checks.js";
+import { acceptanceChecks, CheckSchema, type AcceptanceCheck, type RequiredArtifact } from "./checks.js";
 import { GoalDoc, goalEvent, goalExtension, plain, type GoalState } from "./goal.js";
 import type { PathSnapshot, Workspace } from "./workspace.js";
 
@@ -11,6 +11,8 @@ export type TaskBrief = {
   revision: number;
   outcome: string;
   deliverables: string[];
+  /** Only new briefs pin workspace paths. Historical descriptions stay descriptive. */
+  requiredArtifacts?: RequiredArtifact[];
   inputs: string[];
   criteria: { text: string; method: "check" | "inspect";
     verification?: { command: string; inputs: string[]; outputs: string[] } }[];
@@ -36,6 +38,15 @@ export function budgetValues(value: TaskBudget): TaskBudget {
 const text = Type.String({ minLength: 1, maxLength: 2000 });
 const lines = (minimum = 0, maximum = 16) => Type.Array(text, { minItems: minimum, maxItems: maximum });
 
+// Older models also supply standalone filenames. Never extract paths from prose.
+function delivery(value: string | RequiredArtifact | { kind: "text"; description: string }) {
+  if (typeof value !== "string") return value;
+  const path = value.trim();
+  if (/^[\p{L}\p{N}_./-]+\/$/u.test(path) && path !== "./") return { kind: "directory" as const, path };
+  if (/^[\p{L}\p{N}_./-]+\.[a-zA-Z][a-zA-Z0-9]*$/u.test(path)) return { kind: "file" as const, path };
+  return { kind: "text" as const, description: value };
+}
+
 /** Only reads and one business-state tool; execution tools are absent until host confirmation. */
 export function preparationExtension(workspace: Workspace, defaults: TaskBudget, options: {
   /** Ordinary conversations create business goal state only when this tool is used. */
@@ -52,7 +63,10 @@ export function preparationExtension(workspace: Workspace, defaults: TaskBudget,
     defineTool({
       name: "task_prepare", description: (options.startGoal ? "Start a Goal only for substantive work the user actually requested: concrete deliverables, project/file changes or sustained execution. Never use for greetings, questions, advice, background/memory discussion or closing remarks; answer those directly. " : "") + "Save a concise task brief for the user. Ask only material unanswered questions; otherwise propose deliverables, scope, standards and total budget. For an existing project test or supplied independent checker, put its exact command and unchanged input paths plus expected output paths in criterion.verification (check only). Inputs must already exist; confirmation pins their original bytes. Do not list editable source as immutable input. New self-tests remain ordinary checks and are not independent proof. Only the host can accept user confirmation. Ends this planning run.",
       parameters: Type.Object({
-        outcome: text, deliverables: lines(1), inputs: lines(),
+        outcome: text, deliverables: Type.Array(Type.Union([
+          Type.Object({ kind: Type.Union([Type.Literal("file"), Type.Literal("directory")]), path: text }),
+          Type.Object({ kind: Type.Literal("text"), description: text }), text,
+        ]), { minItems: 1, maxItems: 16, description: "Use a file or directory with its exact workspace path for every required filesystem output. Use text with a description for a written response. Bare filenames and trailing-slash paths are also checked." }), inputs: lines(),
         criteria: Type.Array(Type.Object({ text, method: Type.Union([Type.Literal("check"), Type.Literal("inspect")]),
           verification: Type.Optional(Type.Object({ command: Type.String({ minLength: 1, maxLength: 16000 }),
             inputs: lines(1), outputs: lines(1) })) }), { minItems: 1, maxItems: 16 }),
@@ -67,6 +81,19 @@ export function preparationExtension(workspace: Workspace, defaults: TaskBudget,
             catch { throw new Error(`Verification input must already exist as an original file/directory: ${path}. Put new tests and editable source in outputs, or use an ordinary self-check without a fixed verification contract.`); }
           }
         }
+        const items = args.deliverables.map(delivery);
+        const paths = new Map<string, RequiredArtifact>();
+        for (const item of items) {
+          if (item.kind === "text") continue;
+          const path = await workspace.path(item.path);
+          if (!item.path.trim() || path === workspace.root) throw new Error("Specify an output path inside the workspace");
+          const previous = paths.get(path);
+          if (previous && previous.kind !== item.kind) throw new Error("One output cannot be both a file and a directory");
+          paths.set(path, { kind: item.kind, path: item.path });
+        }
+        const requiredArtifacts = [...paths.values()];
+        const deliverables = items.map(item => item.kind === "text" ? item.description :
+          (item.kind === "directory" ? "目录 " : "文件 ") + item.path);
         const initial = options.startGoal ? await options.startGoal() : undefined;
         const result = await api.commit(async tx => {
           const state = await tx.doc(GoalDoc), key = String(api.taskId);
@@ -82,7 +109,8 @@ export function preparationExtension(workspace: Workspace, defaults: TaskBudget,
               Object.assign(state, initial, { initialized: true });
               goalEvent(state, "created", state.objective);
             }
-            state.brief = { ...args, revision: (state.brief?.revision ?? 0) + 1, checks, budget: budgetValues({ ...defaults, ...args.budget }) };
+            state.brief = { ...args, deliverables, ...(requiredArtifacts.length ? { requiredArtifacts } : {}),
+              revision: (state.brief?.revision ?? 0) + 1, checks, budget: budgetValues({ ...defaults, ...args.budget }) };
             state.phase = args.questions.length ? "clarifying" : "awaiting_confirmation";
             state.question = args.questions.length ? args.questions.join("\n") : null;
             state.reason = args.questions.length ? "Material information is missing; no execution has been authorized." : "Review the task brief and total budget before execution.";

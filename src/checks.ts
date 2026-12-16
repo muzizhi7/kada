@@ -13,6 +13,7 @@ export type AcceptanceCheck =
   | { type: "file_exists"; path: string }
   | { type: "file_contains"; path: string; text: string }
   | { type: "json_value"; path: string; pointer: string; equals: string | number | boolean | null };
+export type RequiredArtifact = { kind: "file" | "directory"; path: string };
 export type FileEvidence = FileSnapshot;
 export type MechanicalReport = {
   passed: boolean;
@@ -57,7 +58,7 @@ export function failedCheckFeedback(report: MechanicalReport): string {
 }
 
 /** Independent of the agent's assertions; inspect original bytes through the workspace boundary. */
-export async function checkArtifacts(workspace: Workspace, artifacts: string[], checks: AcceptanceCheck[], unfinished: string[] = [], options: { advisoryPlan?: boolean } = {}): Promise<MechanicalReport> {
+export async function checkArtifacts(workspace: Workspace, artifacts: string[], checks: AcceptanceCheck[], unfinished: string[] = [], options: { advisoryPlan?: boolean; requiredArtifacts?: RequiredArtifact[] } = {}): Promise<MechanicalReport> {
   const results: MechanicalReport["results"] = [];
   const contents = new Map<string, string>();
   const files = new Map<string, FileEvidence>();
@@ -85,8 +86,15 @@ export async function checkArtifacts(workspace: Workspace, artifacts: string[], 
     try { results.push({ label, passed: true, detail: await test() }); }
     catch (error) { results.push({ label, passed: false, detail: errorText(error) }); }
   };
-  for (const path of artifacts) await run(`artifact: ${path}`, async () => {
+  const required = new Map(options.requiredArtifacts?.map(item => [item.path, item.kind]));
+  for (const path of new Set([...artifacts, ...required.keys()])) await run(`artifact: ${path}`, async () => {
+    // File requirements use the same byte snapshot as file_exists, even if the agent omitted the path.
+    if (required.get(path) === "file") {
+      await inspect(path);
+      return "Required workspace file exists; original byte size and SHA-256 recorded. This does not validate contents or format.";
+    }
     const snapshot = await workspace.inspectTree(path);
+    if (required.get(path) === "directory" && !("kind" in snapshot.root)) throw new Error(`Expected a workspace directory: ${path}`);
     for (const file of snapshot.files) remember(file);
     if ("kind" in snapshot.root) {
       const previous = directories.get(snapshot.root.path);

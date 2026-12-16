@@ -123,7 +123,9 @@ export function goalExtension(options: { advisoryPlan?: boolean; captureSkill?: 
           evidence: Type.String({ minLength: 1, maxLength: 2000 }), proofIds: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 8 })) }), { maxItems: 16 })) }), replay: "safe", executionMode: "sequential",
       execute: async (args, api, context) => ({ output: output(await mutate(api, context, goal => {
         if (args.criteria && new Set(args.criteria.map(c => c.id)).size !== args.criteria.length) throw new Error("Criterion IDs must be unique");
-        goal.candidate = { id: String(api.taskId), revision: goal.revision, summary: args.summary, artifacts: [...new Set(args.artifacts)], ...(args.criteria ? { criteria: args.criteria } : {}) };
+        const required = goal.confirmation ? goal.brief?.requiredArtifacts ?? [] : [];
+        const artifacts = [...new Set([...args.artifacts, ...required.map(item => item.path)])];
+        goal.candidate = { id: String(api.taskId), revision: goal.revision, summary: args.summary, artifacts, ...(args.criteria ? { criteria: args.criteria } : {}) };
         if (options.captureSkill && "skill" in args && typeof args.skill === "string") goal.candidate.skill = args.skill;
         goal.phase = "submitted"; goal.review = null; goal.mechanical = null; goal.verification = null;
         goalEvent(goal, "submitted", args.summary);

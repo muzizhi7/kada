@@ -1,5 +1,5 @@
 import { mkdir, readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
@@ -10,7 +10,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import type { Config, ModelRef } from "./config.js";
 import { ReadEvidence, TextFileError, Workspace, workspaceExtension } from "./workspace.js";
 import { delegationExtension } from "./delegation.js";
-import { atomicJson, errorText, readJson, SerialQueue } from "./util.js";
+import { atomicJson, errorText, mapConcurrent, readJson, SerialQueue } from "./util.js";
 import { validateModel } from "./models.js";
 import { acceptanceChecks, checkArtifacts, failedCheckFeedback, type AcceptanceCheck, type MechanicalReport } from "./checks.js";
 import { GoalDoc, Reviews, goalEvent, goalExtension, plain, readGoal, reviewExtension, type GoalState } from "./goal.js";
@@ -95,7 +95,10 @@ export class LocalRuntime {
       void this.changes.run(async () => {
         if (this.closing) return;
         for (const active of this.active.values()) if (active.enabled) {
-          try { await this.supervise(active); }
+          try {
+            await this.supervise(active);
+            if (!active.enabled) await this.closeTask(active.meta.id);
+          }
           catch (error) {
             active.enabled = false;
             try {
@@ -125,26 +128,58 @@ export class LocalRuntime {
     if (this.config.discovery !== true) return { enabled: false, updatedAt: null, facts: [], notices: [] };
     return this.discovery.memoryView();
   }
-  async metadata(id: string): Promise<TaskMeta> { return readJson<TaskMeta>(this.metaFile(id)); }
+  async metadata(id: string): Promise<TaskMeta> {
+    const meta = await readJson<TaskMeta>(this.metaFile(id));
+    if (meta?.id !== id || typeof meta.workspace !== "string" || !isAbsolute(meta.workspace) ||
+        typeof meta.objective !== "string" || !meta.objective.trim() || typeof meta.model?.provider !== "string" ||
+        typeof meta.model.modelId !== "string" || !Number.isFinite(meta.createdAt) || !Number.isFinite(meta.deadlineAt) ||
+        !Number.isSafeInteger(meta.maxSubagents) || !["active", "paused", "cancelled", "budget_limited"].includes(meta.control) ||
+        (meta.schemaVersion !== undefined && meta.schemaVersion !== 2 && meta.schemaVersion !== 3)) throw new Error("Invalid task metadata");
+    return meta;
+  }
+  private warnTask(id: string, operation: string, error: unknown) {
+    // JSON parse errors may contain user data. Only report the identifier and error category.
+    const reason = error instanceof Error ? (error as NodeJS.ErrnoException).code ?? error.name : "unknown";
+    console.warn(JSON.stringify({ task: id, operation, reason }));
+  }
   private async metadataList(): Promise<TaskMeta[]> {
-    await mkdir(join(this.config.dataDir, "tasks"), { recursive: true, mode: 0o700 });
-    const names = await readdir(join(this.config.dataDir, "tasks"));
-    const values = await Promise.all(names.filter(n => /^[a-f0-9-]{36}$/.test(n)).map(n => this.metadata(n)));
-    return values.sort((a, b) => b.createdAt - a.createdAt);
+    const root = join(this.config.dataDir, "tasks");
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    const entries = await readdir(root, { withFileTypes: true });
+    const tasks = entries.filter(e => e.isDirectory() && /^[a-f0-9-]{36}$/.test(e.name));
+    const values = await mapConcurrent(tasks, 8, async ({ name }) => {
+      try { return await this.metadata(name); }
+      catch (error) { this.warnTask(name, "metadata", error); }
+    });
+    return values.filter(meta => meta !== undefined).sort((a, b) => b.createdAt - a.createdAt);
   }
   async list() {
     const result = [];
     for (const meta of await this.metadataList()) {
-      const status = await this.status(meta.id);
-      result.push({ ...meta, objective: status.objective, deadlineAt: status.deadlineAt, status: status.status, workerCount: status.workerCount, phase: status.goal?.phase });
+      try {
+        const status = await this.status(meta.id);
+        result.push({ ...meta, objective: status.objective, deadlineAt: status.deadlineAt, status: status.status, workerCount: status.workerCount, phase: status.goal?.phase });
+      } catch (error) { this.warnTask(meta.id, "list", error); }
     }
     return result;
   }
   async recover(): Promise<void> {
     for (const meta of await this.metadataList()) {
-      if (meta.control === "active") await this.open(meta, true);
-      else if (meta.control === "cancelled") await this.cancel(meta.id);
+      try {
+        if (meta.control === "active") await this.withTask(meta.id, async () => {
+          try { await this.open(meta, true); }
+          catch (error) { await this.closeTask(meta.id); throw error; }
+        });
+        else if (meta.control === "cancelled") await this.cancel(meta.id);
+      } catch (error) { this.warnTask(meta.id, "recover", error); }
     }
+  }
+  /** Keep live work open. Historical reads and idle commands borrow the persisted Pi session. */
+  private withTask<T>(id: string, action: () => Promise<T>): Promise<T> {
+    return this.changes.run(async () => {
+      try { return await action(); }
+      finally { if (this.active.get(id)?.enabled === false) await this.closeTask(id); }
+    });
   }
   async create(objective: string, workspace?: string, acceptance: unknown = [], options: { prepare?: boolean; chat?: boolean } = {}): Promise<TaskMeta> {
     return this.changes.run(async () => {
@@ -240,7 +275,11 @@ export class LocalRuntime {
           goalEvent(state, "created", meta.objective);
         });
         await this.configureStage(active);
-      } catch (error) { await storage.close(ctx); throw error; }
+      } catch (error) {
+        if (active) await this.closeTask(meta.id);
+        else await storage.close(ctx);
+        throw error;
+      }
     }
     if (run && meta.control === "active") {
       const goal = await this.goalState(active);
@@ -352,9 +391,9 @@ export class LocalRuntime {
   private async latest(active: Active, conversationId = active.root.id) {
     return (await active.storage.scanSubmissions({ conversationId, order: "descending" }, 1, undefined, ctx)).items[0];
   }
-  private async budgetReason(active: Active, goal?: GoalState): Promise<string | undefined> {
+  private async budgetReason(active: Active, goal?: GoalState, usage?: ReturnType<typeof taskUsage>): Promise<string | undefined> {
     if (!goal && active.meta.entrypoint !== "chat") return;
-    const used = taskUsage(await active.harness.usage(ctx));
+    const used = usage ?? taskUsage(await active.harness.usage(ctx));
     const costLimit = goal ? goal.costLimit : active.meta.chatBudget?.costLimit ?? active.meta.maxEstimatedCostUsd ?? 1;
     const tokenLimit = goal ? goal.tokenLimit : active.meta.chatBudget?.tokenLimit ?? active.meta.maxTotalTokens ?? null;
     if (costLimit !== undefined && used.estimatedCostUsd >= costLimit) return `Task estimated cost budget exhausted ($${used.estimatedCostUsd.toFixed(4)} / $${costLimit})`;
@@ -386,7 +425,7 @@ export class LocalRuntime {
     if (["completed", "blocked", "waiting_user", "needs_attention", "failed"].includes(goal.phase)) {
       if (busy) await this.abortAll(active);
       await this.finishLearning(active);
-      this.options.computer?.release(active.meta.id); active.enabled = false; return;
+      active.enabled = false; return;
     }
     if (Date.now() >= this.deadline(active, goal)) { await this.limit(active, "Task time budget exhausted"); return; }
     const budgetReason = await this.budgetReason(active, goal);
@@ -399,7 +438,7 @@ export class LocalRuntime {
     if (latest.status === "unanswered") {
       await this.updateGoal(active, state => { state.phase = "failed"; state.reason = `Model run failed: ${latest.reason}`; goalEvent(state, "failed", state.reason); });
       await this.finishLearning(active);
-      this.options.computer?.release(active.meta.id); active.enabled = false; return;
+      active.enabled = false; return;
     }
     if (latest.status !== "done" || goal.lastEvaluated === String(latest.id)) return;
     if (active.meta.preparation && !goal.confirmation) {
@@ -424,7 +463,7 @@ export class LocalRuntime {
         goalEvent(state, "completed", "Task checks passed");
       });
       await this.finishLearning(active);
-      this.options.computer?.release(active.meta.id); active.enabled = false; return;
+      active.enabled = false; return;
     }
     await active.harness.commit(async tx => {
       const state = await tx.doc(GoalDoc);
@@ -438,7 +477,9 @@ export class LocalRuntime {
     await this.dispatchReview(active, await readGoal(active.harness));
   }
   private async check(active: Active, goal: GoalState): Promise<MechanicalReport> {
-    const report = await checkArtifacts(active.workspace, goal.candidate?.artifacts ?? [], goal.checks.map(c => c.check), goal.plan.filter(s => s.status !== "done").map(s => s.id), { advisoryPlan: active.meta.planPolicy === "advisory" });
+    const report = await checkArtifacts(active.workspace, goal.candidate?.artifacts ?? [], goal.checks.map(c => c.check), goal.plan.filter(s => s.status !== "done").map(s => s.id), {
+      advisoryPlan: active.meta.planPolicy === "advisory", requiredArtifacts: goal.confirmation ? goal.brief?.requiredArtifacts : undefined,
+    });
     if (goal.confirmation && goal.brief) {
       for (const [index, criterion] of goal.brief.criteria.entries()) {
         const item = goal.candidate?.criteria?.find(c => c.id === index + 1);
@@ -517,7 +558,7 @@ export class LocalRuntime {
     }
     if (verdict.verdict === "blocked") {
       await this.updateGoal(active, state => { state.phase = "blocked"; state.reason = verdict.reason; goalEvent(state, "blocked", verdict.reason); });
-      this.options.computer?.release(active.meta.id); active.enabled = false; return;
+      active.enabled = false; return;
     }
     if (verdict.verdict !== "pass") { await this.reject(active, goal, `Independent review: ${verdict.reason}\n${verdict.evidence.join("\n")}`, String(latest?.id)); return; }
     const readPaths = await active.harness.commit(async tx => plain((await tx.doc(ReadEvidence)).files[String(review.conversationId)] ?? []), ctx);
@@ -537,7 +578,7 @@ export class LocalRuntime {
       goalEvent(state, "completed", verdict.reason);
     });
     await this.finishLearning(active);
-    this.options.computer?.release(active.meta.id); active.enabled = false;
+    active.enabled = false;
   }
   private async reject(active: Active, goal: GoalState, reason: string, evaluated: string): Promise<void> {
     const fingerprint = createHash("sha256").update(JSON.stringify({
@@ -564,7 +605,7 @@ export class LocalRuntime {
     await this.closeTask(active.meta.id);
   }
   async status(id: string) {
-    return this.changes.run(async () => {
+    return this.withTask(id, async () => {
       const meta = await this.metadata(id);
       const active = await this.open(meta, false);
       const submission = await this.latest(active);
@@ -577,6 +618,9 @@ export class LocalRuntime {
         goal.phase === "working" ? busy ? "running" : "pending" : ["clarifying", "awaiting_confirmation"].includes(goal.phase) && busy ? "running" : goal.phase === "submitted" ? "verifying" : goal.phase :
         busy ? "running" : submission?.status === "done" ? "answered" : submission?.status === "unanswered" ? "failed" : "pending";
       const usage = await active.harness.usage(ctx);
+      const used = taskUsage(usage);
+      // Release answered chats on the first idle poll. Let supervision persist any budget stop.
+      if (!busy && !goal && active.enabled && !await this.budgetReason(active, undefined, used)) active.enabled = false;
       const compactions = await this.compactionTotals(active, conversations);
       const workerIds = new Set(conversations.filter(c => c.owner).map(c => c.id));
       const interaction = meta.entrypoint === "chat" && !goal ? "chat" as const : "goal" as const;
@@ -586,7 +630,7 @@ export class LocalRuntime {
         compactions: compactions.total, rootCompactions: compactions.root,
         contextUsage: { estimatedTokens: estimateContextTokens(context.messages).tokens,
           contextWindow: this.options.models.getModel(meta.model.provider, meta.model.modelId)?.contextWindow ?? null },
-        budget: { ...taskUsage(usage), tokenLimit: goal ? goal.tokenLimit : meta.entrypoint === "chat" ? meta.chatBudget?.tokenLimit ?? meta.maxTotalTokens ?? null : null,
+        budget: { ...used, tokenLimit: goal ? goal.tokenLimit : meta.entrypoint === "chat" ? meta.chatBudget?.tokenLimit ?? meta.maxTotalTokens ?? null : null,
           costLimit: goal ? goal.costLimit ?? null : meta.entrypoint === "chat" ? meta.chatBudget?.costLimit ?? meta.maxEstimatedCostUsd ?? 1 : null },
         resumeBudget: this.resumeBudget(meta, goal),
         conversations, tasks: inspection.tasks, usage };
@@ -594,7 +638,7 @@ export class LocalRuntime {
   }
   /** Only a host/user action can freeze the displayed brief and unlock execution. */
   async confirm(id: string, revision: number, digest: string): Promise<void> {
-    await this.changes.run(async () => {
+    await this.withTask(id, async () => {
       const meta = await this.metadata(id);
       if (meta.control !== "active") throw new Error(`Task is ${meta.control}; resume it before confirmation`);
       const active = await this.open(meta, false), goal = await this.goalState(active);
@@ -603,7 +647,7 @@ export class LocalRuntime {
       if (goal.confirmation) {
         await this.configureStage(active);
         await this.dispatchOutbox(active);
-        active.enabled = goal.phase === "working";
+        active.enabled ||= goal.phase === "working";
         return;
       }
       if (goal.phase !== "awaiting_confirmation" || goal.brief.questions.length) throw new Error("请先补齐任务说明中的必要信息，再确认执行。");
@@ -635,7 +679,7 @@ export class LocalRuntime {
     });
   }
   async followUp(id: string, message: string, requestId: string = randomUUID()): Promise<void> {
-    await this.changes.run(async () => {
+    await this.withTask(id, async () => {
       if (!message.trim() || message.length > 32000) throw new Error("Provide a message between 1 and 32000 characters");
       if (!requestId.trim() || requestId.length > 200) throw new Error("requestId must contain 1 to 200 characters");
       const meta = await this.metadata(id);
@@ -681,14 +725,14 @@ export class LocalRuntime {
     });
   }
   async pause(id: string): Promise<void> {
-    await this.changes.run(async () => {
+    await this.withTask(id, async () => {
       const meta = await this.metadata(id);
       if (meta.control === "cancelled") throw new Error("Cancelled tasks cannot be paused");
       meta.control = "paused"; await atomicJson(this.metaFile(id), meta); await this.closeTask(id);
     });
   }
   async resume(id: string): Promise<void> {
-    await this.changes.run(async () => {
+    await this.withTask(id, async () => {
       const meta = await this.metadata(id);
       if (meta.control === "cancelled") throw new Error("Cancelled tasks cannot be resumed");
       await this.closeTask(id);
@@ -723,7 +767,7 @@ export class LocalRuntime {
     });
   }
   async cancel(id: string): Promise<void> {
-    await this.changes.run(async () => {
+    await this.withTask(id, async () => {
       const meta = await this.metadata(id);
       meta.control = "cancelled"; await atomicJson(this.metaFile(id), meta);
       const active = await this.open(meta, false);
