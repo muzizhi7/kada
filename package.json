@@ -54,8 +54,10 @@
     "typescript": "7.0.2"
   },
   "overrides": {
-    "minimatch": "11.0.1",
-    "undici": "8.12.2"
+    "minimatch": "11.0.13",
+    "undici": "8.12.2",
+    "cross-spawn": "7.1.2",
+    "semver": "7.8.6"
   },
   "license": "MIT",
   "author": "muzizhi7",
