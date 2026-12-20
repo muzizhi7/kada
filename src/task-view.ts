@@ -12,6 +12,8 @@ export function taskView(status: TaskStatus) {
     reply: message ? { timestamp: message.timestamp, text: conversationAnswer(message)! } : null,
     brief: goal?.brief ?? null, briefDigest: status.briefDigest,
     confirmed: Boolean(goal?.confirmation), question: goal?.question ?? null, reason: goal?.reason ?? null,
+    wait: goal?.wait ?? null, approval: goal?.approval ?? null,
+    automation: status.automation ?? null,
     budget: { estimatedCostUsd: status.budget.estimatedCostUsd, costLimit: status.budget.costLimit, unknownCostBuckets: status.budget.unknownCostBuckets },
     resumeBudget: status.resumeBudget,
     delivery: status.status === "completed" && goal?.candidate ? {

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
+import { privateDirectory } from "./private-files.js";
 import { relative, basename, join, isAbsolute, sep } from "node:path";
 import { Type } from "@earendil-works/pi-ai";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
@@ -48,7 +49,7 @@ export class MethodStore {
   private changes = new SerialQueue();
   private constructor(readonly files: Workspace) {}
   static async open(dataDir: string) {
-    await mkdir(join(dataDir, "learned-methods"), { recursive: true, mode: 0o700 });
+    await privateDirectory(join(dataDir, "learned-methods"));
     return new MethodStore(await Workspace.open(join(dataDir, "learned-methods")));
   }
   private async index(): Promise<Record<string, Head>> {

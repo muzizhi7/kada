@@ -10,6 +10,7 @@ import { LocalRuntime } from '../src/runtime.js';
 import { Workspace } from '../src/workspace.js';
 import { usageText } from '../src/presentation.js';
 import { hasTool, scriptedFixture, until } from './helpers.js';
+import { assertPrivate } from './permissions.js';
 
 const call = (name: string, args: JsonObject) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: 'toolUse' });
 const results = (c: TranscriptContext, name: string) => c.messages.filter((m): m is Extract<TranscriptContext['messages'][number], {role:'toolResult'}> => m.role === 'toolResult' && m.toolName === name);
@@ -72,7 +73,7 @@ test('native Skills capture verified files, route by description without keyword
     reopened=new LocalRuntime({...f.settings,learning:false},{models:f.models}); await reopened.recover();
     const restored=await reopened.status(next.id);
     assert.deepEqual(restored.goal!.skills!.pins,pins); assert.deepEqual(restored.budget,next.budget); assert.equal(requests,n);
-    assert.equal((await stat(join(f.directory,'skills/managed'))).mode&0o777,0o700);
+    await assertPrivate(join(f.directory,'skills/managed'),0o700);
     await assert.rejects(stat(join(f.directory,'learned-methods')),{code:'ENOENT'});
   }finally{await reopened?.close();await f.close();}
 });

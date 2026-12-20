@@ -24,6 +24,8 @@ Kada reads supported local files from tools such as Codex, Claude Code and WorkB
 
 Local MCP clients can request relevant context for their authorized project. You review proposed changes. For other assistants, preview and copy a text export. Revoking a connection cannot recall copies already shared.
 
+The local trial also provides versioned project knowledge, selected-input consolidation, durable waits, recurring rules, grouped notifications and single-writer project snapshots. Collection starts disabled. These mechanisms have local tests, while live model effectiveness and cost remain unverified.
+
 ## Try memory first
 
 You need **Node.js 24.7+** and npm. Memory management requires no model key. Run these commands in a trusted local folder. The last command reads supported files, saves local snapshots and lists source paths.
@@ -64,7 +66,7 @@ Pi **1.4.0** provides model access, the agent loop, tools, sessions, compaction,
 
 On macOS, run `npm run pet` and opt in to browse, search and export local excerpts without a model. Choosing “开始了解我” sends all eligible memories and rules, including personal and project material, to the configured model in batches. If needed, connect a model on the same screen to start. Charges may apply. Kada saves progress and results locally and reuses unchanged batches with the same model. You can skip onboarding. Desktop keys are saved in plaintext in the data directory as `desktop-model.json` (0600). Keep this directory out of sync services. Use `npm run pet -- --no-env-file` to skip loading the project’s `.env`.
 
-You can also configure your model in the Kada directory. The optional desktop client requires **macOS 13+** and Apple Swift command-line tools. Linux has a CI job. Windows is unverified. Your model provider may charge for usage.
+You can also configure your model in the Kada directory. The optional desktop client requires **macOS 13+** and Apple Swift command-line tools. Linux has a CI job. A local Windows trial now includes a native WinForms companion. See [Windows build instructions](desktop/windows/README.md) and [verification scope](docs/verification-2026-12-19-alignment.md). Your model provider may charge for usage.
 
 ```sh
 cp -n .env.example .env

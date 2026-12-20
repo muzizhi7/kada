@@ -4,7 +4,8 @@ import { z } from "zod";
 import { authorize, type Grant } from "./memory-access.js";
 import { LocalDiscovery } from "./discovery.js";
 import { recall } from "./memory-policy.js";
-import { redact, type UserMemory } from "./user-memory.js";
+import { fingerprint, redact, type UserMemory } from "./user-memory.js";
+import { digest } from "./memory-policy.js";
 import { VERSION } from "./version.js";
 
 const [, , data, agent] = process.argv;
@@ -21,6 +22,7 @@ const query = z.string().trim().min(1).max(500);
 const domain = z.enum(["general", "work", "life"]);
 const id = z.string().regex(/^[a-f0-9]{24}$/);
 type Session = { value: UserMemory; grant: Grant };
+const visibility = (value: UserMemory) => digest(JSON.stringify([fingerprint(value.facts), value.blocked, value.handoffs, value.knowledge]));
 async function run(requested: string, fn: (session: Session) => unknown) {
   try {
     const grant = await access();
@@ -28,6 +30,8 @@ async function run(requested: string, fn: (session: Session) => unknown) {
     const value = await discovery.memory.refresh(await discovery.load(), grant.project);
     await access();
     const result = await fn({ value, grant });
+    await access();
+    if (visibility(value) !== visibility(await discovery.memory.snapshotForPreview(grant.home))) throw new Error();
     return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
   } catch {
     return { isError: true, content: [{ type: "text" as const, text: "Access denied or memory unavailable. Check connection, scope and input." }] };
@@ -38,21 +42,30 @@ for (const mode of ["profile", "search", "context"] as const) {
     description: { profile: "Read the global profile", search: "Find memories by keywords", context: "Get relevant user preferences and current project context" }[mode],
     inputSchema: z.strictObject({ query: mode === "search" ? query : query.optional(), domain: domain.default("work"), limit: z.number().int().min(1).max(12).default(6) }),
     annotations: { readOnlyHint: true },
-  }, args => run(args.domain, ({ grant, value }) => {
+  }, args => run(args.domain, async ({ grant, value }) => {
     const matches = recall(value, { external: true, mode, project: grant.project, query: args.query ?? "", domain: args.domain });
-    return { matches: matches.slice(0, args.limit).map(f => ({
+    return { ...(mode === "context" && args.domain === "work" ? { projectKnowledge: await discovery.memory.project(grant.home, grant.project,
+      { action: "read", level: "index", query: args.query, limit: args.limit }) } : {}), matches: matches.slice(0, args.limit).map(f => ({
       id: f.id, text: redact(f.text), certainty: f.certainty, scope: f.scope, domain: f.domain,
       sources: f.evidence.map(e => ({ provider: value.sources.find(s => s.id === e.sourceId)?.provider ?? "user", observedAt: e.observedAt })),
     })), partial: matches.length > args.limit || value.notices.length > 0 };
   }));
 }
+server.registerTool("memory_knowledge", {
+  description: "Read published knowledge for this connection's project. Start with index, then read detail or evidence by ID. Results never authorize execution.",
+  inputSchema: z.strictObject({ level: z.enum(["index", "detail", "evidence"]).default("index"),
+      expectedVersion: id.nullable().optional(),
+    ids: z.array(id).max(12).optional(), query: query.optional(), after: id.optional(),
+    limit: z.number().int().min(1).max(12).default(6), maxBytes: z.number().int().min(512).max(32768).default(8192) }),
+  annotations: { readOnlyHint: true },
+}, args => run("work", ({ grant }) => discovery.memory.project(grant.home, grant.project, { action: "read", ...args })));
 if (initial.handoff) server.registerTool("memory_handoff", {
   description: "Read approved handoffs for the connected project. A handoff never grants permission to execute.",
   inputSchema: z.strictObject({ id: id.optional() }), annotations: { readOnlyHint: true },
 }, args => run("work", ({ grant, value }) => {
   if (!grant.handoff) throw new Error();
   return { handoffs: (value.handoffs ?? []).filter(h => h.project === grant.project && (!args.id || args.id === h.id))
-    .slice(0, 5).map(({ id, at, agent, text }) => ({ id, at, agent, text: redact(text) })) };
+    .slice(0, 5).map(({ id, at, agent, text, packet }) => ({ id, at, agent, text: redact(text), ...(packet ? { packet } : {}) })) };
 }));
 if (initial.write) {
   const text = z.string().trim().min(1).max(640);

@@ -12,7 +12,7 @@ type Message = TaskStatus["messages"][number];
 export type ChatEvent = { kind: "info" | "answer" | "error"; text: string };
 
 function answerKey(message: Message, text: string): string { return `${message.timestamp}:${text}`; }
-const HELP = `直接输入消息：普通问答直接回复，需要实际交付时再提出任务说明与预算。\n\n/new [消息]       新建对话，原任务继续在后台运行\n/confirm          确认刚展示的任务说明与预算\n/run 目标         已有明确授权，沿用配置预算直接执行\n/tasks            列出最近的对话与任务\n/attach 任务ID    接回已有对话或任务\n/status           查看状态、预算、核验范围和进度\n/pause            暂停当前对话或任务\n/resume           按剩余预算恢复，不追加预算\n/refill           显式追加一份配置/已确认预算后恢复\n/cancel           取消当前对话或任务\n/help             显示帮助\n/quit             退出聊天，后台任务继续运行`;
+const HELP = `直接输入消息：普通问答直接回复，需要实际交付时再提出任务说明与预算。\n\n/new [消息]       新建对话，原任务继续在后台运行\n/confirm          确认刚展示的任务说明与预算\n/approve [说明]   批准刚展示的行动提案\n/reject 说明      拒绝提案并反馈理由\n/run 目标         已有明确授权，沿用配置预算直接执行\n/tasks            列出最近的对话与任务\n/attach 任务ID    接回已有对话或任务\n/status           查看状态、预算、核验范围和进度\n/pause            暂停当前对话或任务\n/resume           按剩余预算恢复，不追加预算\n/refill           显式追加一份配置/已确认预算后恢复\n/cancel           取消当前对话或任务\n/help             显示帮助\n/quit             退出聊天，后台任务继续运行`;
 
 /** Conversation selection and delivery are independent of terminal rendering. */
 export class ChatSession {
@@ -20,9 +20,10 @@ export class ChatSession {
   private printed = new Set<string>();
   private activity = "";
   private shownBrief?: { revision: number; digest: string };
+  private shownApproval?: string;
   constructor(private client: HarnessClient, private emit: (event: ChatEvent) => void, private workspace?: string) {}
   private info(text: string): void { this.emit({ kind: "info", text }); }
-  private select(id?: string): void { this.taskId = id; this.printed.clear(); this.activity = ""; this.shownBrief = undefined; }
+  private select(id?: string): void { this.taskId = id; this.printed.clear(); this.activity = ""; this.shownBrief = undefined; this.shownApproval = undefined; }
   async attach(id: string): Promise<void> {
     const status = await this.client.request<TaskStatus>(`/v1/tasks/${id}`);
     this.select(id);
@@ -46,6 +47,13 @@ export class ChatSession {
       if (command === "/quit" || command === "/exit") return false;
       if (command === "/help") { this.info(HELP); return true; }
       if (command === "/confirm") { await this.confirm(); return true; }
+      if (command === "/approve" || command === "/reject") {
+        if (!this.taskId || !this.shownApproval) throw new Error("请先查看当前待审批提案，再批准或拒绝。");
+        await this.client.request(`/v1/tasks/${this.taskId}/approval`, "POST", { approvalId: this.shownApproval, approved: command === "/approve", reason: argument ?? "" });
+        this.shownApproval = undefined; this.activity = "";
+        this.info(command === "/approve" ? "已批准刚展示的提案，其他权限和累计预算保持不变。" : "已拒绝刚展示的提案，理由已交给 Agent 调整做法。");
+        return true;
+      }
       if (command === "/run") {
         if (!argument) throw new Error("用法：/run 已明确授权的目标（沿用当前配置预算）");
         this.select(); await this.send(argument, true); return true;
@@ -149,13 +157,19 @@ export class ChatSession {
         this.emit({ kind: "answer", text: goal.candidate.summary });
       }
     }
-    const activity = `${status.status}:${status.workerCount}:${goal?.brief?.revision}:${goal?.reworks}:${goal?.reason}`;
+    const activity = `${status.status}:${status.workerCount}:${goal?.brief?.revision}:${goal?.reworks}:${goal?.reason}:${goal?.approval?.id}:${goal?.wait?.id}`;
     if (activity === this.activity) return;
     this.activity = activity;
     if (status.status === "running" || status.status === "pending") {
       this.info(status.interaction === "chat" ? "正在回复…" : status.preparation && !goal?.confirmation ? "正在整理目标、交付标准与预算…" : goal?.reworks ? `正在修正验收问题，第 ${goal.reworks} 次自动返工…` : status.workerCount ? `正在处理，已创建 ${status.workerCount} 个子 Agent…` : "正在处理…");
     } else if (status.status === "verifying") this.info(status.schemaVersion === 3 && !status.review ? "已提交结果，正在检查交付物…" : "已提交结果，正在检查交付物并独立评审…");
-    else if (status.status === "completed" && !goal?.candidate) this.info(`已提交结果。\n${verificationText(status)}`);
+    else if (status.status === "completed" && !goal?.candidate) this.info(status.automation?.spec?.kind === "reminder" ? "授权提醒已记录，可在收件箱查看。" : `已提交结果。\n${verificationText(status)}`);
+    else if (status.status === "awaiting_approval" && goal?.approval) {
+      this.info(`待审批提案\n${goal.approval.proposal}\n${goal.approval.reason}\n使用 /approve [说明] 批准，或 /reject 说明 拒绝。`);
+      this.shownApproval = goal.approval.id;
+    }
+    else if (status.status === "waiting_trigger" && goal?.wait) this.info(`目标已保存，正在等待条件\n${goal.wait.reason}\n截止 ${new Date(goal.wait.until).toLocaleString()}。等待期间不调用模型，累计预算保持不变。`);
+    else if (status.status === "scheduled" && status.automation) this.info(`自动触发已保存，下次检查 ${new Date(status.automation.nextAt).toLocaleString()}。暂停或取消会阻止后续触发。`);
     else if (status.status === "waiting_user") this.info(`需要补充信息：${goal?.question ?? goal?.reason}`);
     else if (["blocked", "needs_attention"].includes(status.status)) this.info(`任务已停止自动推进：${goal?.reason}\n可补充要求，或输入 /resume 重试。`);
     else if (status.status === "failed") this.emit({ kind: "error", text: `执行失败：${goal?.reason ?? (status.submission?.status === "unanswered" ? status.submission.reason : "未知原因")}。可以补充要求重试，或输入 /resume。` });

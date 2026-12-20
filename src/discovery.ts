@@ -72,7 +72,7 @@ export async function scanLocalAgents(options: DiscoveryOptions = {}): Promise<L
     if (!result.plugins.some(p => p.owner === owner && p.kind === kind && p.name === name && p.source === source)) result.plugins.push({ name, owner, kind, source, ...(enabled === undefined ? {} : { enabled }) });
   };
   const localPath = (value: unknown, base: string) => {
-    if (typeof value !== "string" || !value || value.length > 2048 || /[\r\n\0]/.test(value) || /^[a-z]+:/i.test(value)) return;
+    if (typeof value !== "string" || !value || value.length > 2048 || /[\r\n\0]/.test(value) || (!isAbsolute(value) && /^[a-z]+:/i.test(value))) return;
     return value.startsWith("~/") ? join(home, value.slice(2)) : isAbsolute(value) ? value : resolve(base, value);
   };
   const configs = async (owner: string, path: string) => {
@@ -193,8 +193,9 @@ export async function scanLocalAgents(options: DiscoveryOptions = {}): Promise<L
   for (const skill of parsed.skills) {
     if (result.skills.length >= 512) { truncated = true; break; }
     if (!label(skill.name, 64) || secret.test(skill.description)) { result.notices.push("Skipped invalid/sensitive Skill metadata"); continue; }
-    result.skills.push({ name: skill.name, description: skill.description.slice(0, 1024), path: skill.filePath,
-      owner: skillFiles.find(s => s.path === skill.filePath)?.owner ?? "local", disabled: skill.disableModelInvocation || disabledPluginRoots.some(path => skill.filePath.startsWith(path + sep)) });
+    const path = resolve(skill.filePath);
+    result.skills.push({ name: skill.name, description: skill.description.slice(0, 1024), path,
+      owner: skillFiles.find(s => s.path === path)?.owner ?? "local", disabled: skill.disableModelInvocation || disabledPluginRoots.some(root => path.startsWith(root + sep)) });
   }
   if (parsed.diagnostics.length) result.notices.push(`${parsed.diagnostics.length} native Pi Skill diagnostics (malformed or duplicate entries skipped)`);
   if (truncated) result.notices.push("Discovery scan limit reached; use refresh or explicit project Skills for remaining resources");

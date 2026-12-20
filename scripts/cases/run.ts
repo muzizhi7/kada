@@ -31,12 +31,12 @@ const args = parseArgs({ options: { execute: { type: "boolean" }, cases: { type:
 const cases = args.values.cases?.split(",") ?? CASES, repeats = Number(args.values.repeats ?? 2);
 assert(cases.length && new Set(cases).size === cases.length && cases.every(c => CASES.includes(c)), "Unknown/duplicate case");
 assert([1, 2].includes(repeats), "Use one or two repeats");
-const execute = promisify(execFile), python = process.env.CASE_PYTHON ?? "python3";
+const execute = promisify(execFile), python = process.env.CASE_PYTHON ?? (process.platform === "win32" ? "python" : "python3");
 try { loadEnvFile(".env"); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
 const config = await loadConfig(), models = cloudModels();
 const base = resolve(".harness/office-code-studies", randomUUID());
 await mkdir(base, { recursive: true, mode: 0o700 });
-const preflight = await execute(python, ["scripts/cases/preflight.py", ...cases], { timeout: 120000, maxBuffer: 2_000_000 });
+const preflight = await execute(python, ["scripts/cases/preflight.py", ...cases], { timeout: 120000, maxBuffer: 2_000_000, env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" } });
 await save(join(base, "preflight.json"), JSON.parse(preflight.stdout));
 const frozen = join(base, "frozen"), source = await Workspace.open(process.cwd());
 const paths = ["src", "methods", "skills", "scripts/cases", "scripts/heldout/common.ts", "package.json", "package-lock.json"];

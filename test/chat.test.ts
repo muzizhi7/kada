@@ -162,8 +162,13 @@ test("chat starts a separate daemon when needed and reuses the existing one", { 
   } finally {
     process.chdir(cwd);
     if (pid) {
-      process.kill(pid, "SIGTERM");
+      // Windows TerminateProcess cannot run Node's signal cleanup handlers.
+      await createClient(config).request("/v1/shutdown", "POST", { confirmed: true });
       await until(async () => access(`${f.directory}.lock`).then(() => true, () => false), exists => !exists);
+      await until(async () => {
+        try { process.kill(pid!, 0); return true; }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; throw error; }
+      }, exists => !exists);
     }
     await f.close();
   }

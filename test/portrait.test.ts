@@ -7,6 +7,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { LocalDiscovery } from "../src/discovery.js";
 import { Portrait } from "../src/portrait.js";
 import { scriptedFixture, until } from "./helpers.js";
+import { assertPrivate } from "./permissions.js";
 
 async function fixture(reply: (text: string, signal?: AbortSignal) => Promise<string>,
   summarize: (text: string) => string | Promise<string> = () => JSON.stringify({ text: "你习惯用中文沟通。", refs: [1] })) {
@@ -52,7 +53,7 @@ test("skip persists, disabled discovery cannot be bypassed, and Pi connection te
     await t.connect();
     assert.deepEqual(t.calls, ["Reply OK"]);
     assert(!JSON.stringify(t.portrait.status()).includes("local-dummy"));
-    assert.equal((await stat(join(t.f.directory, "desktop-model.json"))).mode & 0o777, 0o600);
+    await assertPrivate(join(t.f.directory, "desktop-model.json"), 0o600);
     await assert.rejects(stat(t.discovery.directory), { code: "ENOENT" });
     await t.allow();
     const facts = await t.snippets();
@@ -434,7 +435,7 @@ test("edits at final synthesis rebase only the affected batch, then survive rest
     assert.equal(view.understanding?.text, "修改后");
     assert.equal(view.understanding?.count, 113);
     const file = join(t.discovery.directory, "understanding-cache.json");
-    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    await assertPrivate(file, 0o600);
     assert.doesNotMatch(await readFile(file, "utf8"), /第112条|test-home|local-dummy/);
     t.portrait.close();
     const next = new Portrait(t.config, t.f.models);

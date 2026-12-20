@@ -9,6 +9,7 @@ import { LocalDiscovery } from "../src/discovery.js";
 import { connect, connections, revoke } from "../src/memory-access.js";
 import { memoryCommand } from "../src/memory-cli.js";
 import { loadConfig } from "../src/config.js";
+import { Workspace } from "../src/workspace.js";
 
 async function fixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "kada-bridge-")));
@@ -70,8 +71,8 @@ test("real MCP clients share scoped context, gated proposals, approved handoffs 
   const f=await fixture();
   try {
     const writer=await f.start("writer",f.a,true,false,true), reader=await f.start("reader",f.b);
-    assert.equal((await writer.tools()).length,6);
-    assert.deepEqual((await reader.tools()).sort(),["memory_context","memory_profile","memory_search"]);
+    assert.equal((await writer.tools()).length,7);
+    assert.deepEqual((await reader.tools()).sort(),["memory_context","memory_knowledge","memory_profile","memory_search"]);
     const profile=await writer.call("memory_profile");
     assert.equal(profile.matches.length,1); assert.equal(profile.matches[0].sources.length,2);
     assert(!JSON.stringify(profile).includes(f.root));
@@ -106,6 +107,58 @@ test("real MCP clients share scoped context, gated proposals, approved handoffs 
     await f.put("config.json",'{"discovery":false}');
     await writer.call("memory_profile",{},true);
   } finally {await f.close()}
+});
+
+test("MCP project knowledge is layered, project-bound and revoked on the next call", async () => {
+  const f = await fixture();
+  try {
+    const value = await f.local.memory.refresh(await f.local.load(), f.a);
+    const fact = value.facts.find(x => x.project === f.a)!;
+    await f.local.memory.project(f.root, f.a, { action: "capture", enabled: true });
+    const candidate = await f.local.memory.project(f.root, f.a, { action: "offer", boundary: "test:1", kind: "constraint", text: fact.text, refs: [fact.id] });
+    const draft = await f.local.memory.project(f.root, f.a, { action: "draft", items: [{ candidateId: candidate.id, title: "项目发布核查" }] });
+    await f.local.memory.project(f.root, f.a, { action: "publish", id: draft.id });
+    const a = await f.start("knowledge-a", f.a), b = await f.start("knowledge-b", f.b);
+    assert((await a.tools()).includes("memory_knowledge"));
+    const index = await a.call("memory_knowledge", { level: "index" });
+    assert.equal(index.matches.length, 1);
+    assert(!JSON.stringify(index).includes(f.root));
+    const evidence = await a.call("memory_knowledge", { level: "evidence", ids: [index.matches[0].id] });
+    assert(JSON.stringify(evidence).includes("ALPHA_ONLY"));
+    assert.equal((await b.call("memory_knowledge", { level: "index" })).matches.length, 0);
+    assert.equal((await a.call("memory_context", { domain: "general" })).projectKnowledge, undefined);
+    assert.equal((await a.call("memory_context", { domain: "work" })).projectKnowledge.matches.length, 1);
+    await revoke(f.data, "knowledge-a");
+    await a.call("memory_knowledge", { level: "index" }, true);
+  } finally { await f.close(); }
+});
+
+test("structured shares reach two approved clients and local inspection detects later changes", async () => {
+  const f = await fixture();
+  try {
+    await f.put("a/release.txt", "release");
+    const snapshot = await (await Workspace.open(f.a)).inspect("release.txt");
+    const task = { id: "00000000-0000-0000-0000-000000000001", workspace: f.a, objective: "发布文件", status: "completed",
+      messages: [{ text: "DO_NOT_SHARE_CONVERSATION" }], goal: { plan: [], candidate: { summary: "文件已生成", artifacts: [snapshot.path] },
+        proofs: { p: { id: "p", command: "node check.js", passed: true, exitCode: 0, inputs: [], outputs: [snapshot] } } } };
+    const client = { healthy: async () => true, request: async () => task } as any;
+    const config = await loadConfig(f.config);
+    const share = (yes: boolean) => memoryCommand(config, client, ["share", task.id], { yes, structured: true } as any, f.local);
+    const preview: any = await share(false);
+    assert(preview.packet);
+    assert.equal((await f.local.memoryView()).handoffs.length, 0);
+    await share(true);
+    const a = await f.start("handoff-a", f.a, false, false, true), b = await f.start("handoff-b", f.a, false, false, true);
+    const packetA = (await a.call("memory_handoff")).handoffs[0];
+    const packetB = (await b.call("memory_handoff")).handoffs[0];
+    assert.equal(packetA.packet.id, packetB.packet.id);
+    assert(!JSON.stringify(packetA).includes("DO_NOT_SHARE_CONVERSATION"));
+    await f.put("a/release.txt", "changed after publication");
+    const report: any = await memoryCommand(config, client, ["handoff", "inspect", packetA.id], { workspace: f.a }, f.local);
+    assert(report.files.some((r: any) => r.status === "changed"));
+    await f.local.memory.manage(f.root, { action: "withdraw", id: packetA.id });
+    assert.equal((await b.call("memory_handoff")).handoffs.length, 0);
+  } finally { await f.close(); }
 });
 
 test("Kada task handoffs require explicit publication and never include the conversation or another project's work", async () => {

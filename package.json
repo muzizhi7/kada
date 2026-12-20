@@ -16,7 +16,7 @@
     "prestart": "npm run build",
     "start": "node dist/cli.js serve",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "tsx --test test/*.test.ts",
+    "test": "tsx --test --test-concurrency=4 test/*.test.ts",
     "test:pet": "tsx scripts/test-pet.ts",
     "test:learning": "tsx scripts/learning/run.ts",
     "test:live": "tsx scripts/live-smoke.ts",
@@ -33,7 +33,7 @@
     "check": "npm run typecheck && npm test && npm run build && npm run check:commit",
     "check:commit": "tsx scripts/check-commit.ts",
     "test:live:discovery": "tsx scripts/live-discovery-smoke.ts",
-    "test:cases": "python3 scripts/cases/preflight.py",
+    "test:cases": "tsx scripts/cases/preflight.ts",
     "test:compare:cases": "tsx scripts/cases/run.ts"
   },
   "dependencies": {

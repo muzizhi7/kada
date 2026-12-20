@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { UserFact, UserMemory } from "./user-memory.js";
 import { claudeProject, type MemoryDomain } from "./memory-sources.js";
+import { handoffSchema } from "./handoff.js";
 
 const id = z.string().regex(/^[a-f0-9]{24}$/);
 export const shortText = z.string().trim().min(1).max(640);
@@ -27,6 +28,7 @@ export const controls = z.object({
   handoffs: z.array(z.strictObject({
     id, project: z.string().min(1), text: z.string().min(1).max(4000),
     agent: proposal.shape.agent, at: z.number(),
+    packet: handoffSchema.optional(),
   })).max(100).optional(),
 });
 export type Controls = z.infer<typeof controls>;
