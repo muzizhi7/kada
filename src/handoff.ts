@@ -5,7 +5,6 @@ import { digest } from "./memory-policy.js";
 import { memoryProject } from "./memory-sources.js";
 import { redact } from "./user-memory.js";
 import { Workspace, type InspectionBudget, type PathSnapshot } from "./workspace.js";
-import type { ProjectResult } from "./project-knowledge.js";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const text = (max: number) => z.string().max(max);
@@ -32,7 +31,7 @@ export const handoffSchema = body.extend({ id: z.string().regex(/^[a-f0-9]{24}$/
 export type HandoffPacket = z.infer<typeof handoffSchema>;
 
 /** File hashes and receipts describe historical work. They never satisfy a new task's criteria. */
-export async function handoffPacket(task: TaskStatus, knowledge?: z.infer<typeof body>["knowledge"]): Promise<HandoffPacket> {
+export async function handoffPacket(task: TaskStatus): Promise<HandoffPacket> {
   const project = await memoryProject(task.workspace);
   if (!project) throw new Error("Handoff project unavailable");
   const workspace = await Workspace.open(project, { create: false });
@@ -62,12 +61,12 @@ export async function handoffPacket(task: TaskStatus, knowledge?: z.infer<typeof
     constraints: (task.goal?.brief?.scope ?? []).map(s => shared(s, 500)), summary: shared(task.goal?.candidate?.summary, 2000),
     blocker: shared(task.goal?.question ?? task.goal?.reason ?? undefined, 500),
     next: shared(task.goal?.plan.find(s => s.status !== "done")?.title ?? "核查当前文件并确认本次接续范围。", 500),
-    artifacts, proofs, omittedProofs: Math.max(0, allProofs.length - proofs.length), ...(knowledge ? { knowledge } : {}) });
+    artifacts, proofs, omittedProofs: Math.max(0, allProofs.length - proofs.length) });
   return handoffSchema.parse({ ...data, id: digest(JSON.stringify(data)).slice(0, 24) });
 }
 
 export async function inspectHandoff(raw: unknown, workspacePath: string,
-  limits: { maxFiles?: number; maxBytes?: number; maxDurationMs?: number } = {}, currentKnowledge?: ProjectResult) {
+  limits: { maxFiles?: number; maxBytes?: number; maxDurationMs?: number } = {}) {
   const packet = handoffSchema.safeParse(raw);
   if (!packet.success) throw new Error("Invalid handoff packet / 交接包损坏或变化");
   const project = await memoryProject(workspacePath);
@@ -91,17 +90,7 @@ export async function inspectHandoff(raw: unknown, workspacePath: string,
     return { path: file.path, expected: file.sha256, status: !found || typeof found === "string" ? found ?? "unverified" :
       found.sha256 === file.sha256 && found.bytes === file.bytes && ("kind" in found ? found.kind : "file") === file.kind ? "matching" : "changed" };
   });
-  const knowledge = packet.data.knowledge ? {
-    expectedVersion: packet.data.knowledge.version, currentVersion: currentKnowledge?.current ?? null,
-    versionMatching: currentKnowledge ? currentKnowledge.current === packet.data.knowledge.version : null,
-    entries: packet.data.knowledge.entries.map(entry => {
-      const found = currentKnowledge?.matches?.find(e => e.id === entry.id);
-      return { id: entry.id, expected: entry.revision, status: !currentKnowledge ? "unverified" :
-        found ? found.revision === entry.revision ? "matching" : "changed" : currentKnowledge.partial ? "unverified" : "unavailable" };
-    }),
-  } : undefined;
   return { packetId: packet.data.id, checkedAt: Date.now(), executionVerified: false,
-    partial: packet.data.omittedProofs > 0 || files.some(f => f.status === "unverified") || !!knowledge?.entries.some(e => e.status === "unverified"), files,
-    ...(knowledge ? { knowledge } : {}),
+    partial: packet.data.omittedProofs > 0 || files.some(f => f.status === "unverified"), files,
     notice: "文件一致仅表示本次观察的字节相同。历史命令未执行，当前任务验收仍需独立完成。" };
 }

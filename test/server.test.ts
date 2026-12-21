@@ -10,7 +10,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { createClient } from "../src/client.js";
 import { writeConsent } from "../src/memory-consent.js";
 
-test("owner knowledge API stays authenticated, previews safely and requires explicit model confirmation", async () => {
+test("owner scoped memory API stays authenticated and resolves the nearest project root", async () => {
   const f = await demoFixture();
   await writeFile(join(f.workspace, "AGENTS.md"), "发布之前应核查项目入口。");
   await mkdir(join(f.workspace, ".git"));
@@ -23,10 +23,9 @@ test("owner knowledge API stays authenticated, previews safely and requires expl
   const settings = { ...f.config, port, discovery: true };
   await writeConsent(f.directory, { decision: "allowed", selection: { guidance: true, memory: true } });
   const server = await serve(settings, { models: f.models, discovery: { home: f.directory } });
-  const client = createClient(settings), path = "/v1/project-knowledge";
+  const client = createClient(settings);
   try {
-    assert.equal((await fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", body: "{}" })).status, 401);
-    await client.request(path, "POST", { workspace: f.workspace, request: { action: "capture", enabled: true } });
+    assert.equal((await fetch(`http://127.0.0.1:${port}/v1/environment/memory`)).status, 401);
     const inventory = await server.runtime.discovery.load();
     const value = await server.runtime.discovery.memory.refresh(inventory, f.workspace);
     const fact = value.facts.find(x => x.project === f.workspace)!;
@@ -35,18 +34,6 @@ test("owner knowledge API stays authenticated, previews safely and requires expl
     assert(scoped.facts.some((x: any) => x.id === fact.id));
     assert(scoped.facts.every((x: any) => x.project === f.workspace));
     await assert.rejects(client.request("/v1/environment/memory?workspace=" + encodeURIComponent(join(f.workspace, "missing"))), /existing project/i);
-    const offered: any = await client.request(path, "POST", { workspace: f.workspace,
-      request: { action: "offer", boundary: "owner-api", kind: "constraint", text: fact.text, refs: [fact.id] } });
-    const selection: any = await client.request(path, "POST", { workspace: f.workspace, request: { action: "selection", ids: [offered.id] } });
-    await assert.rejects(client.request(path + "/organize", "POST", { workspace: f.workspace, ids: [offered.id], digest: selection.selectionDigest }), /confirmed|确认/i);
-    await assert.rejects(client.request(path + "/organize", "POST", { workspace: f.workspace, ids: [offered.id], digest: "0".repeat(64), confirmed: true }), /changed|preview/i);
-    assert.equal((await server.runtime.list()).length, 0);
-    const draft: any = await client.request(path, "POST", { workspace: f.workspace,
-      request: { action: "draft", items: [{ candidateId: offered.id, title: "入口" }] } });
-    await assert.rejects(client.request(path, "POST", { workspace: f.workspace, request: { action: "publish", id: draft.id } }), /confirmed|确认/i);
-    await client.request(path, "POST", { workspace: f.workspace, confirmed: true, request: { action: "publish", id: draft.id } });
-    const read: any = await client.request(path, "POST", { workspace: f.workspace, request: { action: "read", level: "index" } });
-    assert.equal(read.matches.length, 1);
   } finally { await server.close(); await f.close(); }
 });
 

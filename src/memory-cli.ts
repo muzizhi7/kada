@@ -1,4 +1,4 @@
-import { realpath, readFile } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { HarnessClient, TaskStatus } from "./client.js";
 import type { Config } from "./config.js";
@@ -8,9 +8,8 @@ import { memoryProject } from "./memory-sources.js";
 import { providerName, registrations } from "./memory-imports.js";
 import { recall, projectClue } from "./memory-policy.js";
 import { redact } from "./user-memory.js";
-import { knowledgeTask } from "./knowledge-consolidation.js";
-import { readPortableFile, writePortableDirectory, portableWriter } from "./memory-portable.js";
-import { gitKnowledgeEvidence } from "./knowledge-git.js";
+import { buildProfilePack, syncProfileBlock, undoProfileSync, type SyncTargetName } from "./memory-export.js";
+import { runDreamPass } from "./memory-dream.js";
 export { handoffPacket, inspectHandoff } from "./handoff.js";
 import { handoffPacket, inspectHandoff } from "./handoff.js";
 
@@ -43,84 +42,12 @@ async function summaryLines(stream: AsyncIterable<Uint8Array>) {
   return lines;
 }
 
-async function jsonInput(stream: AsyncIterable<Uint8Array>): Promise<Record<string, unknown>> {
-  const chunks: Uint8Array[] = []; let size = 0;
-  for await (const chunk of stream) {
-    size += chunk.byteLength;
-    if (size > 65536) throw new Error("Project request exceeds 64 KiB");
-    chunks.push(chunk);
-  }
-  const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
-  if (!value || Array.isArray(value) || typeof value !== "object") throw new Error("Expected a project JSON object");
-  return value as Record<string, unknown>;
-}
-
 export async function memoryCommand(config: Config, client: HarnessClient, args: string[],
-  flags: { workspace?: string; config?: string; domain?: string; write?: boolean; life?: boolean; handoff?: boolean; structured?: boolean; yes?: boolean }, discovery = new LocalDiscovery(config.dataDir), stdin: AsyncIterable<Uint8Array> = process.stdin) {
+  flags: { workspace?: string; config?: string; domain?: string; write?: boolean; life?: boolean; handoff?: boolean; structured?: boolean; pack?: boolean; undo?: boolean; force?: boolean; yes?: boolean }, discovery = new LocalDiscovery(config.dataDir), stdin: AsyncIterable<Uint8Array> = process.stdin) {
   const [action = "list", id, ...rest] = args;
   if (action === "revoke" && id) { await revoke(config.dataDir, id); return { revoked: id }; }
   if (action === "connections") return connections(config.dataDir);
   if (!config.discovery) throw new Error("用户记忆已关闭");
-  if (action === "project") {
-    if (!flags.workspace) throw new Error("memory project requires --workspace <项目目录>");
-    const project = await memoryProject(flags.workspace);
-    if (!project) throw new Error("请选择已存在的项目目录");
-    const inventory = await discovery.load();
-    if (id === "git") return gitKnowledgeEvidence(project, { paths: rest });
-    if (id === "quick-start") {
-      if (rest.length !== 1) throw new Error("memory project quick-start <selection.json> --workspace <dir> [--yes]");
-      const selection = JSON.parse(await readFile(resolve(rest[0]!), "utf8"));
-      return discovery.memory.quickStart(inventory, { ...selection, project }, flags.yes === true);
-    }
-    if (id === "export" || id === "import") {
-      if (rest.length !== 1) throw new Error("memory project export <sync-directory> | import <package.json> --workspace <dir> [--yes]");
-      if (id === "export") {
-        const packet = await discovery.memory.exportProject(inventory.home, project);
-        if (!flags.yes) return { id: packet.id, facts: packet.facts.length, versions: packet.state.versions.length, target: resolve(rest[0]!), notice: "核对导出范围后添加 --yes。来源路径、凭据和共享授权不会导出。" };
-        return writePortableDirectory(resolve(rest[0]!), await portableWriter(discovery.memory.directory), packet);
-      }
-      const packet = await readPortableFile(resolve(rest[0]!));
-      if (!flags.yes) return { id: packet.id, facts: packet.facts.length, versions: packet.state.versions.length, target: project, notice: "首次导入需空项目，同一写者可更新未改动副本。核对后添加 --yes，保留历史和遗忘控制，采集保持关闭。" };
-      return discovery.memory.importProject(inventory.home, project, packet);
-    }
-    await discovery.memory.refresh(inventory, project);
-    const [target] = rest;
-    if (rest.length > 1) throw new Error("Unexpected project command arguments");
-    if (id === "organize") {
-      if (target || (stdin === process.stdin && process.stdin.isTTY)) throw new Error("Supply selected ids and preview digest on stdin");
-      const input = await jsonInput(stdin), ids = knowledgeTask.shape.ids.parse(input.ids);
-      const preview = await discovery.memory.project(inventory.home, project, { action: "selection", ids });
-      if (!flags.yes) return { ...preview, model: config.model ?? null,
-        budget: { costLimit: config.maxEstimatedCostUsd ?? 1, tokenLimit: Math.min(config.maxTotalTokens ?? 16000, 16000),
-          maxDurationMs: Math.min(config.maxDurationMs, 120000), maxRequests: 4, maxOutputTokens: 2048 },
-        notice: "核对所选材料、模型与预算。将 selectionDigest 作为 digest 随 ids 输入，并添加 --yes 开始。仅保存草稿，发布另行确认。" };
-      const task = knowledgeTask.parse(input);
-      if (task.digest !== preview.selectionDigest) throw new Error("预览 digest 已变化，请重新预览");
-      if (!await client.healthy()) throw new Error("请先启动同版本的 Kada 后台");
-      return client.request("/v1/project-knowledge/organize", "POST", { workspace: project, ...task, confirmed: true });
-    }
-    let request: Record<string, unknown>;
-    if (["offer", "draft", "validity", "reconfirm", "conflict", "resolve", "diff"].includes(id ?? "")) {
-      if (target || (stdin === process.stdin && process.stdin.isTTY)) throw new Error("Supply a project JSON request on stdin");
-      request = { ...await jsonInput(stdin), action: id };
-    } else if (id === "capture") {
-      if (target !== "on" && target !== "off") throw new Error("memory project capture on|off --workspace <dir>");
-      request = { action: "capture", enabled: target === "on" };
-    } else if (["preview", "publish", "rollback", "forget", "reject"].includes(id ?? "")) {
-      if (!target) throw new Error("Expected a project draft, version or entry ID");
-      if (id === "rollback" && !flags.yes) return { preview: target, notice: "核对版本后添加 --yes 回滚", ...await discovery.memory.project(inventory.home, project, { action: "history" }) };
-      request = { action: id === "publish" && !flags.yes ? "preview" : id, id: target };
-    } else if (id === "read") request = { action: "read", level: target ?? "index" };
-    else if (id === "status" || id === "candidates" || id === "history") {
-      if (target) throw new Error("Unexpected project command arguments");
-      request = { action: id === "candidates" ? "status" : id };
-    } else throw new Error("memory project status|capture|candidates|offer|draft|organize|preview|publish|history|rollback|forget|reject|read|validity|reconfirm|conflict|resolve|diff|git|quick-start|export|import");
-    if (request.action === "publish" && await client.healthy()) {
-      return client.request("/v1/project-knowledge", "POST", { workspace: project, request, confirmed: true });
-    }
-    const result = await discovery.memory.project(inventory.home, project, request);
-    return id === "publish" && !flags.yes ? { ...result, notice: "核对条目后添加 --yes 发布；本草稿将替换当前项目知识选择" } : result;
-  }
   if (action === "connect") {
     if (!id || !flags.workspace) throw new Error("memory connect <name> --workspace <directory> [--write] [--life] [--handoff]");
     const launch = await connect(config.dataDir, id, resolve(flags.workspace), flags.config ?? "harness.config.json",
@@ -156,9 +83,7 @@ export async function memoryCommand(config: Config, client: HarnessClient, args:
     const value = await discovery.memory.snapshotForPreview(inventory.home);
     const handoff = value.handoffs?.find(h => h.id === rest[0] && h.project === project);
     if (!handoff?.packet) throw new Error("No structured handoff for this project");
-    const current = await discovery.memory.project(inventory.home, project!, { action: "read", level: "index", limit: 12, maxBytes: 32768,
-      ...(handoff.packet.knowledge ? { ids: handoff.packet.knowledge.entries.map(e => e.id) } : {}) });
-    return inspectHandoff(handoff.packet, flags.workspace, {}, current);
+    return inspectHandoff(handoff.packet, flags.workspace);
   }
   if (action === "share" && id && /^[a-f0-9-]{36}$/.test(id)) {
     if (!await client.healthy()) throw new Error("请先启动同版本的 Kada 后台");
@@ -166,8 +91,7 @@ export async function memoryCommand(config: Config, client: HarnessClient, args:
     const project = await memoryProject(task.workspace);
     if (!project) throw new Error("无法确定任务项目");
     const text = redact(handoffSummary(task, rest.join(" ")));
-    const index = flags.structured ? await discovery.memory.project(inventory.home, project, { action: "read", level: "index", limit: 12 }) : undefined;
-    const packet = flags.structured ? await handoffPacket(task, index?.current ? { version: index.current, entries: (index.matches ?? []).map(e => ({ id: e.id, revision: e.revision })) } : undefined) : undefined;
+    const packet = flags.structured ? await handoffPacket(task) : undefined;
     if (!flags.yes) return { preview: text, project, ...(packet ? { packet } : {}), notice: "请核对摘要，添加 --yes 共享给该项目已开通交接的连接" };
     return discovery.memory.share(inventory.home, project, text, packet);
   }
@@ -176,6 +100,28 @@ export async function memoryCommand(config: Config, client: HarnessClient, args:
     await discovery.memory.manage(inventory.home, { action, enabled: id === "on" });
     return { archiveOriginals: id === "on" };
   }
+  if (action === "undo") {
+    return discovery.memory.manage(inventory.home, { action: "undo" });
+  }
+  if (action === "dream") {
+    const project = flags.workspace ? await memoryProject(flags.workspace) : undefined;
+    if (flags.workspace !== undefined && !project) throw new Error("请选择已存在的项目目录");
+    const result = await runDreamPass(discovery.memory, inventory, { workspace: project, force: flags.force === true, apply: flags.yes === true });
+    return flags.yes || result.skipped ? result : { ...result, notice: "以上为增量整理预览（未修改记忆）。核对后加 --yes 写入 dream-report.md 并提交待确认提案。" };
+  }
+  if (action === "sync") {
+    const target = id as SyncTargetName | undefined;
+    if (!target || !["codex", "claude", "gemini", "antigravity"].includes(target)) {
+      throw new Error("memory sync <codex|claude|gemini|antigravity> [--workspace <dir>] [--handoff] [--undo] [--yes]");
+    }
+    const project = flags.workspace ? await memoryProject(flags.workspace) : undefined;
+    if (flags.workspace !== undefined && !project) throw new Error("请选择已存在的项目目录");
+    if (flags.undo) {
+      return undoProfileSync({ home: inventory.home, target, project, confirmed: flags.yes === true });
+    }
+    const value = await discovery.memory.refresh(inventory, project);
+    return syncProfileBlock(value, { home: inventory.home, target, project, includeHandoffs: flags.handoff === true, confirmed: flags.yes === true });
+  }
   const value = await discovery.memory.refresh(inventory, flags.workspace);
   if (action === "sources") return { sources: value.sources.filter(s => s.kind !== "environment" && s.kind !== "user")
     .map(({ provider, kind, path, scope, project, domain, registered }) => ({ provider, kind, path, scope, project, domain, registered: !!registered })), notices: value.notices };
@@ -183,6 +129,11 @@ export async function memoryCommand(config: Config, client: HarnessClient, args:
     const domain = flags.domain ?? "general", project = await memoryProject(flags.workspace);
     if (flags.workspace !== undefined && !project) throw new Error("请选择已存在的项目目录");
     if (domain !== "work" && domain !== "life" && domain !== "general") throw new Error("请选择 general、work 或 life");
+    if (flags.pack) {
+      const pack = buildProfilePack(value, { domain, project, includeHandoffs: flags.handoff === true });
+      if (pack.itemCount === 0) throw new Error("此范围没有可共享的记忆");
+      return pack.markdown;
+    }
     const facts = recall(value, { mode: project ? "context" : "profile", domain, query: "", project, external: true })
       .filter(f => f.domain === domain).slice(0, 12);
     if (!facts.length) throw new Error("此范围没有可共享的记忆");
@@ -192,7 +143,7 @@ export async function memoryCommand(config: Config, client: HarnessClient, args:
   if (action === "pending") return value.pending ?? [];
   if (action === "handoffs") return value.handoffs ?? [];
   if (action === "list") return (await discovery.memoryView(value)).facts.filter(f => !id || f.text.includes(id));
-  if (!id || !["edit","forget","approve","reject","withdraw"].includes(action)) throw new Error("memory sources|imports|register|unregister|import|export|list|pending|edit|forget|approve|reject|archive|share|handoffs|withdraw|connect|connections|revoke");
+  if (!id || !["edit","forget","approve","reject","withdraw"].includes(action)) throw new Error("memory sources|imports|register|unregister|import|export|sync|dream|undo|list|pending|edit|forget|approve|reject|archive|share|handoffs|withdraw|connect|connections|revoke");
   const project = action === "edit" && flags.workspace ? await memoryProject(flags.workspace) : undefined;
   if (action === "edit" && flags.workspace && !project) throw new Error("请选择已存在的项目目录");
   await discovery.memory.manage(inventory.home, { action, id, ...(action === "edit" ? { text: rest.join(" "), domain: flags.domain, project } : {}) });

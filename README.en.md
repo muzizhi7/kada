@@ -114,7 +114,6 @@ For a model-free mechanism demo, run `npm run demo`. It uses a scripted model wi
 ## Development
 
 ```sh
-python3 -m pip install -r scripts/cases/requirements.txt
 npm run check
 npm audit --audit-level=moderate
 npm run test:pet # macOS interactive smoke, no cloud-model requests

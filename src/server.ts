@@ -4,17 +4,13 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import lockfile from "proper-lockfile";
 import type { Config } from "./config.js";
-import { ComputerBridge } from "./computer.js";
 import { VERSION } from "./version.js";
 import { BUILD_ID } from "./build-info.js";
 import { LocalRuntime, type RuntimeOptions } from "./runtime.js";
 import { Portrait } from "./portrait.js";
 import { errorText } from "./util.js";
 import { taskView } from "./task-view.js";
-import { projectRequest } from "./project-knowledge.js";
 import { privateDirectory } from "./private-files.js";
-import { readPortableFile, writePortableDirectory, portableWriter } from "./memory-portable.js";
-import { gitKnowledgeEvidence } from "./knowledge-git.js";
 
 async function body(request: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
@@ -34,7 +30,6 @@ export async function serve(config: Config, options?: RuntimeOptions) {
   const release = await lockfile.lock(config.dataDir, { stale: 5000, update: 1000, retries: { retries: 6, minTimeout: 1000, maxTimeout: 1000 } });
   config = { ...config };
   const portrait = new Portrait(config, options?.models);
-  const computer = new ComputerBridge();
   let runtime: LocalRuntime | undefined;
   let token: string;
   const tokenFile = join(config.dataDir, "token");
@@ -77,50 +72,16 @@ export async function serve(config: Config, options?: RuntimeOptions) {
       if (url.pathname === "/v1/inbox" && req.method === "POST") return send(200, await runtime.inbox(await body(req)));
       if (url.pathname === "/v1/environment/memory" && req.method === "GET") return send(200, await runtime.localMemory(url.searchParams.get("workspace") ?? undefined));
       if (url.pathname === "/v1/environment/memory" && req.method === "POST") return send(200, await runtime.manageMemory(await body(req)));
+      if (url.pathname === "/v1/environment/profile" && req.method === "GET") return send(200, await runtime.profilePack(url.searchParams.get("workspace") ?? undefined, url.searchParams.get("handoff") === "1"));
+      if (url.pathname === "/v1/environment/dream" && req.method === "POST") {
+        const input = await body(req);
+        return send(200, await runtime.dreamMemory({
+          workspace: typeof input.workspace === "string" ? input.workspace : undefined,
+          force: input.force === true,
+          confirmed: input.confirmed === true,
+        }));
+      }
       if (url.pathname === "/v1/environment/refresh" && req.method === "POST") return send(200, await runtime.localSetup(true));
-      if (url.pathname === "/v1/project-knowledge/git" && req.method === "POST") {
-        if (!config.discovery) throw new Error("用户记忆已关闭");
-        const input = await body(req);
-        if (typeof input.workspace !== "string") throw new Error("Expected an explicit project workspace");
-        return send(200, await gitKnowledgeEvidence(input.workspace, input.selection));
-      }
-      if (url.pathname === "/v1/project-knowledge/quick-start" && req.method === "POST") {
-        if (!config.discovery) throw new Error("用户记忆已关闭");
-        const input = await body(req), inventory = await runtime.discovery.load();
-        return send(200, await runtime.discovery.memory.quickStart(inventory, input.selection, input.confirmed === true));
-      }
-      if (url.pathname === "/v1/project-knowledge/portable" && req.method === "POST") {
-        if (!config.discovery) throw new Error("用户记忆已关闭");
-        const input = await body(req);
-        if (typeof input.workspace !== "string" || typeof input.path !== "string" || !["import", "export"].includes(String(input.action))) throw new Error("Expected action, project workspace and package path");
-        const inventory = await runtime.discovery.load();
-        if (input.action === "export") {
-          const packet = await runtime.discovery.memory.exportProject(inventory.home, input.workspace);
-          return send(200, input.confirmed === true ? await writePortableDirectory(input.path, await portableWriter(runtime.discovery.memory.directory), packet) : { id: packet.id, facts: packet.facts.length, versions: packet.state.versions.length });
-        }
-        const packet = await readPortableFile(input.path);
-        if (input.confirmed === true && input.expectedId !== packet.id) throw new Error("Portable preview changed; inspect the selected package again");
-        return send(200, input.confirmed === true ? await runtime.discovery.memory.importProject(inventory.home, input.workspace, packet) : { id: packet.id, facts: packet.facts.length, versions: packet.state.versions.length, requiresEmptyProject: true });
-      }
-      if (url.pathname === "/v1/project-knowledge" && req.method === "POST") {
-        if (!config.discovery) throw new Error("用户记忆已关闭");
-        const input = await body(req);
-        if (typeof input.workspace !== "string") throw new Error("Expected project workspace");
-        const request = projectRequest.parse(input.request);
-        if (request.action === "record") throw new Error("Task boundaries are recorded by the host");
-        if (["publish", "rollback"].includes(request.action) && input.confirmed !== true) throw new Error("Publish and rollback require confirmed=true");
-        const inventory = await runtime.discovery.load();
-        await runtime.discovery.memory.refresh(inventory, input.workspace);
-        const result = await runtime.discovery.memory.project(inventory.home, input.workspace, request);
-        if (request.action === "publish" && result.id) await runtime.notifyKnowledge(input.workspace, result.id);
-        return send(200, result);
-      }
-      if (url.pathname === "/v1/project-knowledge/organize" && req.method === "POST") {
-        const input = await body(req);
-        if (input.confirmed !== true) throw new Error("Model consolidation requires confirmed=true");
-        if (typeof input.workspace !== "string" || !Array.isArray(input.ids) || typeof input.digest !== "string") throw new Error("Expected workspace, selected ids and preview digest");
-        return send(201, await runtime.organizeKnowledge(input.workspace, input.ids as string[], input.digest, input.git as Parameters<LocalRuntime["organizeKnowledge"]>[3]));
-      }
       if (url.pathname === "/v1/tasks" && req.method === "GET") return send(200, await runtime.list());
       if (url.pathname === "/v1/automations/makeup" && req.method === "POST") {
         const input = await body(req);
@@ -170,8 +131,7 @@ export async function serve(config: Config, options?: RuntimeOptions) {
   });
   try {
     await portrait.initialize();
-    const extensions = config.computer ? [await computer.connect(config.computer)] : [];
-    runtime = new LocalRuntime(config, { ...options, models: portrait.models, extensions: [...extensions, ...(options?.extensions ?? [])], computer: config.computer ? computer : options?.computer });
+    runtime = new LocalRuntime(config, { ...options, models: portrait.models });
     await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(config.port, "127.0.0.1", resolve); });
     await runtime.recover();
     await runtime.localSetup(true);
@@ -179,7 +139,6 @@ export async function serve(config: Config, options?: RuntimeOptions) {
   } catch (error) {
     server.close();
     await runtime?.close();
-    await computer.close();
     await release();
     throw error;
   }
@@ -190,7 +149,7 @@ export async function serve(config: Config, options?: RuntimeOptions) {
       portrait.close();
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
-      try { await runtime!.close(); await computer.close(); } finally { await release(); }
+      try { await runtime!.close(); } finally { await release(); }
     })();
   }
   return { runtime, close };

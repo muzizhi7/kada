@@ -17,22 +17,19 @@ import { GoalDoc, Reviews, goalEvent, goalExtension, plain, readGoal, reviewExte
 import { localEnvironment, localExecution, taskCompaction } from "./execution.js";
 import { taskUsage, budgetModels } from "./budget.js";
 import { needsWeb, WebUse, webExtension } from "./web.js";
-import type { ComputerBridge } from "./computer.js";
 import { briefDigest, preparationExtension, type Confirmation, type TaskBudget } from "./preparation.js";
 import { hashFiles, verificationExtension } from "./verification.js";
-import { MethodStore, learningExtension, learningInstructions, learningReminder, settleLearning } from "./learning.js";
 import { pinSkills, skillInstructions, skillReads, SkillStore, settleSkills } from "./skills.js";
 import { connections, revoke } from "./memory-access.js";
 import { LocalDiscovery, localContextInstructions, type DiscoveryOptions, type LocalContext } from "./discovery.js";
 import { conversationInstructions } from "./conversation.js";
-import { redact } from "./user-memory.js";
-import type { CaptureRecord } from "./project-knowledge.js";
-import { KnowledgeDraftDoc, consolidationExtension, consolidationInstructions, consolidationModels, knowledgeTask, selectedGit, type KnowledgeTask } from "./knowledge-consolidation.js";
 import { continuityExtension, workspaceFileFingerprint } from "./continuity.js";
 import { privateDirectory } from "./private-files.js";
 import { AutomationDoc, automationSpec, automationExtension, automationEvent, type AutomationSpec } from "./automation.js";
 import { InboxStore, type InboxItem } from "./inbox.js";
 import { memoryProject } from "./memory-sources.js";
+import { buildProfilePack } from "./memory-export.js";
+import { runDreamPass } from "./memory-dream.js";
 
 export type Control = "active" | "paused" | "cancelled" | "budget_limited";
 export interface TaskMeta {
@@ -70,7 +67,6 @@ export interface TaskMeta {
   maxStalls?: number;
   /** Older tasks retain the policy with which they were created. */
   repairPolicy?: "verified-progress";
-  knowledge?: KnowledgeTask;
   /** New tasks only. Historical tasks retain their original tools and permissions. */
   continuity?: true;
   automation?: AutomationSpec;
@@ -86,13 +82,12 @@ interface Active {
   executionExtensions: Extension[];
   preparationExtensions: Extension[];
   chatExtensions: Extension[];
-  methods?: MethodStore;
   skills?: SkillStore;
   localContext?: LocalContext;
   /** Disposable cache derived from Pi entries; rebuilt from storage after reopening. */
   compactionCounts: Map<Conversation["id"], { last?: EntryId; count: number }>;
 }
-export interface RuntimeOptions { models: Models; extensions?: Extension[]; computer?: Pick<ComputerBridge, "forTask" | "release">; discovery?: DiscoveryOptions; /** Test clock acceleration only. Production polls once per 30 seconds. */ waitPollMs?: number; automationMinIntervalMs?: number; /** Compatibility fixtures only; never changes persisted tasks. */ legacyResources?: boolean }
+export interface RuntimeOptions { models: Models; extensions?: Extension[]; discovery?: DiscoveryOptions; /** Test clock acceleration only. Production polls once per 30 seconds. */ waitPollMs?: number; automationMinIntervalMs?: number; /** Compatibility fixtures only; never changes persisted tasks. */ legacyResources?: boolean }
 
 /** Each top-level task owns a Pi session. The host, rather than the model, decides completion. */
 export class LocalRuntime {
@@ -101,7 +96,6 @@ export class LocalRuntime {
   private closing = false;
   private ticking = false;
   private timer: NodeJS.Timeout;
-  private methodStore?: Promise<MethodStore>;
   private skillStore?: Promise<SkillStore>;
   readonly discovery: LocalDiscovery;
   private readonly inboxStore: InboxStore;
@@ -181,28 +175,38 @@ export class LocalRuntime {
       for (const event of status.automation?.history ?? []) if (event.status === "reminded") items.push({
         id: identity([meta.id, event.key]), kind: "reminder", title: event.detail, at: event.at, taskId: meta.id });
     }
-    items.push(...await this.memoryReviewItems());
+    if (this.config.discovery === true) {
+      const inventory = await this.discovery.load().catch(() => undefined);
+      const memory = inventory ? await this.discovery.memory.snapshotForPreview(inventory.home).catch(() => undefined) : undefined;
+      for (const item of memory?.pending ?? []) {
+        items.push({
+          id: identity(["memory_pending", item.id, item.at]),
+          kind: "memory_review",
+          title: `${item.forget ? "记忆复核" : "记忆提议"}（${item.agent}）· ${item.text.slice(0, 160)}`,
+          at: item.at,
+          ...(item.project ? { workspace: item.project } : {}),
+          entryId: item.id,
+        });
+      }
+    }
     const result = await this.inboxStore.manage(request, items);
     return { ...result, partial: result.partial || tasks.length > 256,
       notices: tasks.length > 256 ? ["收件箱只扫描了最近 256 个任务，请通过任务列表查看更早任务。"] : [] };
   }
-  private async memoryReviewItems() {
-    const items: InboxItem[] = [];
-    const identity = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 24);
-    if (this.config.discovery === true) {
-      const inventory = await this.discovery.load(), memory = await this.discovery.memory.snapshotForPreview(inventory.home);
-      for (const project of memory.knowledge?.projects ?? []) {
-        const status = await this.discovery.memory.project(inventory.home, project.project, { action: "status" });
-        for (const review of status.reviews ?? []) if (!["not_yet_valid", "conflict_superseded", "invalidated"].includes(review.reason)) {
-          const validity = project.validity.find(v => v.id === review.id);
-          const at = review.reason === "expired" ? validity?.validUntil ?? memory.updatedAt : validity?.reviewAfter ?? memory.updatedAt;
-          items.push({ id: identity([project.project, review.id, review.reason, at, validity?.reviewedAt]), kind: "memory_review",
-            title: `项目知识需要复核 · ${review.reason} · ${project.candidates.find(c => c.id === review.id)?.text.slice(0, 160) ?? review.id}`,
-            at, workspace: project.project, entryId: review.id });
-        }
-      }
-    }
-    return items;
+  async profilePack(workspace?: string, includeHandoffs = false) {
+    if (this.config.discovery !== true) throw new Error("用户记忆已关闭");
+    const project = workspace ? await memoryProject(workspace) : undefined;
+    if (workspace !== undefined && !project) throw new Error("请选择已存在的项目目录");
+    const value = await this.discovery.memory.refresh(await this.discovery.load(), project);
+    return buildProfilePack(value, { project, domain: "general", includeHandoffs });
+  }
+  async dreamMemory(options: { workspace?: string; force?: boolean; confirmed?: boolean } = {}) {
+    if (this.config.discovery !== true) throw new Error("用户记忆已关闭");
+    const project = options.workspace ? await memoryProject(options.workspace) : undefined;
+    if (options.workspace !== undefined && !project) throw new Error("请选择已存在的项目目录");
+    return runDreamPass(this.discovery.memory, await this.discovery.load(), {
+      workspace: project, force: options.force === true, apply: options.confirmed === true,
+    });
   }
   async metadata(id: string): Promise<TaskMeta> {
     const meta = await readJson<TaskMeta>(this.metaFile(id));
@@ -258,45 +262,11 @@ export class LocalRuntime {
       finally { if (this.active.get(id)?.enabled === false) await this.closeTask(id); }
     });
   }
-  async organizeKnowledge(workspace: string, ids: string[], digest: string, git?: KnowledgeTask["git"]): Promise<TaskMeta> {
-    if (this.config.discovery !== true) throw new Error("User memory disabled");
-    const task = knowledgeTask.parse({ ids, digest, git }), inventory = await this.discovery.load();
-    await selectedGit(workspace, task);
-    const preview = await this.discovery.memory.project(inventory.home, workspace, { action: "selection", ids: task.ids });
-    if (preview.selectionDigest !== digest) throw new Error("Project evidence changed; preview again");
-    return this.create("整理用户已选择的项目知识，保存草稿供用户核对，不发布。", workspace, [], { chat: true, knowledge: task });
-  }
-  async notifyKnowledge(workspace: string, version: string) {
-    if (this.config.discovery !== true) return;
-    const inventory = await this.discovery.load();
-    const knowledge = await this.discovery.memory.project(inventory.home, workspace, { action: "read", level: "index", expectedVersion: version, maxBytes: 2048 });
-    const project = await memoryProject(workspace);
-    for (const meta of await this.metadataList()) {
-      if (meta.control !== "active" || !meta.userMemory || !meta.discovery || meta.knowledge || await memoryProject(meta.workspace) !== project) continue;
-      await this.withTask(meta.id, async () => {
-        const active = await this.open(meta, false), goal = await this.goalState(active);
-        if (goal && ["completed", "failed", "blocked", "needs_attention"].includes(goal.phase)) return;
-        // Pi queues this passive model-facing entry at a safe boundary and deduplicates the request.
-        // No head marker, context edits, reset, reconfiguration or generation is requested.
-        await active.root.submit({ type: "write", requestId: `knowledge-published:${version}`, entry: {
-          kind: "local.knowledge_published", data: { version }, model: [{ role: "user", timestamp: Date.now(),
-            content: `项目知识已发布 ${version}，共 ${knowledge.matches?.length ?? 0} 项可见索引。需要时按层读取当前版本。记忆是背景材料，不授予权限。` }],
-        } }, ctx);
-      });
-    }
-  }
   async createAutomation(raw: unknown, workspace?: string, acceptance: unknown = []): Promise<TaskMeta> {
     const spec = automationSpec.parse(raw);
     if (spec.intervalMs < (this.options.automationMinIntervalMs ?? 60000)) throw new Error("Automation interval must be at least one minute");
     if (spec.at > Date.now() + 366 * 86400000) throw new Error("Automation start must be within one year");
-    if (spec.knowledge) {
-      if (!workspace || this.config.discovery !== true) throw new Error("Knowledge automation requires an enabled project workspace");
-      const inventory = await this.discovery.load();
-      const selected = await this.discovery.memory.project(inventory.home, workspace, { action: "selection", ids: spec.knowledge.ids });
-      if (selected.selectionDigest !== spec.knowledge.digest) throw new Error("Selected project evidence changed; preview again");
-      await selectedGit(workspace, spec.knowledge);
-    }
-    return this.create(spec.objective, workspace, acceptance, { automation: spec, ...(spec.knowledge ? { chat: true, knowledge: spec.knowledge } : {}) });
+    return this.create(spec.objective, workspace, acceptance, { automation: spec });
   }
   async makeupAutomation(id: string, eventKey: string) {
     return this.withTask(id, async () => {
@@ -305,7 +275,14 @@ export class LocalRuntime {
       const active = await this.open(meta, false), used = taskUsage(await active.harness.usage(ctx));
       const goal = await this.goalState(active);
       if (!goal) throw new Error("Automation goal unavailable");
-      if (used.unknownCostBuckets.length || used.estimatedCostUsd >= (goal.costLimit ?? 1) && meta.automation.kind !== "reminder" || goal.tokenLimit !== null && used.totalTokens >= goal.tokenLimit) throw new Error("Cumulative automation budget exhausted");
+      const zeroModel = meta.automation.kind === "reminder" || meta.automation.kind === "dream";
+      if (used.unknownCostBuckets.length || used.estimatedCostUsd >= (goal.costLimit ?? 1) && !zeroModel || goal.tokenLimit !== null && used.totalTokens >= goal.tokenLimit) throw new Error("Cumulative automation budget exhausted");
+      let dreamOutcome: { skipped: boolean; proposed: number; reason?: string } | undefined;
+      if (meta.automation.kind === "dream") {
+        dreamOutcome = this.config.discovery === true
+          ? await this.dreamMemory({ workspace: meta.workspace, confirmed: true }).catch(error => ({ skipped: true, proposed: 0, reason: errorText(error) }))
+          : { skipped: true, proposed: 0, reason: "用户记忆已关闭" };
+      }
       const result = await active.harness.commit(async tx => {
         const state = await tx.doc(AutomationDoc), goal = await tx.doc(GoalDoc), spec = state.spec!;
         const key = `makeup:${eventKey}`;
@@ -318,21 +295,23 @@ export class LocalRuntime {
         if (state.dailyRuns >= spec.maxRunsPerDay) throw new Error("UTC daily run limit reached");
         state.dailyRuns++;
         if (spec.kind === "reminder") automationEvent(state, "reminded", now, spec.objective, key);
-        else {
+        else if (spec.kind === "dream") {
+          const detail = dreamOutcome?.skipped ? (dreamOutcome.reason ?? "记忆无变化，已跳过") : `已整理记忆，生成 ${dreamOutcome?.proposed ?? 0} 条待确认提案`;
+          automationEvent(state, dreamOutcome?.skipped ? "dream_skipped" : "dreamed", now, detail, key);
+        } else {
           state.pending = { key, at: now }; goal.phase = "working"; goal.revision++; goal.continuationDeadlineAt = now + spec.runTimeoutMs;
           goal.candidate = null; goal.review = null; goal.mechanical = null; goal.verification = null; goal.proofs = {}; goal.lastEvaluated = null;
           goal.reworks = 0; goal.stalls = 0; delete goal.repairProgress; goal.reason = null; goal.question = null;
           goal.outbox = { requestId: key, content: `OWNER_REQUESTED_MAKEUP ${JSON.stringify({ eventKey, objective: spec.objective })}. Inspect actual state before any side effects. Original scope, criteria and cumulative budget remain unchanged.` };
-          if (spec.kind === "knowledge") Object.assign(await tx.doc(KnowledgeDraftDoc), { draftId: null, requests: 0, report: null });
           automationEvent(state, "manual_fired", now, "Owner requested exactly one retained missed occurrence", key);
         }
         return { ignored: false, key };
       }, ctx);
-      if (!result.ignored && meta.automation.kind !== "reminder") await this.open(meta, true);
+      if (!result.ignored && !zeroModel) await this.open(meta, true);
       return result;
     });
   }
-  async create(objective: string, workspace?: string, acceptance: unknown = [], options: { prepare?: boolean; chat?: boolean; knowledge?: KnowledgeTask; automation?: AutomationSpec } = {}): Promise<TaskMeta> {
+  async create(objective: string, workspace?: string, acceptance: unknown = [], options: { prepare?: boolean; chat?: boolean; automation?: AutomationSpec } = {}): Promise<TaskMeta> {
     return this.changes.run(async () => {
       if (this.closing) throw new Error("Runtime is shutting down");
       await privateDirectory(this.config.dataDir);
@@ -348,7 +327,10 @@ export class LocalRuntime {
           return previous;
         }
       }
-      const model = options.automation?.kind === "reminder" ? { provider: "local", modelId: "deterministic-reminder" } : validateModel(this.options.models, options.automation?.model ?? this.config.model);
+      const zeroModelAutomation = options.automation?.kind === "reminder" || options.automation?.kind === "dream";
+      const model = zeroModelAutomation
+        ? { provider: "local", modelId: options.automation!.kind === "dream" ? "deterministic-dream" : "deterministic-reminder" }
+        : validateModel(this.options.models, options.automation?.model ?? this.config.model);
       if (this.config.subagentModel && !options.automation) validateModel(this.options.models, this.config.subagentModel);
       const id = randomUUID();
       const files = await Workspace.open(resolve(workspace ?? join(this.directory(id), "workspace")));
@@ -365,12 +347,9 @@ export class LocalRuntime {
         ...(this.config.maxTotalTokens === undefined ? {} : { maxTotalTokens: this.config.maxTotalTokens }),
         maxEstimatedCostUsd: this.config.maxEstimatedCostUsd ?? 1, review: this.config.review ?? false,
         maxReworks: this.config.maxReworks ?? 3, maxStalls: this.config.maxStalls ?? 2, repairPolicy: "verified-progress",
-        ...(!options.knowledge ? { continuity: true as const } : {}),
+        continuity: true as const,
         ...(options.automation ? { automation: options.automation, maxSubagents: 0, discovery: false, learning: false,
-          ...(options.automation.kind === "reminder" ? { maxEstimatedCostUsd: 0, review: false } : {}) } : {}),
-        ...(options.knowledge ? { knowledge: knowledgeTask.parse(options.knowledge), learning: false, maxSubagents: 0,
-          deadlineAt: Date.now() + Math.min(this.config.maxDurationMs, 120000),
-          maxTotalTokens: Math.min(this.config.maxTotalTokens ?? 16000, 16000) } : {}) };
+          ...(zeroModelAutomation ? { maxEstimatedCostUsd: 0, review: false } : {}) } : {}) };
       await atomicJson(this.metaFile(id), meta);
       await this.open(meta, true);
       return meta;
@@ -381,10 +360,14 @@ export class LocalRuntime {
     let active = this.active.get(meta.id);
     if (!active) {
       const workspace = await Workspace.open(meta.workspace);
-      const automation = meta.automation ? automationExtension(workspace) : undefined;
+      const automation = meta.automation ? automationExtension(workspace, meta.automation.kind === "dream"
+        ? async () => this.config.discovery === true
+          ? this.dreamMemory({ workspace: meta.workspace, confirmed: true })
+          : { skipped: true, proposed: 0, reason: "用户记忆已关闭" }
+        : undefined) : undefined;
       const registry = createRegistry();
       const nativeSkills = meta.resourcePolicy === "pi-skills";
-      const localContext = !meta.knowledge && meta.discovery && this.config.discovery === true ? await this.discovery.context(meta.userMemory === true, meta.workspace, meta.objective).catch(() => undefined) : undefined;
+      const localContext = meta.discovery && this.config.discovery === true ? await this.discovery.context(meta.userMemory === true, meta.workspace, meta.objective).catch(() => undefined) : undefined;
       const statements = () => this.userStatements(this.active.get(meta.id)!);
       const memory = localContext?.memory ? this.discovery.memory.extension(meta.id, localContext.memory.home, () => this.discovery.load(), meta.entrypoint === "chat" ? statements : undefined, meta.workspace) : undefined;
       const readObserver = skillReads(localContext?.skills);
@@ -397,26 +380,15 @@ export class LocalRuntime {
           tokenLimit: meta.chatBudget?.tokenLimit ?? meta.maxTotalTokens ?? null,
           costLimit: meta.chatBudget?.costLimit ?? meta.maxEstimatedCostUsd ?? 1 };
       } });
-      const chatExtensions = meta.knowledge ? [consolidationExtension({ store: this.discovery.memory,
-        home: (await this.discovery.load()).home, workspace: meta.workspace, task: meta.knowledge,
-        enabled: () => this.config.discovery === true })] : [conversation, ...(memory ? [memory] : []), ...(this.config.web !== false ? [webExtension(workspace)] : [])];
+      const chatExtensions = [conversation, ...(memory ? [memory] : []), ...(this.config.web !== false ? [webExtension(workspace)] : [])];
       const verification = verificationExtension(workspace, nativeSkills);
       const continuity = meta.continuity ? continuityExtension(workspace, async () => {
         const current = this.active.get(meta.id);
         return current ? this.deadline(current, await this.goalState(current)) : meta.deadlineAt;
       }, this.options.waitPollMs, !!meta.automation) : undefined;
-      const methods = meta.learning && !nativeSkills ? await (this.methodStore ??= MethodStore.open(this.config.dataDir)) : undefined;
       const skills = meta.learning && nativeSkills ? await (this.skillStore ??= SkillStore.open(this.config.dataDir)) : undefined;
-      const learning = methods ? learningExtension({ store: methods, workspace, taskId: meta.id, directory: this.directory(meta.id), canLearn: async () => {
-        const current = this.active.get(meta.id);
-        if (!current) return false;
-        const goal = await readGoal(current.harness), used = taskUsage(await current.harness.usage(ctx));
-        return goal.costLimit !== undefined && used.estimatedCostUsd < goal.costLimit * 0.8 &&
-          (goal.tokenLimit === null || used.totalTokens < goal.tokenLimit * 0.8) && Date.now() + 10_000 < this.deadline(current, goal);
-      } }) : undefined;
-      const extra = (this.options.extensions ?? []).filter(e => !(meta.schemaVersion === 3 && this.options.computer && e.name === "local_computer"));
-      if (meta.schemaVersion === 3 && this.options.computer) extra.push(this.options.computer.forTask(meta.id));
-      const coordinatorOnly = [goal, verification, ...(continuity ? [continuity] : []), ...(memory ? [memory] : []), ...(learning ? [learning] : []), ...extra.filter(e => e.name === "local_computer")];
+      const extra = [...(this.options.extensions ?? [])];
+      const coordinatorOnly = [goal, verification, ...(continuity ? [continuity] : []), ...(memory ? [memory] : [])];
       const extensions = [meta.schemaVersion === 3 ? localExecution() : workspaceExtension(workspace),
         ...(meta.maxSubagents > 0 ? [delegationExtension(meta.workspace, meta.maxSubagents, meta.subagentModel, coordinatorOnly)] : []),
         ...(automation ? [automation.extension] : []),
@@ -425,33 +397,13 @@ export class LocalRuntime {
         ...(meta.schemaVersion !== undefined ? [goal] : []),
         ...(continuity ? [continuity] : []),
         ...(meta.preparation ? [verification] : []),
-        ...(learning ? [learning] : []),
         ...(meta.schemaVersion === 3 && this.config.web !== false ? [webExtension(workspace)] : []), ...extra];
       for (const extension of [...extensions, ...(meta.preparation ? preparationExtensions : []), ...(meta.entrypoint === "chat" ? chatExtensions : []), ...(meta.schemaVersion !== undefined ? [readonly, review] : [])]) registry.install(extension);
       const storage = await openNodeSqliteStorage(join(this.directory(meta.id), "session.sqlite"));
       let harness: Harness;
       try {
         harness = await Harness.open(storage, {
-          models: meta.knowledge ? consolidationModels(this.options.models, async () => {
-            const current = this.active.get(meta.id);
-            if (!current || !current.enabled || this.config.discovery !== true) throw new Error("Project consolidation disabled");
-            const inventory = await this.discovery.load();
-            const selected = await this.discovery.memory.project(inventory.home, meta.workspace, { action: "selection", ids: meta.knowledge!.ids });
-            if (selected.selectionDigest !== meta.knowledge!.digest) throw new Error("Selected project evidence changed; preview again");
-            await selectedGit(meta.workspace, meta.knowledge!);
-            const usage = taskUsage(await harness.usage(ctx)), limits = current.meta;
-            const model = this.options.models.getModel(meta.model.provider, meta.model.modelId);
-            const tokens = limits.chatBudget?.tokenLimit ?? limits.maxTotalTokens;
-            if (!model || [model.cost.input, model.cost.output, model.cost.cacheRead, model.cost.cacheWrite].some(cost => !Number.isFinite(cost) || cost < 0) ||
-                usage.unknownCostBuckets.length || usage.estimatedCostUsd >= (limits.chatBudget?.costLimit ?? limits.maxEstimatedCostUsd ?? 1) ||
-                  (tokens !== undefined && usage.totalTokens >= tokens) || Date.now() >= this.deadline(current, await this.goalState(current)))
-              throw new Error("Project consolidation budget exhausted or unavailable");
-            await harness.commit(async tx => {
-              const state = await tx.doc(KnowledgeDraftDoc);
-              if ((state.requests ?? 0) >= 4 || state.draftId || state.report) throw new Error("Project consolidation request limit reached or report already saved");
-              state.requests = (state.requests ?? 0) + 1;
-            }, ctx);
-          }) : meta.automation ? budgetModels(this.options.models, async model => {
+          models: meta.automation ? budgetModels(this.options.models, async model => {
             const current = this.active.get(meta.id);
             if (!current || !current.enabled || current.meta.control !== "active") throw new Error("Automation is inactive");
             const goal = await this.goalState(current);
@@ -462,14 +414,14 @@ export class LocalRuntime {
             if (reason || Date.now() >= this.deadline(current, goal)) throw new Error(reason ?? "Task time budget exhausted");
           }) : this.options.models, registry,
           env: ({ cwd }) => localEnvironment(cwd ?? meta.workspace),
-          settings: { retry: { maxRetries: meta.knowledge || meta.automation ? 0 : 2 }, stream: { timeoutMs: meta.knowledge ? 90000 : 120_000, ...(meta.knowledge || meta.automation ? { maxRetries: 0 } : {}) }, toolExecution: meta.knowledge ? "sequential" : "parallel",
-            ...(meta.knowledge ? { compaction: { enabled: false } } : meta.schemaVersion === 3 ? { compaction: taskCompaction(this.options.models, [meta.model, meta.subagentModel ?? meta.model], this.config.compactAtTokens) } : {}) },
+          settings: { retry: { maxRetries: meta.automation ? 0 : 2 }, stream: { timeoutMs: 120_000, ...(meta.automation ? { maxRetries: 0 } : {}) }, toolExecution: "parallel",
+            ...(meta.schemaVersion === 3 ? { compaction: taskCompaction(this.options.models, [meta.model, meta.subagentModel ?? meta.model], this.config.compactAtTokens) } : {}) },
           onReport: (error, info) => console.error(JSON.stringify({ task: meta.id, type: info.type, error: errorText(error) })),
         }, ctx);
         const root = await harness.root(ctx, { agent: { model: meta.model, cwd: meta.workspace, extensions: meta.entrypoint === "chat" ? chatExtensions : meta.preparation ? preparationExtensions : extensions,
           instructions: meta.entrypoint === "chat" ? conversationInstructions(meta.workspace) : this.instructions(meta, !!meta.preparation) } });
         active = { harness, storage, root, meta, workspace, enabled: false, reviewExtensions: [readonly, review],
-          executionExtensions: extensions, preparationExtensions, chatExtensions, compactionCounts: new Map(), methods, skills, localContext };
+          executionExtensions: extensions, preparationExtensions, chatExtensions, compactionCounts: new Map(), skills, localContext };
         this.active.set(meta.id, active);
         if (meta.schemaVersion !== undefined && (meta.entrypoint !== "chat" || meta.automation)) await this.updateGoal(active, state => {
           if (state.initialized) return;
@@ -516,7 +468,7 @@ export class LocalRuntime {
       active.enabled = true;
       if (goal) await this.dispatchOutbox(active);
       const initial = await active.harness.commit(tx => tx.submissionByRequest(active!.root.id, "initial"), ctx);
-      if (!meta.automation && !initial && Date.now() < this.deadline(active, goal)) await active.root.submit({ type: "input", content: meta.objective + (active.methods && goal?.confirmation ? learningReminder : ""), requestId: "initial" }, ctx);
+      if (!meta.automation && !initial && Date.now() < this.deadline(active, goal)) await active.root.submit({ type: "input", content: meta.objective, requestId: "initial" }, ctx);
       active.harness.resume();
     }
     return active;
@@ -557,10 +509,6 @@ export class LocalRuntime {
     };
   }
   private async configureStage(active: Active): Promise<void> {
-    if (active.meta.knowledge) {
-      await active.root.configure({ extensions: active.chatExtensions, instructions: consolidationInstructions }, ctx);
-      return;
-    }
     let state = await this.goalState(active);
     if (active.meta.entrypoint === "chat" && !state) {
       await active.root.configure({ extensions: active.chatExtensions,
@@ -572,13 +520,8 @@ export class LocalRuntime {
       const skills = await pinSkills(active.workspace, this.directory(active.meta.id), active.skills).catch(error => ({ pins: [], loaded: [], notice: errorText(error) }));
       state = await this.updateGoal(active, goal => { goal.skills = skills; });
     }
-    if (!preparing && active.methods && state && !state.learning) {
-      let notice: string | undefined;
-      const offers = await active.methods.select([state.objective, ...state.userMessages].join("\n"), active.workspace).catch(error => { notice = errorText(error); return []; });
-      state = await this.updateGoal(active, goal => { goal.learning = { offers, loaded: [], rejected: [], ...(notice ? { notice } : {}) }; });
-    }
     await active.root.configure({ extensions: preparing ? active.preparationExtensions : active.executionExtensions,
-      instructions: this.instructions(active.meta, preparing) + (!preparing && active.methods ? learningInstructions(state?.learning) : "") +
+      instructions: this.instructions(active.meta, preparing) +
         (!preparing && active.meta.resourcePolicy === "pi-skills" ? skillInstructions(state?.skills, !!active.skills) : "") +
         (active.localContext ? localContextInstructions(active.localContext) : "") }, ctx);
   }
@@ -597,20 +540,11 @@ export class LocalRuntime {
     }
   }
   private async finishLearning(active: Active): Promise<void> {
-    if (!await this.goalState(active)) return;
-    await this.finishMemoryCapture(active);
-    if (active.meta.resourcePolicy === "pi-skills") {
-      const state = await readGoal(active.harness);
-      if (!state.skills || state.skills.settledRevision === state.revision) return;
-      const result = await settleSkills(active.skills, active.workspace, active.meta.id, state);
-      await this.updateGoal(active, goal => { if (goal.skills) Object.assign(goal.skills, result, { settledRevision: state.revision }); });
-      return;
-    }
-    if (!active.methods) return;
+    if (!await this.goalState(active) || active.meta.resourcePolicy !== "pi-skills") return;
     const state = await readGoal(active.harness);
-    if (!state.learning || state.learning.settledRevision === state.revision) return;
-    const notice = await settleLearning(active.methods, active.workspace, active.meta.id, state, taskUsage(await active.harness.usage(ctx)).estimatedCostUsd);
-    await this.updateGoal(active, goal => { if (goal.learning) { goal.learning.settledRevision = state.revision; if (notice) goal.learning.notice = notice; } });
+    if (!state.skills || state.skills.settledRevision === state.revision) return;
+    const result = await settleSkills(active.skills, active.workspace, active.meta.id, state);
+    await this.updateGoal(active, goal => { if (goal.skills) Object.assign(goal.skills, result, { settledRevision: state.revision }); });
   }
   private instructions(meta: TaskMeta, preparing = false): string {
     if (meta.resourcePolicy === "pi-skills") return preparing ?
@@ -624,38 +558,8 @@ export class LocalRuntime {
   private async updateGoal(active: Active, change: (goal: GoalState) => void): Promise<GoalState> {
     return active.harness.commit(async tx => {
       const goal = await tx.doc(GoalDoc); change(goal);
-      const home = active.localContext?.memory?.home;
-      if (home && active.meta.userMemory && this.config.discovery === true &&
-          ["completed", "failed", "blocked", "waiting_user", "needs_attention"].includes(goal.phase)) {
-        const boundary = `${active.meta.id}:${goal.revision}:${goal.phase}:${goal.candidate?.id ?? "none"}`;
-        if (goal.memoryCaptureLast !== boundary && !goal.memoryCaptureOutbox?.some(r => r.boundary === boundary)) {
-          try {
-            if ((await this.discovery.memory.project(home, active.meta.workspace, { action: "settings" })).enabled) {
-              const pending = goal.memoryCaptureOutbox ??= [];
-              if (pending.length >= 32) goal.memoryCaptureNotice = "候选采集待写队列已满，原任务结果保留在任务历史中。";
-              else pending.push({ boundary, taskId: active.meta.id, status: goal.phase as CaptureRecord["status"],
-                summary: redact(`${goal.phase} · ${goal.candidate?.summary ?? goal.reason ?? goal.objective}`).slice(0, 640), at: Date.now() });
-            }
-          } catch { goal.memoryCaptureNotice = "项目候选采集暂不可用，原任务状态未改变。"; }
-        }
-      }
       return plain(goal);
     }, ctx);
-  }
-  private async finishMemoryCapture(active: Active): Promise<void> {
-    const home = active.localContext?.memory?.home;
-    if (!home || !active.meta.userMemory || this.config.discovery !== true) return;
-    const goal = await this.updateGoal(active, () => {});
-    for (const record of goal.memoryCaptureOutbox ?? []) {
-      try {
-        await this.discovery.memory.project(home, active.meta.workspace, { action: "record", ...record });
-        await this.updateGoal(active, state => {
-          state.memoryCaptureLast = record.boundary;
-          state.memoryCaptureOutbox = state.memoryCaptureOutbox?.filter(r => r.boundary !== record.boundary);
-          delete state.memoryCaptureNotice;
-        });
-      } catch (error) { this.warnTask(active.meta.id, "memory_capture", error); return; }
-    }
   }
   private async latest(active: Active, conversationId = active.root.id) {
     return (await active.storage.scanSubmissions({ conversationId, order: "descending" }, 1, undefined, ctx)).items[0];
@@ -728,10 +632,6 @@ export class LocalRuntime {
     const latest = await this.latest(active);
     if (goal.phase === "verifying" && goal.review) { await this.finishReview(active, goal); return; }
     if (!latest) return;
-    if (active.meta.knowledge && active.meta.automation && (await active.harness.snapshot(KnowledgeDraftDoc, ctx))?.report) {
-      await this.settleAutomation(active, "completed", "Saved a project knowledge draft and report for owner review; nothing was published or deleted");
-      return;
-    }
     if (latest.status === "unanswered") {
       await this.updateGoal(active, state => { state.phase = "failed"; state.reason = `Model run failed: ${latest.reason}`; goalEvent(state, "failed", state.reason); });
       await this.finishLearning(active);
@@ -780,17 +680,12 @@ export class LocalRuntime {
       const schedule = await tx.doc(AutomationDoc), goal = await tx.doc(GoalDoc);
       if (schedule.pending) {
         automationEvent(schedule, status, schedule.pending.at, detail || goal.candidate?.summary || status, schedule.pending.key);
-        if (active.meta.knowledge) {
-          const draft = await tx.doc(KnowledgeDraftDoc);
-          if (draft.report) schedule.history[schedule.history.length - 1]!.knowledgeDraft = { id: draft.draftId, report: draft.report };
-        }
         delete schedule.pending;
       }
       if (status === "completed" && schedule.enabled) {
         goal.phase = "scheduled"; goal.reason = null; goal.question = null;
         return true;
       }
-      if (status === "completed" && active.meta.knowledge) goal.phase = "completed";
       if (status !== "completed") schedule.enabled = false;
       return false;
     }, ctx);
@@ -977,8 +872,6 @@ export class LocalRuntime {
       const interaction = meta.entrypoint === "chat" && !goal ? "chat" as const : "goal" as const;
       return { ...meta, objective: goal?.objective || meta.objective, interaction, deadlineAt: this.deadline(active, goal), status, goal, submission, messages: context.messages, workerCount: workerIds.size,
         automation: meta.automation ? await active.harness.snapshot(AutomationDoc, ctx) : undefined,
-          ...(meta.knowledge ? { knowledgeDraft: { id: (await active.harness.snapshot(KnowledgeDraftDoc, ctx))?.draftId ?? null,
-            report: (await active.harness.snapshot(KnowledgeDraftDoc, ctx))?.report ?? null } } : {}),
         briefDigest: goal?.brief ? briefDigest(goal.brief) : null,
         activeWorkerCount: new Set(inspection.tasks.map(t => t.record.conversationId).filter(id => workerIds.has(id))).size,
         compactions: compactions.total, rootCompactions: compactions.root,
@@ -1025,7 +918,7 @@ export class LocalRuntime {
         for (const check of brief.checks) if (!state.checks.some(c => JSON.stringify(c.check) === JSON.stringify(check))) state.checks.push({ source: "user", check });
         state.phase = "working"; state.reason = null; state.question = null; state.reworks = 0; state.stalls = 0;
         state.lastFingerprint = null; state.lastEvaluated = null; delete state.repairProgress;
-        state.outbox = { requestId: `confirm:${revision}`, content: `USER_CONFIRMED_BRIEF ${revision}: ${JSON.stringify(brief)}\nThe user approved this exact brief and total budget. Preparation usage remains included; do not ask for ordinary continuation. Execute, verify all standards, repair concrete failures, and submit evidence.${meta.learning && meta.resourcePolicy !== "pi-skills" ? learningReminder : ""}` };
+        state.outbox = { requestId: `confirm:${revision}`, content: `USER_CONFIRMED_BRIEF ${revision}: ${JSON.stringify(brief)}\nThe user approved this exact brief and total budget. Preparation usage remains included; do not ask for ordinary continuation. Execute, verify all standards, repair concrete failures, and submit evidence.` };
         goalEvent(state, "confirmed", `Brief ${revision}; total fee cap $${brief.budget.maxEstimatedCostUsd}, duration ${brief.budget.maxDurationMs}ms`);
       });
       await this.refreshMemory(active, [goal.objective, ...goal.userMessages].join("\n"));
@@ -1067,7 +960,6 @@ export class LocalRuntime {
       if (!message.trim() || message.length > 32000) throw new Error("Provide a message between 1 and 32000 characters");
       if (!requestId.trim() || requestId.length > 200) throw new Error("requestId must contain 1 to 200 characters");
       const meta = await this.metadata(id);
-      if (meta.knowledge) throw new Error("整理任务只使用已选择材料。请重新预览 selection 并创建新整理任务。");
       if (meta.control !== "active") throw new Error(`Task is ${meta.control}; resume it first`);
       const active = await this.open(meta, false);
       const key = `user:${requestId}`;
@@ -1083,12 +975,6 @@ export class LocalRuntime {
         });
       }
       await this.refreshMemory(active, message);
-      if (!before && meta.entrypoint === "chat" && active.localContext?.memory) {
-        delete active.localContext.memory.reviewHint;
-        const project = await memoryProject(meta.workspace);
-        const hint = project ? await this.inboxStore.topicReview(project, message, await this.memoryReviewItems()).catch(() => undefined) : undefined;
-        if (hint) active.localContext.memory.reviewHint = hint.title;
-      }
       if (!before) {
         const reason = await this.budgetReason(active);
         if (reason) { await this.limit(active, reason); throw new Error(reason); }
@@ -1243,7 +1129,6 @@ export class LocalRuntime {
   private async closeTask(id: string): Promise<void> {
     const active = this.active.get(id);
     if (!active) return;
-    this.options.computer?.release(id);
     active.enabled = false;
     try { await active.harness.close(ctx); } finally { this.active.delete(id); }
   }

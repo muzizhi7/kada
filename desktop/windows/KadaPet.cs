@@ -198,7 +198,7 @@ sealed class ChatForm : Form {
     readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer { Interval=1800 };
     readonly HashSet<string> shown = new HashSet<string>();
     object view;
-    string taskId,knowledgeDraftId;
+    string taskId;
     bool refreshing, sending, loadingList, modelReady, demoRunning;
     sealed class TaskItem { public string Id; public string Title {get;set;} }
     public ChatForm(Backend backend,PetForm owner) {
@@ -214,8 +214,9 @@ sealed class ChatForm : Form {
         var data=Program.Button("数据目录"); data.Click+=(s,e)=>Program.OpenFolder(Program.Data);tools.Controls.Add(data);
         var capabilities=Program.Button("更多能力");var capabilityMenu=new ContextMenuStrip();
         capabilityMenu.Items.Add("收件箱与安静时段",null,(s,e)=>{using(var form=new InboxForm(api,pet.OpenTask))form.ShowDialog(this);});
-        capabilityMenu.Items.Add("项目知识",null,(s,e)=>{using(var form=new KnowledgeForm(api,workspace.Text,pet.OpenTask,knowledgeDraftId))form.ShowDialog(this);});
-        capabilityMenu.Items.Add("创建自动化",null,(s,e)=>{using(var form=new AutomationForm(api,workspace.Text,pet.OpenTask,null))form.ShowDialog(this);});
+        capabilityMenu.Items.Add("复制我的画像（Copy Pack）",null,async(s,e)=>{try{var query=Directory.Exists(workspace.Text)?"?workspace="+Uri.EscapeDataString(workspace.Text)+"&handoff=1":"";var pack=await api.Call("/v1/environment/profile"+query);var markdown=Json.Text(pack,"markdown");if(Convert.ToInt32(Json.Get(pack,"itemCount"))==0){Append("提示","当前暂无可导出的已确认偏好或项目约定。");return;}Clipboard.SetText(markdown);Append("画像已复制","已将画像 Copy Pack（"+Json.Text(pack,"itemCount")+" 条）复制到剪贴板，可直接粘贴给其他 AI 助手使用。");}catch(Exception ex){Append("提示",ex.Message);}});
+        capabilityMenu.Items.Add("一键撤销上次记忆修改",null,async(s,e)=>{try{await api.Call("/v1/environment/memory",new{action="undo"});Append("已撤销","已恢复最近一次记忆编辑、遗忘或审批。");}catch(Exception ex){Append("提示",ex.Message);}});
+        capabilityMenu.Items.Add("创建定时提醒/任务",null,(s,e)=>{using(var form=new AutomationForm(api,workspace.Text,pet.OpenTask))form.ShowDialog(this);});
         capabilityMenu.Items.Add("补跑漏过的一轮",null,async(s,e)=>{if(String.IsNullOrEmpty(taskId)){Append("提示","先选择自动化任务。");return;}try{var raw=await api.Call("/v1/tasks/"+taskId);var history=Json.Rows(Json.Get(Json.Get(raw,"automation"),"history")).Where(x=>new[]{"skipped_missed","skipped_overlap"}.Contains(Json.Text(x,"status"))).ToArray();using(var prompt=new TextPrompt("补跑一次","沿用原范围、累计预算和每日限制。相同事件只补跑一次。\n"+Json.Write(history),"选定漏跑事件 key","")){if(prompt.ShowDialog(this)!=DialogResult.OK)return;var chosen=history.FirstOrDefault(x=>Json.Text(x,"key")==prompt.Value);if(chosen==null)throw new Exception("请选择显示的漏跑事件 key。");await api.Call("/v1/automations/makeup",new{id=taskId,eventKey=prompt.Value,confirmed=true});await RefreshView();}}catch(Exception ex){Append("提示",ex.Message);}});
         capabilityMenu.Items.Add("本机记忆授权",null,(s,e)=>{using(var form=new MemoryConsentForm(api))form.ShowDialog(this);});
         capabilities.Click+=(s,e)=>capabilityMenu.Show(capabilities,new Point(0,capabilities.Height));tools.Controls.Add(capabilities);
@@ -240,7 +241,6 @@ sealed class ChatForm : Form {
         var approval=Json.Get(view,"approval");if(state=="awaiting_approval"&&approval!=null&&shown.Add("approval:"+Json.Text(approval,"id")))Append("等待操作审批",Json.Text(approval,"proposal")+"\n\n"+Json.Text(approval,"reason")+"\n\n仅批准当前显示的提案。拒绝理由会返回原任务。");
         var wait=Json.Get(view,"wait");if(state=="waiting_trigger"&&wait!=null&&shown.Add("wait:"+Json.Text(wait,"id")))Append("已保存等待状态",Json.Write(wait));
         var reply=Json.Get(view,"reply");if(reply!=null&&shown.Add("reply:"+Json.Text(reply,"timestamp")))Append("Kada",Json.Text(reply,"text"));
-        if(new[]{"answered","completed","scheduled"}.Contains(state)&&shown.Add("knowledge-status:"+state)){var raw=await api.Call("/v1/tasks/"+taskId);var knowledge=Json.Get(raw,"knowledgeDraft");knowledgeDraftId=Json.Text(knowledge,"id");if(Json.Get(knowledge,"report")!=null)Append(knowledgeDraftId.Length>0?"项目整理草稿":"项目整理报告",(knowledgeDraftId.Length>0?knowledgeDraftId+"\n\n":"全部候选已排除，未生成草稿。\n\n")+Json.Write(Json.Get(knowledge,"report"))+"\n\n有草稿时通过更多能力中的项目知识预览后发布。当前未发布或删除知识。");}
         var brief=Json.Get(view,"brief");if(brief!=null&&shown.Add("brief:"+Json.Text(brief,"revision")))Append("任务说明 · 请核对",Brief(brief));
         var delivery=Json.Get(view,"delivery");if(delivery!=null&&shown.Add("delivery"))Append("交付",Json.Text(delivery,"summary")+"\n\n"+Json.Text(delivery,"verification"));
         var question=Json.Text(view,"question");if(question.Length>0&&shown.Add("q:"+question))Append("需要补充",question);
@@ -249,7 +249,7 @@ sealed class ChatForm : Form {
     static string StateText(string state){switch(state){case"running":case"pending":return"正在处理";case"verifying":return"正在核验";case"awaiting_confirmation":return"等待你确认任务";case"awaiting_approval":return"等待操作审批";case"waiting_trigger":return"等待时间或文件变化";case"scheduled":return"已安排后续运行";case"answered":return"已回复";case"completed":return"已完成";case"paused":return"已暂停";case"cancelled":return"已取消";case"budget_limited":return"预算已到上限";case"clarifying":return"需要补充信息";default:return state;}}
     static string Brief(object brief){var text=new StringBuilder();text.AppendLine(Json.Text(brief,"outcome"));foreach(var key in new[]{"deliverables","inputs","scope","assumptions","questions"}){var rows=Json.Rows(Json.Get(brief,key));if(rows.Length>0){string label=key=="deliverables"?"交付内容":key=="inputs"?"输入资料":key=="scope"?"允许范围":key=="assumptions"?"假设":"待确认问题";text.AppendLine("\n"+label);foreach(var row in rows)text.AppendLine("• "+row);}}text.AppendLine("\n验收条件");foreach(var row in Json.Rows(Json.Get(brief,"criteria")))text.AppendLine("• "+Json.Text(row,"text")+"\n  "+Json.Write(Json.Get(row,"verification")));var budget=Json.Get(brief,"budget");text.AppendLine("\n预算上限 $"+Json.Text(budget,"maxEstimatedCostUsd")+" · 时长 "+(Convert.ToDouble(Json.Get(budget,"maxDurationMs"))/60000).ToString("0.#")+" 分钟");text.AppendLine("\n终端使用当前用户权限，没有系统沙箱。确认后会执行上述任务，模型可能收费。");return text.ToString();}
     void UpdateActions(){var state=Json.Text(view,"status");send.Enabled=!sending&&state!="awaiting_approval";confirm.Text=state=="awaiting_approval"?"批准当前操作":"确认任务与预算";confirm.Enabled=new[]{"awaiting_confirmation","awaiting_approval"}.Contains(state)&&!sending;reject.Visible=state=="awaiting_approval";reject.Enabled=!sending;pause.Enabled=new[]{"running","pending","verifying","scheduled","waiting_trigger","awaiting_approval"}.Contains(state)&&!sending;resume.Enabled=state=="paused"&&!sending;cancel.Enabled=!String.IsNullOrEmpty(taskId)&&!new[]{"cancelled","completed"}.Contains(state)&&!sending;workspace.Enabled=String.IsNullOrEmpty(taskId);}
-    public async void AttachTask(string id){taskId=id;view=null;knowledgeDraftId=null;shown.Clear();transcript.Clear();await LoadTasks();await RefreshView();}
+    public async void AttachTask(string id){taskId=id;view=null;shown.Clear();transcript.Clear();await LoadTasks();await RefreshView();}
     async Task DecideApproval(bool approved){if(sending||Json.Text(view,"status")!="awaiting_approval")return;var displayed=Json.Get(view,"approval");var displayedId=Json.Text(displayed,"id");using(var reason=new TextPrompt(approved?"批准当前操作":"拒绝并说明",Json.Text(displayed,"proposal")+"\n\n"+Json.Text(displayed,"reason"),approved?"可选说明":"拒绝理由（会反馈给模型）","")){if(reason.ShowDialog(this)!=DialogResult.OK)return;if(!approved&&String.IsNullOrWhiteSpace(reason.Value)){Append("提示","拒绝时请说明原因。");return;}sending=true;UpdateActions();try{await api.Call("/v1/tasks/"+taskId+"/approval",new{approvalId=displayedId,approved,reason=reason.Value});await RefreshView();}catch(Exception e){Append("提示",e.Message);}finally{sending=false;UpdateActions();}}}
     async Task ControlTask(string action){if(view==null||sending)return;sending=true;UpdateActions();try{object body=new{};if(action=="confirm")body=new{revision=Json.Get(Json.Get(view,"brief"),"revision"),digest=Json.Text(view,"briefDigest")};await api.Call("/v1/tasks/"+taskId+"/"+action,body);await RefreshView();}catch(Exception e){Append("提示",e.Message);}finally{sending=false;UpdateActions();}}
     public async Task RunDemo(){if(demoRunning){Append("演示","离线演示正在运行，请稍候。");return;}demoRunning=true;pet.Working=true;pet.Status="离线演示中";Append("演示","正在运行真实 Pi 会话和文件操作，不调用线上模型。");try{var result=await api.Host(true);var last=result.Trim().Split('\n').Last();var report=Json.Text(Json.Read(last),"report");if(!File.Exists(report))throw new Exception("演示未生成报告。");Append("演示完成",File.ReadAllText(report)+"\n报告已保存在\n"+report);pet.Delivered=true;pet.Status="离线演示已完成";}catch(Exception e){Append("演示未完成",e.Message);pet.Status="演示未完成";}finally{demoRunning=false;pet.Working=false;}}
@@ -268,7 +268,7 @@ static class SelfTest {
     static void PrepareRender(Control control) { var handle=control.Handle; control.PerformLayout(); foreach(Control child in control.Controls)PrepareRender(child); }
     static void Render(Form form,string name) { PrepareRender(form);using(var bmp=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(bmp,new Rectangle(Point.Empty,bmp.Size));bmp.Save(Path.Combine(Program.Data,name));} }
     static T Field<T>(Form form,string name) where T:Control { return (T)form.Controls.Find(name,true).Single(); }
-    static object Request(CapabilityDialog form) { return Json.Read(Json.Write(form.BuildRequest())); }
+    static object Request(InboxSettingsForm form) { return Json.Read(Json.Write(form.BuildRequest())); }
     static void Reject(Action action) { bool rejected=false;try { action(); } catch { rejected=true; }if(!rejected)throw new Exception("Expected invalid dialog input to be rejected"); }
     static void TestDialogs(List<string> result) {
         var settings=Json.Read("{\"timezone\":\"Asia/Shanghai\",\"quiet\":{\"enabled\":true,\"start\":22,\"end\":8},\"groups\":[8,13,19]}");
@@ -281,34 +281,6 @@ static class SelfTest {
             form.Submit=payload=>Task.FromResult(payload);if(!form.Save().GetAwaiter().GetResult()||form.Result==null)throw new Exception("Form could not retry a failed save");
         }
         result.Add("PASS structured inbox settings retain values and reject empty or excessive groups");
-        var facts=Json.Rows(Json.Read("[{\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaa\",\"text\":\"Keep source provenance\"},{\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbb\",\"text\":\"Review before publishing\"}]"));
-        using(var form=new KnowledgeOfferForm(facts)) { Field<ComboBox>(form,"source").SelectedIndex=1;var request=Request(form);if(Json.Text(request,"text")!="Review before publishing"||Convert.ToString(Json.Rows(Json.Get(request,"refs"))[0])!="bbbbbbbbbbbbbbbbbbbbbbbb")throw new Exception("Offer lost source identity");Render(form,"knowledge-offer-preview.png"); }
-        using(var form=new KnowledgeOfferForm(new object[0]))Reject(()=>form.BuildRequest());
-        result.Add("PASS source picker preserves exact evidence and rejects an empty source list");
-        var until=(long)(DateTime.UtcNow.AddDays(7)-new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc)).TotalMilliseconds;
-        var state=Json.Read(Json.Write(new { candidates=new[]{new{id="aaaaaaaaaaaaaaaaaaaaaaaa",text="Keep source provenance",status="published"},new{id="bbbbbbbbbbbbbbbbbbbbbbbb",text="Review before publishing",status="pending"}},validity=new[]{new{id="aaaaaaaaaaaaaaaaaaaaaaaa",validUntil=until,reason="Existing review"}},conflicts=new[]{new{id="cccccccccccccccccccccccc",ids=new[]{"aaaaaaaaaaaaaaaaaaaaaaaa","bbbbbbbbbbbbbbbbbbbbbbbb"},reason="Contradicting guidance"}} }));
-        var history=Json.Read(Json.Write(new{history=new[]{new{id="dddddddddddddddddddddddd",at=until-1000},new{id="eeeeeeeeeeeeeeeeeeeeeeee",at=until}}}));
-        using(var form=new KnowledgeMaintenanceForm(state,history,new[]{"aaaaaaaaaaaaaaaaaaaaaaaa","bbbbbbbbbbbbbbbbbbbbbbbb"})) {
-            var request=Request(form);if(Convert.ToInt64(Json.Get(request,"validUntil"))!=until||Json.Get(request,"reviewAfter")!=null||Json.Text(request,"reason")!="Existing review")throw new Exception("Validity changed during local-time conversion. Expected "+until+" got "+Json.Write(request));
-            Field<ComboBox>(form,"maintenanceAction").SelectedIndex=1;Field<CheckBox>(form,"valid").Checked=false;request=Request(form);if(Json.Text(request,"action")!="reconfirm"||!Object.Equals(Json.Get(request,"valid"),false)||Json.Get(request,"validFrom")!=null)throw new Exception("Reconfirmation request mismatch");
-            var tabs=Field<TabControl>(form,"maintenanceTabs");tabs.SelectedIndex=1;Reject(()=>form.BuildRequest());Field<TextBox>(form,"conflictReason").Text="Owner found a contradiction";if(Json.Rows(Json.Get(Request(form),"ids")).Length!=2)throw new Exception("Conflict selection mismatch");
-            tabs.SelectedIndex=2;Field<TextBox>(form,"resolutionReason").Text="Owner selected current guidance";Reject(()=>form.BuildRequest());Field<ComboBox>(form,"winner").SelectedIndex=0;request=Request(form);if(Json.Text(request,"id")!="cccccccccccccccccccccccc"||Json.Text(request,"winner")!="aaaaaaaaaaaaaaaaaaaaaaaa")throw new Exception("Conflict resolution mismatch");
-            tabs.SelectedIndex=3;request=Request(form);if(Json.Text(request,"from")!="dddddddddddddddddddddddd"||Json.Text(request,"to")!="eeeeeeeeeeeeeeeeeeeeeeee")throw new Exception("Version choice mismatch");
-            tabs.SelectedIndex=0;Render(form,"knowledge-maintenance-preview.png");
-        }
-        var savedConflict=Json.Rows(Json.Get(state,"conflicts"))[0];Json.Obj(savedConflict)["winner"]="bbbbbbbbbbbbbbbbbbbbbbbb";Json.Obj(savedConflict)["resolutionReason"]="Keep the second candidate";
-        using(var form=new KnowledgeMaintenanceForm(state,history,new string[0])) { Field<TabControl>(form,"maintenanceTabs").SelectedIndex=2;var request=Request(form);if(Json.Text(request,"winner")!="bbbbbbbbbbbbbbbbbbbbbbbb"||Json.Text(request,"reason")!="Keep the second candidate")throw new Exception("Existing conflict winner was changed"); }
-        Json.Obj(Json.Rows(Json.Get(state,"validity"))[0])["validUntil"]=8640000000000000L;
-        using(var form=new KnowledgeMaintenanceForm(state,history,new string[0])) {
-            if(Convert.ToInt64(Json.Get(Request(form),"validUntil"))!=8640000000000000L)throw new Exception("Out-of-calendar timestamp changed");
-            var date=Field<DateTimePicker>(form,"validUntil");date.Checked=false;if(Json.Get(Request(form),"validUntil")!=null)throw new Exception("Date limit could not be cleared");
-            date.Value=DateTime.Now.AddDays(3);date.Checked=true;if(Convert.ToInt64(Json.Get(Request(form),"validUntil"))==8640000000000000L)throw new Exception("Date limit could not be replaced");
-        }
-        using(var form=new KnowledgeMaintenanceForm(Json.Read("{}"),Json.Read("{}"),new string[0]))Reject(()=>form.BuildRequest());
-        result.Add("PASS knowledge maintenance dates, reconfirmation, conflicts, resolution and version selection");
-        using(var form=new PortablePathForm(true)) { var path=Field<TextBox>(form,"path");path.Text="relative-folder";Reject(()=>form.BuildRequest());path.Text=Program.Data;if(form.Value!=Path.GetFullPath(Program.Data))throw new Exception("Export path mismatch");Render(form,"portable-path-preview.png"); }
-        using(var form=new PortablePathForm(false)) { var path=Field<TextBox>(form,"path");path.Text=Path.Combine(Program.Data,"missing.kada-project.json");Reject(()=>form.BuildRequest());path.Text=Program.ConfigFile;if(form.Value!=Program.ConfigFile)throw new Exception("Import path mismatch"); }
-        result.Add("PASS migration paths reject relative and missing inputs without writing files");
     }
     public static void Run() {
         if(String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KADA_WINDOWS_DATA_DIR")))throw new Exception("Self-test requires isolated KADA_WINDOWS_DATA_DIR");
@@ -345,10 +317,9 @@ static class SelfTest {
                 result.Add("PASS inbox read, undo and all-day quiet notification protection");
                 using(var bmp=new Bitmap(240,224))using(var graphics=Graphics.FromImage(bmp)){graphics.Clear(Program.Pale);Mascot.Draw(graphics,1.5f,false,false,false);bmp.Save(Path.Combine(Program.Data,"mascot-preview.png"));}
                 using(var form=new InboxForm(backend,_=>{}))Render(form,"inbox-preview.png");
-                using(var form=new KnowledgeForm(backend,Program.Data,_=>{}))Render(form,"knowledge-preview.png");
-                using(var form=new AutomationForm(backend,Program.Data,_=>{},null))Render(form,"automation-preview.png");
+                using(var form=new AutomationForm(backend,Program.Data,_=>{}))Render(form,"automation-preview.png");
                 using(var form=new TextPrompt("批准当前操作","当前显示的提案内容","说明",""))Render(form,"approval-preview.png");
-                result.Add("PASS mascot, inbox, knowledge, automation and approval rendering");
+                result.Add("PASS mascot, inbox, automation and approval rendering");
             } catch(Exception ex) {
                 result.Add("FAIL "+ex.ToString());throw;
             } finally {

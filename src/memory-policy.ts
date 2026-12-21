@@ -14,17 +14,39 @@ export const ownerAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("reject"), id }),
   z.strictObject({ action: z.literal("withdraw"), id }),
   z.strictObject({ action: z.literal("archive"), enabled: z.boolean() }),
+  z.strictObject({ action: z.literal("undo") }),
 ]);
 export const proposal = z.strictObject({
   agent: z.string().regex(/^[a-zA-Z0-9_-]{1,48}$/), text: shortText,
-  domain: z.enum(["general", "work", "life"]), project: z.string().min(1).optional(),
-  target: id.optional(), handoff: z.boolean().optional(), imported: z.literal(true).optional()
-});
+  domain: z.enum(["general", "work", "life", "unknown"]), project: z.string().min(1).optional(),
+  target: id.optional(), handoff: z.boolean().optional(), imported: z.literal(true).optional(),
+  forget: z.literal(true).optional(),
+}).refine(p => p.forget === true || p.domain !== "unknown", "Non-forget proposals require an explicit domain");
 export type Proposal = z.infer<typeof proposal>;
+const undoEntry = z.strictObject({
+  action: z.enum(["edit", "forget", "approve"]),
+  at: z.number(),
+  previousBlocked: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
+  previousStates: z.array(z.strictObject({ id, state: z.enum(["active", "stale", "superseded"]) })).max(200),
+  addedFactIds: z.array(id).max(16).optional(),
+  addedSourceIds: z.array(z.string().min(1).max(32)).max(16).optional(),
+  restoredProposal: proposal.extend({ id, at: z.number() }).optional(),
+  removedHandoffId: id.optional(),
+});
+export type UndoEntry = z.infer<typeof undoEntry>;
+export const dreamState = z.strictObject({
+  at: z.number(),
+  inputFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  dismissedTargets: z.array(id).max(500).optional(),
+  lastProposals: z.number().int().nonnegative().optional(),
+});
+export type DreamState = z.infer<typeof dreamState>;
 export const controls = z.object({
   archiveOriginals: z.boolean().optional(),
   blocked: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
   pending: z.array(proposal.extend({ id, at: z.number() })).max(100).optional(),
+  undoStack: z.array(undoEntry).max(10).optional(),
+  dream: dreamState.optional(),
   handoffs: z.array(z.strictObject({
     id, project: z.string().min(1), text: z.string().min(1).max(4000),
     agent: proposal.shape.agent, at: z.number(),

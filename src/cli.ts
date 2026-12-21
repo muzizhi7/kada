@@ -12,6 +12,7 @@ import { briefText, usageText, verificationText } from "./presentation.js";
 
 const args = parseArgs({ allowPositionals: true, options: {
   "no-env-file": { type: "boolean" }, write: { type: "boolean" }, life: { type: "boolean" }, handoff: { type: "boolean" }, structured: { type: "boolean" }, domain: { type: "string" },
+  pack: { type: "boolean" }, undo: { type: "boolean" }, force: { type: "boolean" },
   config: { type: "string" }, workspace: { type: "string" }, acceptance: { type: "string" }, detach: { type: "boolean", default: false }, yes: { type: "boolean", default: false }, refresh: { type: "boolean", default: false }, help: { type: "boolean" },
 } });
 const [command = "chat", id, ...rest] = args.positionals;
@@ -26,18 +27,7 @@ const { request } = client;
 
 try {
   if (args.values.help || command === "help") {
-    console.log(`Kada\n\n  npm run chat                             Chat in the terminal; starts/reuses the daemon\n  npm run harness -- chat [task-id]         Start chat or reconnect to a task\n  npm run dev                              Start only the local daemon\n  npm run demo                             Run the explicit offline simulation\n  npm run discover                         Inspect discovered local Agents/Skills/plugins\n  npm run discover -- --refresh             Refresh local discovery metadata\n  npm run harness -- memory list|pending|edit|forget|approve|reject|archive [--no-env-file]\n  npm run harness -- memory sources [--workspace <dir>] | imports | unregister <path>\n  npm run harness -- memory register <provider> <file-or-directory> [--workspace <dir>] [--domain <domain>]\n  npm run harness -- memory import <provider> --domain general|work|life [--workspace <dir>] < summary.txt\n  npm run harness -- memory export [--domain general|work|life] [--workspace <dir>]\n  npm run harness -- memory edit <id> "text" [--domain general|work|life|unknown] [--workspace <dir>]\n  npm run harness -- memory connect <name> --workspace <dir> [--write] [--life] [--handoff]\n  npm run harness -- memory connections|revoke|share|handoffs|withdraw\n  npm run harness -- memory project status|candidates|history --workspace <dir>\n  npm run harness -- memory project capture on|off --workspace <dir>\n  npm run harness -- memory project offer|draft|organize --workspace <dir> < selected.json\n  npm run harness -- memory project preview|publish|rollback <id> --workspace <dir> [--yes]\n  npm run harness -- memory project forget|reject <id> --workspace <dir>\n  npm run harness -- memory project read index|detail|evidence --workspace <dir>\n  npm run harness -- memory share <task-id> --structured [--yes]\n  npm run harness -- memory handoff inspect <handoff-id> --workspace <dir>\n  npm run harness -- models [provider]      List the installed Pi model catalog\n  npm run harness -- run "goal" --detach    Create a background task\n  npm run harness -- run "goal" --workspace /absolute/path\n  npm run harness -- status [task-id]       Inspect tasks, workers and usage\n  npm run harness -- pause <task-id>\n  npm run harness -- resume <task-id>       Resume within the remaining budget\n  npm run harness -- refill <task-id>       Explicitly add another budget and resume\n  npm run harness -- cancel <task-id>\n  npm run harness -- follow-up <task-id> "message"\n\nrun also accepts --acceptance <checks.json>. All commands accept --config <file>. Configure cloud model credentials through environment variables.`);
-    console.log("\n默认 run 先准备待确认说明；在 chat 中 /attach 后确认。只有已有明确授权时使用 run --yes 或聊天 /run，沿用配置预算直接执行。");
-    console.log(`\n  npm run harness -- memory project validity|reconfirm|conflict|resolve|diff --workspace <dir> < request.json
-  npm run harness -- memory project git <file> [<file>] --workspace <dir>
-  npm run harness -- memory project quick-start <selection.json> --workspace <dir> [--yes]
-  npm run harness -- memory project export <sync-directory> --workspace <dir> [--yes]
-  npm run harness -- memory project import <package.json> --workspace <dir> [--yes]
-  npm run harness -- automation create <spec.json> --workspace <dir> [--yes]
-  npm run harness -- automation makeup <task-id> <event-key> [--yes]
-  npm run harness -- inbox view|claim|read|undo [<item-id>]
-  npm run harness -- inbox settings <settings.json>
-\n自动化确认后沿用累计预算，简单提醒无需模型。知识与维护说明见 docs/project-knowledge.md。`);
+    console.log(`Kada\n\n  npm run chat                             Chat in the terminal; starts/reuses the daemon\n  npm run harness -- chat [task-id]         Start chat or reconnect to a task\n  npm run dev                              Start only the local daemon\n  npm run demo                             Run the explicit offline simulation\n  npm run discover                         Inspect discovered local Agents/Skills/plugins\n  npm run discover -- --refresh             Refresh local discovery metadata\n  npm run harness -- memory list|pending|edit|forget|approve|reject|archive [--no-env-file]\n  npm run harness -- memory sources [--workspace <dir>] | imports | unregister <path>\n  npm run harness -- memory register <provider> <file-or-directory> [--workspace <dir>] [--domain <domain>]\n  npm run harness -- memory import <provider> --domain general|work|life [--workspace <dir>] < summary.txt\n  npm run harness -- memory export [--pack] [--domain general|work|life] [--workspace <dir>] [--handoff]\n  npm run harness -- memory sync <codex|claude|gemini|antigravity> [--workspace <dir>] [--handoff] [--undo] [--yes]\n  npm run harness -- memory dream [--workspace <dir>] [--force] [--yes]\n  npm run harness -- memory undo\n  npm run harness -- memory edit <id> "text" [--domain general|work|life|unknown] [--workspace <dir>]\n  npm run harness -- memory connect <name> --workspace <dir> [--write] [--life] [--handoff]\n  npm run harness -- memory connections|revoke|share|handoffs|withdraw\n  npm run harness -- memory share <task-id> [--structured] [--yes]\n  npm run harness -- memory handoff inspect <handoff-id> --workspace <dir>\n  npm run harness -- models [provider]      List the installed Pi model catalog\n  npm run harness -- run "goal" --detach    Create a background task\n  npm run harness -- run "goal" --workspace /absolute/path\n  npm run harness -- status [task-id]       Inspect tasks, workers and usage\n  npm run harness -- pause|resume|refill|cancel <task-id>\n  npm run harness -- follow-up <task-id> "message"\n  npm run harness -- automation create <spec.json> --workspace <dir> [--yes]\n  npm run harness -- automation makeup <task-id> <event-key> [--yes]\n  npm run harness -- inbox view|claim|read|undo [<item-id>] | settings <settings.json>\n\n默认 run 先准备待确认说明；在 chat 中 /attach 后确认。已有明确授权时使用 run --yes。自动化确认后沿用累计预算，简单提醒无需模型。`);
   } else if (command === "memory") {
     const { memoryCommand } = await import("./memory-cli.js");
     const result = await memoryCommand(config, client, args.positionals.slice(1), args.values);
@@ -86,9 +76,10 @@ try {
     if (id !== "create" || rest.length !== 1) throw new Error("automation create <spec.json> [--yes] [--workspace <dir>]");
     const { automationSpec } = await import("./automation.js");
     const spec = automationSpec.parse(JSON.parse(await readFile(resolve(rest[0]!), "utf8")));
+    const zeroModel = spec.kind === "reminder" || spec.kind === "dream";
     const preview = { spec, workspace: args.values.workspace ? resolve(args.values.workspace) : null,
-      model: spec.kind === "reminder" ? null : spec.model ?? config.model ?? null,
-      budget: { maxEstimatedCostUsd: spec.kind === "reminder" ? 0 : config.maxEstimatedCostUsd ?? 1,
+      model: zeroModel ? null : spec.model ?? config.model ?? null,
+      budget: { maxEstimatedCostUsd: zeroModel ? 0 : config.maxEstimatedCostUsd ?? 1,
         maxTotalTokens: config.maxTotalTokens ?? null, perRunDurationMs: spec.runTimeoutMs, maxOccurrences: spec.maxOccurrences } };
     if (!args.values.yes) console.log(JSON.stringify({ ...preview, notice: "核对范围、累计预算和逐轮时限后添加 --yes 创建。" }, null, 2));
     else {

@@ -4,9 +4,7 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { acceptanceChecks, CheckSchema, type AcceptanceCheck, type MechanicalReport } from "./checks.js";
 import type { Confirmation, TaskBrief } from "./preparation.js";
 import type { CheckReceipt, CriterionResult } from "./verification.js";
-import type { LearningState } from "./learning.js";
 import type { SkillState } from "./skills.js";
-import type { CaptureRecord } from "./project-knowledge.js";
 import type { GoalWait, GoalApproval } from "./continuity.js";
 
 export type GoalPhase = "working" | "clarifying" | "awaiting_confirmation" | "submitted" | "verifying" | "completed" | "waiting_user" | "blocked" | "needs_attention" | "failed" | "waiting_trigger" | "awaiting_approval" | "scheduled";
@@ -21,7 +19,8 @@ export type GoalState = {
   brief?: TaskBrief;
   confirmation?: Confirmation;
   proofs?: Record<string, CheckReceipt>;
-  learning?: LearningState;
+  /** Legacy read-only compatibility field for v0.6 tasks. */
+  learning?: { settledRevision?: number; notice?: string };
   skills?: SkillState;
   localSkillReads?: { path: string; sha256: string }[];
   plan: { id: string; title: string; status: "pending" | "running" | "done"; evidence: string }[];
@@ -43,9 +42,6 @@ export type GoalState = {
   question: string | null;
   appliedTools: Record<string, boolean>;
   events: { at: number; type: string; detail: string }[];
-  memoryCaptureOutbox?: CaptureRecord[];
-  memoryCaptureLast?: string;
-  memoryCaptureNotice?: string;
   wait?: GoalWait;
   approval?: GoalApproval;
   /** Restores saved execution time after an authorized wait without adding cost or tokens. */

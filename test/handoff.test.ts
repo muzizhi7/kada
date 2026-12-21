@@ -121,21 +121,3 @@ test("handoff free text does not disclose unrelated absolute home paths", async 
     assert.equal(packet.proofs[0].commandShared, false);
   } finally { await f.close(); }
 });
-
-test("handoff knowledge references require current scoped evidence and expose later changes", async () => {
-  const f = await fixture();
-  try {
-    const knowledge = { version: "a".repeat(24), entries: [{ id: "b".repeat(24), revision: "c".repeat(64) }] };
-    const packet = await handoffPacket(f.task as any, knowledge);
-    assert.deepEqual(packet.knowledge, knowledge);
-    assert.equal((await inspectHandoff(packet, f.a)).knowledge?.entries[0]?.status, "unverified");
-    const current = { enabled: true, revision: 1, current: knowledge.version,
-      matches: [{ ...knowledge.entries[0]!, title: "Rule", kind: "decision", condition: "", certainty: "stated" }] };
-    const checked = await inspectHandoff(packet, f.a, {}, current);
-    assert.equal(checked.knowledge?.versionMatching, true);
-    assert.equal(checked.knowledge?.entries[0]?.status, "matching");
-    assert.equal(checked.executionVerified, false);
-    assert.equal((await inspectHandoff(packet, f.a, {}, { ...current, matches: [] })).knowledge?.entries[0]?.status, "unavailable");
-    assert.equal((await inspectHandoff(packet, f.a, {}, { ...current, current: "d".repeat(24), matches: [{ ...current.matches[0]!, revision: "e".repeat(64) }] })).knowledge?.entries[0]?.status, "changed");
-  } finally { await f.close(); }
-});

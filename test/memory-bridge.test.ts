@@ -71,8 +71,8 @@ test("real MCP clients share scoped context, gated proposals, approved handoffs 
   const f=await fixture();
   try {
     const writer=await f.start("writer",f.a,true,false,true), reader=await f.start("reader",f.b);
-    assert.equal((await writer.tools()).length,7);
-    assert.deepEqual((await reader.tools()).sort(),["memory_context","memory_knowledge","memory_profile","memory_search"]);
+    assert.equal((await writer.tools()).length,6);
+    assert.deepEqual((await reader.tools()).sort(),["memory_context","memory_profile","memory_search"]);
     const profile=await writer.call("memory_profile");
     assert.equal(profile.matches.length,1); assert.equal(profile.matches[0].sources.length,2);
     assert(!JSON.stringify(profile).includes(f.root));
@@ -107,30 +107,6 @@ test("real MCP clients share scoped context, gated proposals, approved handoffs 
     await f.put("config.json",'{"discovery":false}');
     await writer.call("memory_profile",{},true);
   } finally {await f.close()}
-});
-
-test("MCP project knowledge is layered, project-bound and revoked on the next call", async () => {
-  const f = await fixture();
-  try {
-    const value = await f.local.memory.refresh(await f.local.load(), f.a);
-    const fact = value.facts.find(x => x.project === f.a)!;
-    await f.local.memory.project(f.root, f.a, { action: "capture", enabled: true });
-    const candidate = await f.local.memory.project(f.root, f.a, { action: "offer", boundary: "test:1", kind: "constraint", text: fact.text, refs: [fact.id] });
-    const draft = await f.local.memory.project(f.root, f.a, { action: "draft", items: [{ candidateId: candidate.id, title: "项目发布核查" }] });
-    await f.local.memory.project(f.root, f.a, { action: "publish", id: draft.id });
-    const a = await f.start("knowledge-a", f.a), b = await f.start("knowledge-b", f.b);
-    assert((await a.tools()).includes("memory_knowledge"));
-    const index = await a.call("memory_knowledge", { level: "index" });
-    assert.equal(index.matches.length, 1);
-    assert(!JSON.stringify(index).includes(f.root));
-    const evidence = await a.call("memory_knowledge", { level: "evidence", ids: [index.matches[0].id] });
-    assert(JSON.stringify(evidence).includes("ALPHA_ONLY"));
-    assert.equal((await b.call("memory_knowledge", { level: "index" })).matches.length, 0);
-    assert.equal((await a.call("memory_context", { domain: "general" })).projectKnowledge, undefined);
-    assert.equal((await a.call("memory_context", { domain: "work" })).projectKnowledge.matches.length, 1);
-    await revoke(f.data, "knowledge-a");
-    await a.call("memory_knowledge", { level: "index" }, true);
-  } finally { await f.close(); }
 });
 
 test("structured shares reach two approved clients and local inspection detects later changes", async () => {

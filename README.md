@@ -26,7 +26,7 @@ Kada 会[发现支持的本地文本](docs/local-discovery.md)，包括 Codex、
 
 ## 先试记忆功能
 
-本地工作副本另有[项目知识与结构化交接试用](docs/project-knowledge.md)，提供按项目候选、人工发布与回滚、分层召回、选定输入的 Pi 整理、定时任务、分组收件箱和项目迁移。Windows 原生入口已接入，采集默认关闭。
+本地记忆库支持分层 `PROFILE.md` 与 Copy Pack 导出、托管标记块写回（`codex`/`claude`/`gemini`/`antigravity`，支持 `--undo` 撤销）、按预算渐进披露的本机 MCP、零模型增量夜间蒸馏（`memory dream` / 定时 `dream`），以及编辑/遗忘/审批一键撤销（`memory undo`）。
 
 只需 **Node.js 24.7+** 和 npm，管理记忆无需模型密钥。在本地可信目录运行以下命令。最后一条会读取支持的记忆文件，在本机保存快照并列出来源路径。
 
@@ -38,11 +38,14 @@ npm run build
 node dist/cli.js memory sources
 ```
 
-查看偏好，或预览可以带给新助手的通用记忆。
+查看偏好、导出 Copy Pack、托管写回其他 Agent、增量整理或一键撤销：
 
 ```sh
 node dist/cli.js memory list "回复"
-node dist/cli.js memory export
+node dist/cli.js memory export --pack --workspace "$PWD" --handoff
+node dist/cli.js memory sync claude --yes           # 仅写入托管标记块，可用 --undo --yes 撤销
+node dist/cli.js memory dream --yes                 # 零模型增量整理，删除只作待确认提案
+node dist/cli.js memory undo                        # 一键撤销最近一次编辑、遗忘或审批
 ```
 
 没有可共享的条目时，先检查来源、确认偏好或导入摘要。[连接第一个 Agent](docs/memory-bridge.md) · [登记目录与导入导出](docs/agent-memory-sources.md)
@@ -129,7 +132,6 @@ npm run demo
 ## 验证与贡献
 
 ```sh
-python3 -m pip install -r scripts/cases/requirements.txt # 办公案例开发依赖
 npm run check
 npm audit --audit-level=moderate
 npm run test:pet              # macOS 原生窗口联调，不调用线上模型
