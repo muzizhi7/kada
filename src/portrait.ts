@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { InMemoryCredentialStore, type Models } from "@earendil-works/pi-ai";
+import { createProvider, InMemoryCredentialStore, type Api, type Model, type Models, type Provider } from "@earendil-works/pi-ai";
 import { z } from "zod";
 import type { Config, ModelRef } from "./config.js";
 import type { LocalDiscovery } from "./discovery.js";
@@ -15,8 +15,85 @@ const defaults = [
   "deepseek/deepseek-flash", "deepseek/deepseek-v4-pro", "moonshotai-cn/kimi-k2.6",
   "openai/gpt-4.1-mini", "anthropic/claude-sonnet-4-6", "google/gemini-flash-latest", "xai/grok-4.3",
 ];
+const featuredProviders: ReadonlyArray<{ id: string; name: string; defaultBaseUrl?: string }> = [
+  { id: "openai", name: "OpenAI", defaultBaseUrl: "https://api.openai.com/v1" },
+  { id: "anthropic", name: "Anthropic", defaultBaseUrl: "https://api.anthropic.com" },
+  { id: "google", name: "Google Gemini", defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta" },
+  { id: "deepseek", name: "DeepSeek", defaultBaseUrl: "https://api.deepseek.com" },
+  { id: "openrouter", name: "OpenRouter", defaultBaseUrl: "https://openrouter.ai/api/v1" },
+  { id: "moonshotai-cn", name: "Kimi", defaultBaseUrl: "https://api.moonshot.cn/v1" },
+  { id: "qwen-token-plan-cn", name: "通义千问", defaultBaseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" },
+  { id: "xai", name: "xAI", defaultBaseUrl: "https://api.x.ai/v1" },
+  { id: "minimax-cn", name: "MiniMax" },
+  { id: "zai", name: "智谱 GLM" },
+  { id: "custom", name: "自定义接口" },
+];
 const key = z.string().trim().min(1).max(4096).regex(/^\S+$/);
-const stored = z.strictObject({ selected: z.string(), keys: z.record(z.string(), key) });
+const modelIdSchema = z.string().trim().min(1).max(200).regex(/^\S+$/);
+const providerIdSchema = z.string().trim().min(1).max(64).regex(/^[a-z0-9._-]+$/i);
+const customModelEntry = z.strictObject({
+  provider: providerIdSchema,
+  id: modelIdSchema,
+  name: z.string().trim().min(1).max(200).optional(),
+  baseUrl: z.string().trim().min(1).max(500).optional(),
+});
+const stored = z.strictObject({
+  selected: z.string(),
+  keys: z.record(z.string(), key),
+  endpoints: z.record(z.string(), z.string().trim().min(1).max(500)).optional(),
+  customModels: z.array(customModelEntry).max(64).optional(),
+});
+
+function normalizeBaseUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return undefined;
+  let parsed: URL;
+  try { parsed = new URL(trimmed); } catch { throw new Error("接口地址格式无效，请以 https:// 开头"); }
+  const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "::1";
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) {
+    throw new Error("接口地址仅支持 https:// 或本机 http://127.0.0.1");
+  }
+  return trimmed;
+}
+
+function modelRecencyScore(id: string): number {
+  const lower = id.toLowerCase();
+  let score = 0;
+  if (/(?:^|[-/])(?:gpt-3\.5|gpt-4(?:o)?(?:$|[-/])|claude-2|claude-3(?:\.0)?-)/.test(lower)) score -= 500;
+  if (/(?:realtime|audio|search|codex-mini|image|transcribe|tts|computer-use|embedding)/.test(lower)) score -= 220;
+  if (/(?:^|[-/])gemma-/.test(lower)) score -= 180;
+  if (/(?:-202\d-\d{2}-\d{2}|-\d{2}-202\d|-202\d{4}|-preview\b|-exp\b)/.test(lower)) score -= 140;
+  if (/(?:^|[-/])latest\b/.test(lower)) score += 24;
+  // Strip dates and parameter sizes (e.g. 2024-11-20, 10-2025, 2512, 14b, 397b, a17b) before reading model version
+  const cleaned = lower
+    .replace(/-202\d-\d{2}-\d{2}\b/g, "")
+    .replace(/-\d{2}-202\d\b/g, "")
+    .replace(/-202\d{4}\b/g, "")
+    .replace(/(?:^|[-/])[a-z]?\d+b\b/g, "");
+  let best = 0;
+  for (const m of cleaned.matchAll(/(?:^|[-/.a-z])(\d{1,2})(?:[.-](\d{1,2}))?(?=$|[-/a-z])/g)) {
+    const major = Number(m[1]), minor = m[2] !== undefined ? Number(m[2]) : 0;
+    if (major >= 10) continue;
+    const v = major * 100 + minor;
+    if (v > best) best = v;
+  }
+  score += best;
+  if (/(?:pro|max|opus|sonnet|plus|flash|sol|argon)/.test(lower)) score += 6;
+  return score;
+}
+
+function sortModelsNewest<T extends { id: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => modelRecencyScore(b.id) - modelRecencyScore(a.id) || b.id.localeCompare(a.id));
+}
+
+function isLoopbackUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    const host = new URL(url).hostname;
+    return host === "127.0.0.1" || host === "localhost" || host === "::1";
+  } catch { return false; }
+}
 const ids = z.array(z.string().regex(/^[a-f0-9]{24}$/)).min(1).max(24);
 const line = z.string().trim().min(1).max(640).refine(t => redact(t) === t && !t.includes("[凭据内容已省略]"));
 const output = z.array(z.strictObject({ text: line, refs: z.array(z.number().int().positive()).min(1).max(4) })).max(8);
@@ -56,11 +133,122 @@ export class Portrait {
   private analysis?: Analysis;
   private configured = false;
   private keys: Record<string, string> = {};
+  private endpoints: Record<string, string> = {};
+  private customModels: Array<z.infer<typeof customModelEntry>> = [];
   readonly models: Models;
   constructor(private config: Config, private supplied?: Models) {
     this.enabled = config.discovery === true;
     this.keyFile = join(config.dataDir, "desktop-model.json");
     this.models = supplied ?? cloudModels(this.credentials);
+  }
+  private registerModel(providerId: string, modelId: string, baseUrl?: string, name?: string): ModelRef {
+    const existing = this.models.getProvider(providerId);
+    const openaiDriver = this.models.getProvider("openrouter") ?? this.models.getProvider("deepseek") ?? this.models.getProvider("openai");
+    const driver: Provider | undefined = providerId === "custom" ? openaiDriver : existing ?? openaiDriver;
+    if (!driver) throw new Error("当前环境缺少可用模型驱动");
+    const template = (existing?.getModels()[0] ?? openaiDriver?.getModels().find(m => m.api === "openai-completions") ?? openaiDriver?.getModels()[0]) as Model<Api> | undefined;
+    if (!template) throw new Error("未找到可用的协议模板");
+    const existingModel = this.models.getModel(providerId, modelId);
+    const effectiveBase = baseUrl ?? this.endpoints[providerId] ?? existingModel?.baseUrl ?? existing?.baseUrl ?? template.baseUrl;
+    const useCustomOpenAi = providerId === "custom" || (baseUrl !== undefined && existing?.baseUrl !== baseUrl);
+    const nextModel: Model<Api> = existingModel && !useCustomOpenAi
+      ? existingModel
+      : {
+          ...template,
+          id: modelId,
+          name: name ?? existingModel?.name ?? modelId,
+          provider: providerId,
+          api: providerId === "custom" ? "openai-completions" : (existingModel?.api ?? template.api),
+          baseUrl: effectiveBase,
+          cost: existingModel?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: existingModel?.contextWindow ?? 128000,
+          maxTokens: existingModel?.maxTokens ?? 16384,
+          input: existingModel?.input ?? ["text"],
+          reasoning: existingModel?.reasoning ?? false,
+          type: "chat",
+        };
+    if (!existingModel || useCustomOpenAi) {
+      const currentModels = (existing?.getModels() ?? []).filter(m => m.id !== modelId);
+      const auth = existing?.auth ?? {
+        apiKey: {
+          name: `${providerId} API key`,
+          resolve: async () => {
+            const cred = await this.credentials.read(providerId);
+            if (cred?.type === "api_key" && cred.key) return { auth: { apiKey: cred.key, baseUrl: effectiveBase }, source: "desktop-model.json" };
+            if (isLoopbackUrl(effectiveBase)) return { auth: { apiKey: "local", baseUrl: effectiveBase }, source: "local-endpoint" };
+            return undefined;
+          },
+        },
+      };
+      const mutable = this.models as Models & { setProvider?: (provider: Provider) => void };
+      if (!mutable.setProvider) throw new Error("当前模型集合不支持动态注册");
+      mutable.setProvider(createProvider({
+        id: providerId,
+        name: existing?.name ?? (providerId === "custom" ? "自定义接口 (OpenAI 兼容)" : providerId),
+        baseUrl: effectiveBase,
+        headers: existing?.headers,
+        auth,
+        models: [nextModel, ...currentModels],
+        api: {
+          stream: (m, ctx, opts) => driver.stream(m as never, ctx, opts as never),
+          streamSimple: (m, ctx, opts) => driver.streamSimple(m as never, ctx, opts),
+        },
+      }));
+    }
+    const ref: ModelRef = { provider: providerId, modelId };
+    this.choices.set(idOf(ref), ref);
+    return ref;
+  }
+  private async fetchProviderModels(providerId: string, apiKey?: string, baseUrlOverride?: string): Promise<Array<{ id: string; name: string }>> {
+    const provider = this.models.getProvider(providerId);
+    const meta = featuredProviders.find(p => p.id === providerId);
+    const base = normalizeBaseUrl(baseUrlOverride) ?? this.endpoints[providerId] ?? provider?.baseUrl ?? meta?.defaultBaseUrl;
+    if (!base) throw new Error("请先填写接口地址（例如 https://api.openai.com/v1）");
+    const effectiveKey = apiKey || this.keys[providerId];
+    if (!effectiveKey && !isLoopbackUrl(base)) throw new Error("请先填写 API Key 再拉取最新模型");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      let endpoint = `${base}/models`;
+      const headers: Record<string, string> = { Accept: "application/json" };
+      if (providerId === "anthropic" && !baseUrlOverride && base === "https://api.anthropic.com") {
+        endpoint = `${base}/v1/models?limit=100`;
+        if (effectiveKey) headers["x-api-key"] = effectiveKey;
+        headers["anthropic-version"] = "2023-06-01";
+      } else if (providerId === "google" && !baseUrlOverride && base.includes("generativelanguage.googleapis.com")) {
+        endpoint = `${base}/models?pageSize=100`;
+        if (effectiveKey) headers["x-goog-api-key"] = effectiveKey;
+      } else {
+        if (effectiveKey) headers.Authorization = `Bearer ${effectiveKey}`;
+      }
+      const response = await fetch(endpoint, { headers, signal: controller.signal });
+      if (!response.ok) throw new Error(`拉取模型失败（HTTP ${response.status}），请检查接口地址或密钥`);
+      const body = await response.json() as {
+        data?: Array<Record<string, unknown>>;
+        models?: Array<Record<string, unknown>>;
+      };
+      const rows = Array.isArray(body.data) ? body.data : Array.isArray(body.models) ? body.models : [];
+      const seen = new Map<string, string>();
+      for (const row of rows) {
+        let id = typeof row.id === "string" ? row.id.trim() : typeof row.name === "string" ? row.name.trim() : "";
+        if (!id) continue;
+        if (providerId === "google" && id.startsWith("models/")) id = id.slice(7);
+        if (/embedding|moderation|whisper|tts|dall-e|imagen|audio-preview|transcribe|rerank/i.test(id)) continue;
+        const displayName = typeof row.display_name === "string" ? row.display_name.trim()
+          : typeof row.displayName === "string" ? row.displayName.trim() : "";
+        const rawName = typeof row.name === "string" ? row.name.trim() : "";
+        const label = displayName || (rawName && rawName !== id && !rawName.startsWith("models/") ? rawName : id);
+        if (!seen.has(id)) seen.set(id, label);
+      }
+      const list = sortModelsNewest([...seen.entries()].map(([id, name]) => ({ id, name })));
+      if (!list.length) throw new Error("接口返回成功，但未发现可用的对话模型");
+      return list;
+    } catch (error) {
+      if (error instanceof Error && /^[\u4e00-\u9fff]/.test(error.message)) throw error;
+      throw new Error("拉取模型列表失败，请检查网络、接口地址或 API Key");
+    } finally {
+      clearTimeout(timer);
+    }
   }
   async initialize() {
     this.consent = await readConsent(this.config.dataDir);
@@ -79,13 +267,22 @@ export class Portrait {
       try {
         const saved = stored.parse(await readJson(this.keyFile));
         this.keys = saved.keys;
-        // Preserve older providers for resuming their tasks. An explicit launch model still wins.
+        this.endpoints = saved.endpoints ?? {};
+        this.customModels = saved.customModels ?? [];
         for (const [provider, apiKey] of Object.entries(this.keys)) {
-          if (defaults.some(id => id.startsWith(provider + "/"))) {
-            await this.credentials.modify(provider, async () => ({ type: "api_key", key: apiKey }));
-          }
+          await this.credentials.modify(provider, async () => ({ type: "api_key", key: apiKey }));
         }
-        this.config.model ??= this.choices.get(saved.selected);
+        for (const entry of this.customModels) {
+          this.registerModel(entry.provider, entry.id, entry.baseUrl ?? this.endpoints[entry.provider], entry.name);
+        }
+        const slash = saved.selected.indexOf("/");
+        if (slash > 0) {
+          const provider = saved.selected.slice(0, slash), modelId = saved.selected.slice(slash + 1);
+          const ref = this.models.getModel(provider, modelId)
+            ? { provider, modelId }
+            : this.registerModel(provider, modelId, this.endpoints[provider]);
+          this.config.model ??= ref;
+        }
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("无法读取本机模型设置");
       }
@@ -106,10 +303,25 @@ export class Portrait {
   }
   status() {
     const job = this.job, a = this.analysis;
+    const providers = featuredProviders.map(meta => {
+      const provider = this.models.getProvider(meta.id);
+      const list = sortModelsNewest((provider?.getModels() ?? []).map(m => ({ id: m.id, name: m.name || m.id, reasoning: !!m.reasoning })));
+      return {
+        id: meta.id,
+        name: meta.name,
+        baseUrl: this.endpoints[meta.id] ?? provider?.baseUrl ?? meta.defaultBaseUrl ?? "",
+        defaultBaseUrl: meta.defaultBaseUrl ?? provider?.baseUrl ?? "",
+        hasKey: Boolean(this.keys[meta.id]),
+        models: list,
+      };
+    });
     return {
       decision: this.enabled ? this.consent?.decision ?? "pending" : "disabled",
       selection: this.consent?.selection ?? { guidance: true, memory: true },
-      models: [...this.choices.keys()], model: this.configured && this.config.model ? idOf(this.config.model) : undefined,
+      models: [...this.choices.keys()],
+      providers,
+      model: this.configured && this.config.model ? idOf(this.config.model) : undefined,
+      baseUrl: this.config.model ? this.endpoints[this.config.model.provider] : undefined,
       state: a?.state ?? job?.state ?? "idle", digest: job?.state === "ready" ? this.reviewDigest(job) : undefined, error: a?.error ?? job?.error,
       completed: a?.completed ?? job?.completed, total: a?.plan ? a.plan.steps.length + Number(!a.plan.final && a.plan.batches > 0) : job && total(job.plan),
       count: a?.plan?.inputs.length, processed: a?.processed, reused: a?.reused,
@@ -314,16 +526,53 @@ export class Portrait {
         this.consent = consent; this.config.discovery = true;
         this.analysis = { model, state: "running", completed: 0, processed: 0, controller: new AbortController() };
         void this.understand(discovery, this.analysis);
+      } else if (input.action === "fetch_models") {
+        const provider = providerIdSchema.safeParse(input.provider);
+        if (!provider.success) throw new Error("请选择有效的模型提供商");
+        const suppliedKey = typeof input.apiKey === "string" && input.apiKey.trim() ? key.safeParse(input.apiKey) : undefined;
+        if (suppliedKey && !suppliedKey.success) throw new Error("API Key 格式无效");
+        const baseUrl = normalizeBaseUrl(input.baseUrl);
+        return { models: await this.fetchProviderModels(provider.data, suppliedKey?.data, baseUrl) };
       } else if (input.action === "test") {
-        const ref = this.choices.get(String(input.model)), parsed = key.safeParse(input.apiKey);
-        if (!ref || !parsed.success || job || (!this.supplied && !defaults.includes(idOf(ref)))) throw new Error("请选择支持 API Key 的模型并检查密钥");
+        if (job) throw new Error("请先完成当前整理");
+        let providerId = typeof input.provider === "string" ? input.provider.trim() : "";
+        let modelId = typeof input.modelId === "string" ? input.modelId.trim() : "";
+        if (!providerId && typeof input.model === "string") {
+          const slash = input.model.indexOf("/");
+          if (slash > 0) {
+            providerId = input.model.slice(0, slash).trim();
+            modelId = input.model.slice(slash + 1).trim();
+          }
+        }
+        const parsedProvider = providerIdSchema.safeParse(providerId);
+        const parsedModel = modelIdSchema.safeParse(modelId);
+        if (!parsedProvider.success || !parsedModel.success) throw new Error("请选择或输入有效的模型名称");
+        const baseUrl = normalizeBaseUrl(input.baseUrl);
+        if (parsedProvider.data === "custom" && !baseUrl) throw new Error("自定义接口需要填写接口地址（例如 https://api.site/v1）");
+        const rawKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
+        const resolvedKey = rawKey || this.keys[parsedProvider.data] || (isLoopbackUrl(baseUrl) ? "local" : "");
+        const parsedKey = key.safeParse(resolvedKey);
+        if (!parsedKey.success) throw new Error("请填写有效的 API Key");
+        const ref = this.supplied
+          ? this.choices.get(idOf({ provider: parsedProvider.data, modelId: parsedModel.data }))
+          : this.registerModel(parsedProvider.data, parsedModel.data, baseUrl);
+        if (!ref) throw new Error("请选择支持的模型并检查密钥");
         try {
-          await this.complete(ref, "Reply OK", AbortSignal.timeout(12000), parsed.data);
-        } catch { throw new Error("连接失败，请检查模型、网络或 API Key"); }
-        const keys = { ...this.keys, [ref.provider]: parsed.data };
-        await atomicJson(this.keyFile, { selected: idOf(ref), keys });
+          await this.complete(ref, "Reply OK", AbortSignal.timeout(12000), parsedKey.data);
+        } catch { throw new Error("连接失败，请检查模型名称、接口地址、网络或 API Key"); }
+        const keys = { ...this.keys, [ref.provider]: parsedKey.data };
+        const endpoints = { ...this.endpoints };
+        if (baseUrl) endpoints[ref.provider] = baseUrl;
+        else delete endpoints[ref.provider];
+        const customModels = [
+          { provider: ref.provider, id: ref.modelId, ...(baseUrl ? { baseUrl } : {}) },
+          ...this.customModels.filter(m => !(m.provider === ref.provider && m.id === ref.modelId)),
+        ].slice(0, 64);
+        await atomicJson(this.keyFile, { selected: idOf(ref), keys, endpoints, customModels });
         this.keys = keys;
-        await this.install(ref, parsed.data);
+        this.endpoints = endpoints;
+        this.customModels = customModels;
+        await this.install(ref, parsedKey.data);
       } else if (this.enabled && (input.action === "allow" || input.action === "skip")) {
         if (job || (this.config.discovery && input.action === "skip")) throw new Error("请先完成当前整理");
         const chosen = selection.parse(input.selection ?? { guidance: true, memory: true });

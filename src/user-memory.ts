@@ -91,6 +91,11 @@ function factDomain(category: Category, text: string, source?: Source): MemoryDo
 function citation(source: Source, quote: string): Citation {
   return { sourceId: source.id, path: source.path, sha256: source.sha256, quote, observedAt: source.observedAt, ...(source.snapshot ? { snapshot: source.snapshot } : {}) };
 }
+function stripMachineBlocks(text: string): string {
+  return stripManagedBlock(text)
+    .replace(/<!--\s*([a-z0-9._:-]+?):(begin|start)\s*-->[\s\S]*?<!--\s*\1:end\s*-->\r?\n?/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "");
+}
 function imported(source: Source): UserFact[] {
   const facts: UserFact[] = []; let heading = "", code = false, paragraph: string[] = [];
   const emit = () => {
@@ -103,7 +108,7 @@ function imported(source: Source): UserFact[] {
         scope: source.scope, ...(source.project ? { project: source.project } : {}), certainty: source.kind === "memory" ? "inferred" : "stated", origin: "imported", state: "active", evidence: [citation(source, quote)], updatedAt: source.observedAt });
     }
   };
-  const body = stripManagedBlock(source.text).replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "");
+  const body = stripMachineBlocks(source.text).replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "");
   for (const line of body.split("\n")) {
     if (/^\s*(```|~~~)/.test(line)) { emit(); code = !code; continue; }
     if (code) continue;
@@ -500,12 +505,20 @@ export class UserMemoryStore {
       const blocked = new Set(value.blocked);
       for (const fact of value.facts) if (blocked.has(memoryKey(fact))) fact.state = "superseded";
       const byId = new Map(value.facts.map(f => [f.id, f]));
+      const rescanned = new Set(sources.map(s => s.id));
+      const extracted = new Set<string>();
       for (const source of sources) for (const fact of imported(source)) {
+        extracted.add(fact.id);
         const existing = byId.get(fact.id);
         if (existing?.state === "superseded" || blocked.has(memoryKey(fact))) continue;
         if (existing) Object.assign(existing, fact);
         else if (value.facts.length < MAX_FACTS) { value.facts.push(fact); byId.set(fact.id, fact); }
         else if (!notices.includes("Memory fact limit reached; source snapshots remain complete.")) notices.push("Memory fact limit reached; source snapshots remain complete.");
+      }
+      for (const fact of value.facts) {
+        if (fact.origin === "imported" && fact.state === "active" && fact.evidence.every(e => rescanned.has(e.sourceId)) && !extracted.has(fact.id)) {
+          fact.state = "stale";
+        }
       }
       value.updatedAt = now; value.notices = [...new Set([...value.notices.filter(n => n.startsWith("原记忆缓存不可读取")), ...notices])].slice(0, 64); await this.save(value); return structuredClone(value);
     });

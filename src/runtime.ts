@@ -28,7 +28,7 @@ import { privateDirectory } from "./private-files.js";
 import { AutomationDoc, automationSpec, automationExtension, automationEvent, type AutomationSpec } from "./automation.js";
 import { InboxStore, type InboxItem } from "./inbox.js";
 import { memoryProject } from "./memory-sources.js";
-import { buildProfilePack } from "./memory-export.js";
+import { buildProfilePack, syncProfileBlock, undoProfileSync, type SyncTargetName } from "./memory-export.js";
 import { runDreamPass } from "./memory-dream.js";
 
 export type Control = "active" | "paused" | "cancelled" | "budget_limited";
@@ -206,6 +206,25 @@ export class LocalRuntime {
     if (options.workspace !== undefined && !project) throw new Error("请选择已存在的项目目录");
     return runDreamPass(this.discovery.memory, await this.discovery.load(), {
       workspace: project, force: options.force === true, apply: options.confirmed === true,
+    });
+  }
+  async syncProfile(options: { target: string; workspace?: string; includeHandoffs?: boolean; undo?: boolean; confirmed?: boolean }) {
+    if (this.config.discovery !== true) throw new Error("用户记忆已关闭");
+    if (!["codex", "claude", "gemini", "antigravity"].includes(options.target)) {
+      throw new Error("请选择支持的同步目标：codex、claude、gemini 或 antigravity");
+    }
+    const target = options.target as SyncTargetName;
+    const project = options.workspace ? await memoryProject(options.workspace) : undefined;
+    if (options.workspace !== undefined && !project) throw new Error("请选择已存在的项目目录");
+    const inventory = await this.discovery.load();
+    if (options.undo === true) {
+      return undoProfileSync({ home: inventory.home, target, project, confirmed: options.confirmed === true });
+    }
+    const value = await this.discovery.memory.refresh(inventory, project);
+    return syncProfileBlock(value, {
+      home: inventory.home, target, project,
+      includeHandoffs: options.includeHandoffs === true,
+      confirmed: options.confirmed === true,
     });
   }
   async metadata(id: string): Promise<TaskMeta> {
@@ -566,6 +585,7 @@ export class LocalRuntime {
   }
   private async budgetReason(active: Active, goal?: GoalState, usage?: ReturnType<typeof taskUsage>): Promise<string | undefined> {
     if (!goal && active.meta.entrypoint !== "chat") return;
+    if (active.meta.automation?.kind === "reminder" || active.meta.automation?.kind === "dream") return;
     const used = usage ?? taskUsage(await active.harness.usage(ctx));
     const costLimit = goal ? goal.costLimit : active.meta.chatBudget?.costLimit ?? active.meta.maxEstimatedCostUsd ?? 1;
     const tokenLimit = goal ? goal.tokenLimit : active.meta.chatBudget?.tokenLimit ?? active.meta.maxTotalTokens ?? null;

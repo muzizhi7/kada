@@ -9,13 +9,14 @@
   },
   "scripts": {
     "dev": "tsx src/cli.ts serve",
+    "dev:ui": "vite --config ui/vite.config.ts",
     "chat": "tsx src/cli.ts chat",
     "pet": "tsx src/pet.ts",
     "harness": "tsx src/cli.ts",
     "build": "tsx scripts/build.ts",
     "prestart": "npm run build",
     "start": "node dist/cli.js serve",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p ui/tsconfig.json",
     "test": "tsx --test --test-concurrency=4 test/*.test.ts",
     "test:pet": "tsx scripts/test-pet.ts",
     "test:live": "tsx scripts/live-smoke.ts",
@@ -41,8 +42,15 @@
   "devDependencies": {
     "@types/node": "26.6.6",
     "@types/proper-lockfile": "4.1.4",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsx": "4.23.15",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "vite": "^8.4.5"
   },
   "overrides": {
     "minimatch": "11.0.13",

@@ -1,19 +1,24 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Identify the actual source and dependencies, without reading task data or credentials. */
 export function sourceBuildId(root: string): string {
   const files = ["package.json", "package-lock.json", "tsconfig.json", "scripts/build.ts"];
-  const visit = (directory: string) => {
+  for (const extra of ["ui/index.html", "ui/tsconfig.json", "ui/vite.config.ts"]) {
+    if (existsSync(join(root, extra))) files.push(extra);
+  }
+  const visit = (directory: string, extensions: string[]) => {
+    if (!existsSync(directory)) return;
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
-      if (entry.isDirectory()) visit(path);
-      else if (entry.isFile() && path.endsWith(".ts")) files.push(relative(root, path));
+      if (entry.isDirectory()) visit(path, extensions);
+      else if (entry.isFile() && extensions.some((ext) => path.endsWith(ext))) files.push(relative(root, path));
     }
   };
-  visit(join(root, "src"));
+  visit(join(root, "src"), [".ts"]);
+  visit(join(root, "ui/src"), [".ts", ".tsx", ".css"]);
   const hash = createHash("sha256");
   for (const path of files.sort()) hash.update(path).update("\0").update(readFileSync(join(root, path))).update("\0");
   return hash.digest("hex");

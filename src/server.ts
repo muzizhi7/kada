@@ -1,7 +1,9 @@
 import { createServer, type IncomingMessage } from "node:http";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import lockfile from "proper-lockfile";
 import type { Config } from "./config.js";
 import { VERSION } from "./version.js";
@@ -11,6 +13,23 @@ import { Portrait } from "./portrait.js";
 import { errorText } from "./util.js";
 import { taskView } from "./task-view.js";
 import { privateDirectory } from "./private-files.js";
+import { runDemo } from "./demo.js";
+
+const UI_ASSETS: Record<string, string> = {
+  "/": "text/html; charset=utf-8",
+  "/ui/styles.css": "text/css; charset=utf-8",
+  "/ui/app.js": "application/javascript; charset=utf-8",
+  "/ui/mascot.jpg": "image/jpeg",
+};
+
+function parseCookie(header: string | undefined, name: string): string | undefined {
+  if (!header) return;
+  for (const part of header.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim();
+  }
+}
 
 async function body(request: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
@@ -40,6 +59,27 @@ export async function serve(config: Config, options?: RuntimeOptions) {
     await writeFile(tokenFile, token + "\n", { mode: 0o600 });
   }
   if (!/^[a-f0-9]{64}$/.test(token)) { await release(); throw new Error("Invalid daemon token file"); }
+  const siblingUi = fileURLToPath(new URL("./ui", import.meta.url));
+  const distUi = fileURLToPath(new URL("../dist/ui", import.meta.url));
+  const uiRoot = existsSync(join(siblingUi, "index.html")) ? siblingUi : distUi;
+  const uiNonces = new Map<string, number>();
+  let demoInFlight: ReturnType<typeof runDemo> | undefined;
+  const expectedToken = Buffer.from(token);
+  const tokenMatches = (value: string) => {
+    const supplied = Buffer.from(value);
+    return supplied.length === expectedToken.length && timingSafeEqual(supplied, expectedToken);
+  };
+  const signSession = (sid: string) => `${sid}.${createHmac("sha256", token).update(`kada-ui:${sid}`).digest("hex")}`;
+  const sessionValid = (cookie: string | undefined) => {
+    if (!cookie) return false;
+    const dot = cookie.indexOf(".");
+    if (dot !== 32) return false;
+    const sid = cookie.slice(0, dot);
+    if (!/^[a-f0-9]{32}$/.test(sid)) return false;
+    const expected = Buffer.from(signSession(sid));
+    const supplied = Buffer.from(cookie);
+    return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+  };
   let ready = false;
   const server = createServer(async (req, res) => {
     const send = (status: number, data: unknown) => {
@@ -49,11 +89,60 @@ export async function serve(config: Config, options?: RuntimeOptions) {
     try {
       if (!ready || !runtime) return send(503, { error: "Runtime is starting" });
       const url = new URL(req.url ?? "/", `http://127.0.0.1:${config.port}`);
-      if (url.pathname === "/health" && req.method === "GET") return send(200, { status: "ok", version: VERSION, buildId: BUILD_ID, capabilities: ["ordinary-chat", "work-memory-view", "memory-portrait"] });
-      const supplied = Buffer.from(req.headers.authorization?.replace(/^Bearer /, "") ?? "");
-      const expected = Buffer.from(token);
-      if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return send(401, { error: "Unauthorized" });
+      if (url.pathname === "/health" && req.method === "GET") return send(200, { status: "ok", version: VERSION, buildId: BUILD_ID, capabilities: ["ordinary-chat", "work-memory-view", "memory-portrait", "web-ui"] });
+      if (req.method === "GET" && url.pathname in UI_ASSETS) {
+        if (url.pathname === "/" && url.searchParams.has("s")) {
+          const nonce = url.searchParams.get("s") ?? "";
+          const expiresAt = uiNonces.get(nonce);
+          uiNonces.delete(nonce);
+          if (expiresAt && expiresAt > Date.now()) {
+            const cookie = signSession(randomBytes(16).toString("hex"));
+            res.writeHead(302, {
+              Location: "/",
+              "Set-Cookie": `kada_ui=${cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`,
+              "Cache-Control": "no-store",
+            });
+            res.end();
+            return;
+          }
+          res.writeHead(302, { Location: "/", "Cache-Control": "no-store" });
+          res.end();
+          return;
+        }
+        const file = url.pathname === "/" ? join(uiRoot, "index.html") : join(uiRoot, url.pathname.slice(4));
+        const bytes = await readFile(file);
+        res.writeHead(200, {
+          "Content-Type": UI_ASSETS[url.pathname]!,
+          "Cache-Control": url.pathname.endsWith(".jpg") ? "private, max-age=3600" : "no-store",
+          "X-Content-Type-Options": "nosniff",
+        });
+        res.end(bytes);
+        return;
+      }
+      const bearer = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
+      const cookieSid = parseCookie(req.headers.cookie, "kada_ui");
+      const authorized = tokenMatches(bearer) || sessionValid(cookieSid);
+      if (!authorized) return send(401, { error: "Unauthorized" });
       if (req.headers.origin && req.headers.origin !== `http://127.0.0.1:${config.port}`) return send(403, { error: "Cross-origin requests are not allowed" });
+      if (req.headers["sec-fetch-site"] === "cross-site") return send(403, { error: "Cross-site requests are not allowed" });
+      if (url.pathname === "/v1/ui-session" && req.method === "POST") {
+        if (!tokenMatches(bearer)) return send(401, { error: "UI session creation requires daemon token" });
+        const now = Date.now();
+        for (const [k, exp] of uiNonces) if (exp <= now) uiNonces.delete(k);
+        const nonce = randomBytes(24).toString("hex");
+        uiNonces.set(nonce, now + 60_000);
+        if (uiNonces.size > 32) uiNonces.delete(uiNonces.keys().next().value!);
+        return send(200, { url: `http://127.0.0.1:${config.port}/?s=${nonce}` });
+      }
+      if (url.pathname === "/v1/ui-meta" && req.method === "GET") {
+        const defaultWorkspace = join(config.dataDir, "workspace");
+        await mkdir(defaultWorkspace, { recursive: true, mode: 0o700 });
+        return send(200, { version: VERSION, dataDir: config.dataDir, defaultWorkspace, port: config.port, maxEstimatedCostUsd: config.maxEstimatedCostUsd ?? 1, maxDurationMs: config.maxDurationMs });
+      }
+      if (url.pathname === "/v1/demo" && req.method === "POST") {
+        demoInFlight ??= runDemo(join(config.dataDir, "demos", randomUUID())).finally(() => { demoInFlight = undefined; });
+        return send(200, await demoInFlight);
+      }
       if (url.pathname === "/v1/shutdown" && req.method === "POST") {
         if ((await body(req)).confirmed !== true) throw new Error("Shutdown requires confirmed=true");
         res.once("finish", () => { void close().catch(error => console.error(errorText(error))); });
@@ -78,6 +167,17 @@ export async function serve(config: Config, options?: RuntimeOptions) {
         return send(200, await runtime.dreamMemory({
           workspace: typeof input.workspace === "string" ? input.workspace : undefined,
           force: input.force === true,
+          confirmed: input.confirmed === true,
+        }));
+      }
+      if (url.pathname === "/v1/environment/sync" && req.method === "POST") {
+        const input = await body(req);
+        if (typeof input.target !== "string") throw new Error("Expected sync target");
+        return send(200, await runtime.syncProfile({
+          target: input.target,
+          workspace: typeof input.workspace === "string" && input.workspace.trim() ? input.workspace.trim() : undefined,
+          includeHandoffs: input.includeHandoffs === true,
+          undo: input.undo === true,
           confirmed: input.confirmed === true,
         }));
       }

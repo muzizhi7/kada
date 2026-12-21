@@ -1,9 +1,19 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { LocalRuntime } from "./runtime.js";
 import { demoModels } from "./models.js";
 import type { Config } from "./config.js";
+
+export type DemoSummary = {
+  taskId: string;
+  workspace: string;
+  reportPath: string;
+  report: string;
+  workerCount: number;
+  summary: string;
+  verdict: string;
+};
 
 export async function prepareDemo(workspace: string): Promise<void> {
   await mkdir(join(workspace, "inputs"), { recursive: true });
@@ -11,7 +21,7 @@ export async function prepareDemo(workspace: string): Promise<void> {
   await writeFile(join(workspace, "inputs", "beta.txt"), "Beta source: parallel worker coordination.\n");
 }
 
-export async function runDemo(dataDir: string): Promise<void> {
+export async function runDemo(dataDir: string): Promise<DemoSummary> {
   const workspace = join(dataDir, "workspace");
   await prepareDemo(workspace);
   const { models, ref } = demoModels(workspace);
@@ -23,8 +33,18 @@ export async function runDemo(dataDir: string): Promise<void> {
     for (;;) {
       const status = await runtime.status(task.id);
       if (status.status === "completed") {
-        console.log(`Completed with ${status.workerCount} workers and an independent read-only reviewer. Report: ${workspace}/report.md`);
-        break;
+        const reportPath = join(workspace, "report.md");
+        const report = await readFile(reportPath, "utf8").catch(() => "");
+        console.log(`Completed with ${status.workerCount} workers and an independent read-only reviewer. Report: ${reportPath}`);
+        return {
+          taskId: task.id,
+          workspace,
+          reportPath,
+          report,
+          workerCount: status.workerCount,
+          summary: status.goal?.candidate?.summary ?? "离线双协作演示已完成并通过独立复核。",
+          verdict: status.goal?.verification?.result.verdict ?? "pass",
+        };
       }
       if (!["running", "pending", "verifying"].includes(status.status)) throw new Error(JSON.stringify({ status: status.status, reason: status.goal?.reason }));
       await setTimeout(100);

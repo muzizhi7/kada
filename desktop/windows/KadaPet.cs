@@ -47,7 +47,7 @@ static class Program {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Directory.CreateDirectory(Data);
-            if (!File.Exists(ConfigFile)) File.WriteAllText(ConfigFile, Json.Write(new { dataDir = Data, port = Convert.ToInt32(Environment.GetEnvironmentVariable("KADA_WINDOWS_PORT") ?? "14317"), maxSubagents = 3, maxDurationMs = 3600000, maxEstimatedCostUsd = 0.25, discovery = false, web = false, learning = false, review = false }), new UTF8Encoding(false));
+            if (!File.Exists(ConfigFile)) File.WriteAllText(ConfigFile, Json.Write(new { dataDir = Data, port = Convert.ToInt32(Environment.GetEnvironmentVariable("KADA_WINDOWS_PORT") ?? "14317"), maxSubagents = 3, maxDurationMs = 3600000, maxEstimatedCostUsd = 0.25, discovery = true, web = false, learning = false, review = false }), new UTF8Encoding(false));
             if (args.Contains("--self-test")) { SelfTest.Run(); return; }
             var pet = new PetForm();
             if (args.Contains("--open-chat")) pet.Shown += (sender, e) => pet.BeginInvoke(new Action(pet.OpenChat));
@@ -59,6 +59,23 @@ static class Program {
     }
     public static void OpenFolder(string directory) {
         if (Directory.Exists(directory)) Process.Start(new ProcessStartInfo("explorer.exe", "\"" + directory + "\"") { UseShellExecute = true });
+    }
+    public static void OpenWebUi(string url) {
+        var browsers = new[] {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft", "Edge", "Application", "msedge.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft", "Edge", "Application", "msedge.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google", "Chrome", "Application", "chrome.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google", "Chrome", "Application", "chrome.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Google", "Chrome", "Application", "chrome.exe"),
+        };
+        var exe = browsers.FirstOrDefault(File.Exists);
+        if (exe != null) {
+            var profile = Path.Combine(Data, "ui-shell");
+            Directory.CreateDirectory(profile);
+            Process.Start(new ProcessStartInfo(exe, "--app=\"" + url + "\" --window-size=980,860 --user-data-dir=\"" + profile + "\"") { UseShellExecute = false });
+            return;
+        }
+        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
 }
 
@@ -136,6 +153,7 @@ sealed class PetForm : Form {
     bool claiming;
     readonly NotifyIcon tray;
     readonly ContextMenuStrip menu;
+    NativeWebUiForm webUi;
     ChatForm chat;
     Point dragAt, startAt;
     bool dragged;
@@ -149,24 +167,24 @@ sealed class PetForm : Form {
         Location = new Point(screen.Right - Width - 38, screen.Bottom - Height - 18);
         LoadPosition(); Cursor = Cursors.Hand;
         menu = new ContextMenuStrip();
-        menu.Items.Add("打开对话", null, (s,e) => OpenChat());
+        menu.Items.Add("打开 Kada 主窗口", null, async (s,e) => await OpenModernUi());
         menu.Items.Add("收件箱", null, (s,e) => { using(var form=new InboxForm(backend,OpenTask))form.ShowDialog(this); });
-        menu.Items.Add("离线演示（不计费）", null, async (s,e) => { OpenChat(); await chat.RunDemo(); });
+        menu.Items.Add("传统应急窗口", null, (s,e) => OpenLegacyChat());
         menu.Items.Add("打开数据目录", null, (s,e) => Program.OpenFolder(Program.Data));
         menu.Items.Add("隐藏宠物", null, (s,e) => Hide());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出宠物（后台任务保留）", null, (s,e) => Close());
         ContextMenuStrip = menu;
         tray = new NotifyIcon { Text = "Kada · Windows 桌面伙伴", Icon = Mascot.Icon(), Visible = true, ContextMenuStrip = menu };
-        tray.DoubleClick += (s,e) => { Show(); OpenChat(); };
+        tray.DoubleClick += async (s,e) => { Show(); await OpenModernUi(); };
         tray.BalloonTipClicked += (s,e) => { using(var form=new InboxForm(backend,OpenTask))form.ShowDialog(this); };
         notifications.Tick += async(s,e) => await ClaimNotifications();
         animation.Tick += (s,e) => { frame++; Invalidate(); }; animation.Start();
         MouseDown += (s,e) => { if (e.Button == MouseButtons.Left) { dragAt = Cursor.Position; startAt = Location; dragged = false; } };
         MouseMove += (s,e) => { if (e.Button == MouseButtons.Left) { var delta = new Size(Cursor.Position.X-dragAt.X, Cursor.Position.Y-dragAt.Y); if (Math.Abs(delta.Width)+Math.Abs(delta.Height)>5) dragged = true; if (dragged) Location = startAt+delta; } };
-        MouseUp += (s,e) => { if (e.Button == MouseButtons.Left) { if (!dragged) OpenChat(); else SavePosition(); } };
-        Shown += async (s,e) => { await StartBackend(); OpenChat(); notifications.Start(); await ClaimNotifications(); };
-        FormClosed += (s,e) => { notifications.Dispose(); animation.Dispose(); tray.Visible=false; tray.Dispose(); if(chat!=null) chat.Dispose(); backend.Dispose(); };
+        MouseUp += async (s,e) => { if (e.Button == MouseButtons.Left) { if (!dragged) await OpenModernUi(); else SavePosition(); } };
+        Shown += async (s,e) => { await StartBackend(); await OpenModernUi(); notifications.Start(); await ClaimNotifications(); };
+        FormClosed += (s,e) => { notifications.Dispose(); animation.Dispose(); tray.Visible=false; tray.Dispose(); if(webUi!=null&&!webUi.IsDisposed) webUi.Close(); if(chat!=null) chat.Dispose(); backend.Dispose(); };
     }
     async Task StartBackend() {
         try { await backend.Host(false); var portrait = await backend.Call("/v1/portrait"); Status = String.IsNullOrEmpty(Json.Text(portrait,"model")) ? "点我设置模型" : "点击开始对话"; }
@@ -175,8 +193,40 @@ sealed class PetForm : Form {
     }
     void LoadPosition() { try { var data = Json.Read(File.ReadAllText(Path.Combine(Program.Data,"pet-position.json"))); var point=new Point(Convert.ToInt32(Json.Get(data,"x")),Convert.ToInt32(Json.Get(data,"y"))); if (Screen.AllScreens.Any(s=>s.WorkingArea.Contains(new Point(point.X+Width/2,point.Y+Height/2)))) Location=point; } catch { } }
     void SavePosition() { File.WriteAllText(Path.Combine(Program.Data,"pet-position.json"), Json.Write(new { x=Left,y=Top })); }
-    public void OpenChat() { if(chat==null||chat.IsDisposed) chat=new ChatForm(backend,this); chat.Show(); chat.Activate(); }
-    public void OpenTask(string id) { OpenChat(); chat.AttachTask(id); }
+    bool openingUi;
+    async Task<string> MintUiUrl() {
+        await backend.Host(false);
+        var session = await backend.Call("/v1/ui-session", new {});
+        var url = Json.Text(session, "url");
+        if (String.IsNullOrEmpty(url)) throw new Exception("未能创建本机界面会话");
+        return url;
+    }
+    public async Task OpenModernUi() {
+        if (openingUi) return;
+        openingUi = true;
+        try {
+            var url = await MintUiUrl();
+            if (NativeWebUiForm.IsRuntimeAvailable()) {
+                if (webUi != null && !webUi.IsDisposed) {
+                    webUi.NavigateTo(url);
+                } else {
+                    webUi = new NativeWebUiForm(url, Program.OpenWebUi, MintUiUrl);
+                    webUi.FormClosed += (s, e) => { if (ReferenceEquals(webUi, s)) webUi = null; };
+                    webUi.Show();
+                    webUi.Activate();
+                }
+                return;
+            }
+            Program.OpenWebUi(url);
+        } catch (Exception e) {
+            Status = "启动界面失败 · " + e.Message;
+            Invalidate();
+            OpenLegacyChat();
+        } finally { openingUi = false; }
+    }
+    public void OpenChat() { var _ = OpenModernUi(); }
+    public void OpenLegacyChat() { if(chat==null||chat.IsDisposed) chat=new ChatForm(backend,this); chat.Show(); chat.Activate(); }
+    public void OpenTask(string id) { var _ = OpenModernUi(); }
     async Task ClaimNotifications() { if(claiming||IsDisposed)return;claiming=true;try{var inbox=await backend.Call("/v1/inbox",new{action="claim"});var items=Json.Rows(Json.Get(inbox,"notifications"));if(items.Length>0)tray.ShowBalloonTip(8000,"Kada · "+items.Length+" 条更新",String.Join("\n",items.Take(3).Select(x=>Json.Text(x,"title"))),ToolTipIcon.Info);}catch{ }finally{claiming=false;} }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e); Mascot.Draw(e.Graphics,1.5f,frame%28==0,Working,Delivered);

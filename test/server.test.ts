@@ -147,3 +147,44 @@ test("task API validates immutable checks and exposes independently verified sta
     assert.equal(detail.goal.verification.result.verdict, "pass");
   } finally { await server.close(); await f.close(); }
 });
+
+test("web UI session uses one-time nonce to issue an HttpOnly SameSite=Strict cookie and blocks cross-site requests", async () => {
+  const f = await demoFixture();
+  const socket = createServer();
+  await new Promise<void>(resolve => socket.listen(0, "127.0.0.1", resolve));
+  const port = (socket.address() as { port: number }).port;
+  await new Promise<void>(resolve => socket.close(() => resolve()));
+  const server = await serve({ ...f.config, port }, { models: f.models });
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    assert.equal((await fetch(`${base}/v1/ui-session`, { method: "POST", body: "{}" })).status, 401);
+    const token = (await readFile(join(f.directory, "token"), "utf8")).trim();
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+    const sessionRes = await fetch(`${base}/v1/ui-session`, { method: "POST", headers, body: "{}" });
+    assert.equal(sessionRes.status, 200);
+    const { url } = await sessionRes.json() as { url: string };
+    assert(url.startsWith(`${base}/?s=`));
+
+    const exchange = await fetch(url, { redirect: "manual" });
+    assert.equal(exchange.status, 302);
+    const cookieHeader = exchange.headers.get("set-cookie") ?? "";
+    assert.match(cookieHeader, /^kada_ui=[a-f0-9]{32}\.[a-f0-9]{64}; HttpOnly; SameSite=Strict; Path=\/; Max-Age=2592000$/);
+    const cookie = cookieHeader.split(";")[0]!;
+
+    // Replaying the one-time nonce does not mint a second cookie.
+    const replay = await fetch(url, { redirect: "manual" });
+    assert.equal(replay.status, 302);
+    assert.equal(replay.headers.get("set-cookie"), null);
+
+    // Cookie unlocks same-origin /v1/ui-meta, but cross-site requests remain blocked.
+    const meta = await fetch(`${base}/v1/ui-meta`, { headers: { Cookie: cookie } });
+    assert.equal(meta.status, 200);
+    const metaJson = await meta.json() as { port: number; defaultWorkspace: string };
+    assert.equal(metaJson.port, port);
+    assert(metaJson.defaultWorkspace.endsWith("workspace"));
+
+    assert.equal((await fetch(`${base}/v1/ui-meta`, { headers: { Cookie: cookie, "Sec-Fetch-Site": "cross-site" } })).status, 403);
+    assert.equal((await fetch(`${base}/v1/ui-meta`, { headers: { Cookie: cookie, Origin: "https://evil.example" } })).status, 403);
+    assert.equal((await fetch(`${base}/ui/../token`)).status, 401);
+  } finally { await server.close(); await f.close(); }
+});
