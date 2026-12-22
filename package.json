@@ -62,11 +62,11 @@
   "author": "muzizhi7",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/muzizhi7/kada.git"
+    "url": "git+https://github.com/skygazer42/kada.git"
   },
-  "homepage": "https://github.com/muzizhi7/kada#readme",
+  "homepage": "https://skygazer42.github.io/kada/",
   "bugs": {
-    "url": "https://github.com/muzizhi7/kada/issues"
+    "url": "https://github.com/skygazer42/kada/issues"
   },
   "keywords": [
     "pi",
