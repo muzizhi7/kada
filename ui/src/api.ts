@@ -29,12 +29,21 @@ export type Portrait = {
   providers?: ProviderOption[];
   model?: string;
   baseUrl?: string;
+  state?: "idle" | "running" | "paused" | "ready" | "failed";
+  error?: string;
+  completed?: number;
+  total?: number;
+  count?: number;
+  processed?: number;
+  reused?: number;
+  summarizing?: boolean;
 };
 
 export type Environment = {
   enabled: boolean;
   notices: string[];
   agents: number;
+  agentList?: { id: string; name: string }[];
   skills: number;
   memoryFacts: number;
 };
@@ -47,6 +56,8 @@ export type Fact = {
   category: string;
   provider?: string;
   certainty: "inferred" | "stated";
+  origin?: "imported" | "organized";
+  overview?: boolean;
   evidence: { path: string; quote: string }[];
 };
 export type Proposal = {
@@ -57,17 +68,47 @@ export type Proposal = {
   forget?: boolean;
   handoff?: boolean;
 };
+export type McpConnection = {
+  agent: string;
+  project: string;
+  write: boolean;
+  life: boolean;
+  handoff: boolean;
+};
 export type Memory = {
   facts: Fact[];
   project?: string;
   pending?: Proposal[];
   notices: string[];
-  understanding?: { text: string };
+  connections?: McpConnection[];
+  understanding?: {
+    text: string;
+    count?: number;
+    sections?: { project?: string; domain?: string; text: string; refs: string[] }[];
+  };
 };
 export type MemoryAction =
   | { action: "undo" }
+  | { action: "revoke"; agent: string }
   | { action: "approve" | "reject" | "forget"; id: string }
   | { action: "edit"; id: string; text: string };
+
+export type SyncTargetItem = {
+  target: "codex" | "claude" | "antigravity" | "gemini";
+  file: string;
+  action: "create" | "append" | "update" | "unchanged" | "empty";
+  bytes: number;
+};
+export type SyncOverview = {
+  enabled: boolean;
+  scope?: "global" | "project";
+  empty: boolean;
+  items: SyncTargetItem[];
+};
+export type McpConnectResult = {
+  agent: string;
+  config: { mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }> };
+};
 
 export type SyncResult = {
   file: string;

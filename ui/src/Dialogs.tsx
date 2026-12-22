@@ -1,20 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, ChevronDown, Eye, EyeOff, Globe, LoaderCircle, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import {
-  duration, errorText, hour, request, time, usd, type AutomationSpec, type Dream, type Portrait,
+  duration, errorText, hour, request, time, usd, type AutomationSpec, type Dream, type McpConnectResult, type Portrait,
   type ProviderModelOption, type ProviderOption, type Quiet, type SyncResult, type TaskView,
 } from "./api";
 import { useKada, useResource, type Dialog } from "./useKada";
 
 const titles = {
-  model: "模型设置", sync: "写回规则", dream: "整理本机记忆", automation: "新建定时任务",
-  quiet: "安静时段", cancel: "取消任务", copy: "手动复制", refill: "追加预算", makeup: "补跑一次",
+  model: "模型设置", sync: "写回规则", dream: "冲突与重复体检", automation: "新建定时任务",
+  quiet: "安静时段", cancel: "取消任务", copy: "手动复制", refill: "追加预算", makeup: "补跑一次", mcp: "本机 MCP 接入",
 };
 
-function Footer({ children, disabled, danger = false }: { children: ReactNode; disabled?: boolean; danger?: boolean }) {
+function Footer({ children, disabled, danger = false, onBack }: { children: ReactNode; disabled?: boolean; danger?: boolean; onBack?: () => void }) {
   const { showDialog, busy } = useKada();
   return <footer className="actions">
-    <button type="button" className="secondary" disabled={!!busy} onClick={() => showDialog(null)}>返回</button>
+    {onBack ? <button type="button" className="secondary" disabled={!!busy} onClick={onBack}><ArrowLeft />返回修改</button>
+      : danger && <button type="button" className="secondary" disabled={!!busy} onClick={() => showDialog(null)}>取消</button>}
     <button className={danger ? "destructive" : "primary"} type="submit" disabled={!!busy || disabled}>
       {busy ? <LoaderCircle className="spin" /> : <Check />}{children}
     </button>
@@ -28,7 +29,7 @@ function splitModelRef(value?: string): { provider: string; modelId: string } {
 }
 
 function ModelSettings() {
-  const { run, portrait, setPortrait, showDialog, setNotice, busy } = useKada();
+  const { run, portrait, setPortrait, showDialog, setNotice, setError, busy } = useKada();
   const providers = useMemo<ProviderOption[]>(() => {
     if (portrait.providers?.length) return portrait.providers;
     const grouped = new Map<string, ProviderModelOption[]>();
@@ -69,8 +70,6 @@ function ModelSettings() {
       : (currentProvider?.baseUrl && currentProvider.baseUrl !== currentProvider.defaultBaseUrl ? currentProvider.baseUrl : ""));
   const [liveByProvider, setLiveByProvider] = useState<Record<string, ProviderModelOption[]>>({});
   const [fetching, setFetching] = useState(false);
-  const [fetchInfo, setFetchInfo] = useState("");
-  const [fetchError, setFetchError] = useState("");
   const comboRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -125,8 +124,7 @@ function ModelSettings() {
     const savedOverride = next && next.baseUrl && next.baseUrl !== next.defaultBaseUrl ? next.baseUrl : "";
     setBaseUrl(savedOverride);
     setCustomUrlOpen(nextId === "custom" || Boolean(savedOverride));
-    setFetchInfo("");
-    setFetchError("");
+    setError("");
     setSearching(false);
     setOpenList(false);
   }
@@ -141,8 +139,8 @@ function ModelSettings() {
   async function fetchLiveModels() {
     if (fetching) return;
     setFetching(true);
-    setFetchError("");
-    setFetchInfo("");
+    setError("");
+    setNotice("");
     try {
       const result = await request<{ models: Array<{ id: string; name: string }> }>("portrait", {
         action: "fetch_models",
@@ -152,7 +150,7 @@ function ModelSettings() {
       });
       const fetched = result.models.map(m => ({ ...m, live: true }));
       setLiveByProvider(prev => ({ ...prev, [providerId]: fetched }));
-      setFetchInfo(`已从接口拉取 ${fetched.length} 个最新模型`);
+      setNotice(`已拉取 ${fetched.length} 个最新模型`);
       setOpenList(true);
       setActiveIndex(0);
       if (!modelId && fetched[0]) {
@@ -160,7 +158,7 @@ function ModelSettings() {
         setQuery(fetched[0].id);
       }
     } catch (e) {
-      setFetchError(errorText(e));
+      setError(errorText(e));
     } finally {
       setFetching(false);
     }
@@ -219,7 +217,6 @@ function ModelSettings() {
     <div className="field">
       <div className="field-head">
         <span>API Key</span>
-        {currentProvider?.hasKey && <small className="saved-key">已保存</small>}
       </div>
       <div className="input-wrap">
         <input name="apiKey" value={apiKey} onChange={e => setApiKey(e.target.value)}
@@ -286,8 +283,6 @@ function ModelSettings() {
           </button>) : <div className="combo-empty">请填写密钥并点击「刷新列表」，或直接输入模型 ID。</div>}
         </div>}
       </div>
-      {fetchInfo && <small className="fetch-ok">{fetchInfo}</small>}
-      {fetchError && <p className="error-text" role="alert">{fetchError}</p>}
     </div>
 
     <Footer disabled={!canSubmit}>保存</Footer>
@@ -296,15 +291,18 @@ function ModelSettings() {
 
 const syncVerbs = { create: "新建文件", append: "添加规则", update: "更新规则", unchanged: "已是最新", removed: "移除规则", absent: "未找到 Kada 规则" };
 
-function RuleSync({ initialUndo }: { initialUndo: boolean }) {
-  const { workspace, run, showDialog, setNotice } = useKada();
-  const [target, setTarget] = useState("codex");
-  const [global, setGlobal] = useState(false);
+function RuleSync({ initialUndo, initialTarget, initialGlobal }: { initialUndo: boolean; initialTarget?: string; initialGlobal?: boolean }) {
+  const { workspace, run, showDialog, setNotice, setError } = useKada();
+  const [target, setTarget] = useState(initialTarget || "codex");
+  const [global, setGlobal] = useState(initialGlobal ?? false);
   const [includeHandoffs, include] = useState(false);
   const [undo, setUndo] = useState(initialUndo);
   const args = { target, workspace: global ? undefined : workspace, includeHandoffs: includeHandoffs && !undo && !global, undo };
   const snapshot = useResource(JSON.stringify(args), 0, () => request<SyncResult>("environment/sync", { ...args, confirmed: false }));
   const preview = snapshot?.value;
+  useEffect(() => {
+    if (snapshot?.error) setError(snapshot.error);
+  }, [snapshot?.error, setError]);
   return <form onSubmit={event => {
     event.preventDefault();
     if (!preview) return;
@@ -329,20 +327,25 @@ function RuleSync({ initialUndo }: { initialUndo: boolean }) {
     </div>
     <label className="choice"><input type="checkbox" checked={undo} onChange={e => setUndo(e.target.checked)} />撤销写回，移除 Kada 管理的规则段</label>
     {!global && !undo && <label className="choice"><input type="checkbox" checked={includeHandoffs} onChange={e => include(e.target.checked)} />包含项目交接</label>}
-    {snapshot?.error ? <p className="error-text">{snapshot.error}</p> : preview ? <div className="preview">
-      <h3>预览 · {syncVerbs[preview.action]}</h3><code>{preview.file}</code>
-      {preview.notice && <p>{undo ? preview.notice.split("。")[0] + "。" : "只写入下方的 Kada 规则段，保留你原有的内容。"}</p>}
-      {preview.block && <pre>{preview.block}</pre>}
-    </div> : <p role="status">正在预览…</p>}
+    <div className="preview">
+      {preview ? <>
+        <h3>预览 · {syncVerbs[preview.action]}</h3><code>{preview.file}</code>
+        {preview.notice && <p>{undo ? preview.notice.split("。")[0] + "。" : "只写入下方的 Kada 规则段，保留你原有的内容。"}</p>}
+        {preview.block && <pre>{preview.block}</pre>}
+      </> : <p role="status">{snapshot?.error ? "预览加载失败，请调整条件后重试。" : "正在预览…"}</p>}
+    </div>
     <Footer danger={undo} disabled={!preview || ["absent", "unchanged"].includes(preview.action)}>{undo ? "确认撤销" : "确认写回"}</Footer>
   </form>;
 }
 
 function DreamPreview() {
-  const { workspace, run, showDialog, setNotice } = useKada();
+  const { workspace, run, showDialog, setNotice, setError } = useKada();
   const args = { workspace, force: true };
   const snapshot = useResource(workspace, 0, () => request<Dream>("environment/dream", { ...args, confirmed: false }));
   const preview = snapshot?.value;
+  useEffect(() => {
+    if (snapshot?.error) setError(snapshot.error);
+  }, [snapshot?.error, setError]);
   return <form onSubmit={event => {
     event.preventDefault();
     if (!preview) return;
@@ -353,12 +356,14 @@ function DreamPreview() {
     });
   }}>
     <p>仅在本机检查重复、过时或相互冲突的记忆。确认后会保存报告，记忆变更需要另行审批。</p>
-    {snapshot?.error ? <p className="error-text">{snapshot.error}</p> : preview ? <div className="preview">
-      <h3>已检查 {preview.scannedActive} 条记忆，预计生成 {preview.proposed} 条提议</h3>
-      {preview.findings.length ? <ul>{preview.findings.map((item, i) => <li key={i}>{item.summary}</li>)}</ul> :
-        <p>{preview.reason || "没有需要处理的问题。"}</p>}
-      <code>{preview.reportPath}</code>
-    </div> : <p role="status">正在检查记忆…</p>}
+    <div className="preview">
+      {preview ? <>
+        <h3>已检查 {preview.scannedActive} 条记忆，预计生成 {preview.proposed} 条提议</h3>
+        {preview.findings.length ? <ul>{preview.findings.map((item, i) => <li key={i}>{item.summary}</li>)}</ul> :
+          <p>{preview.reason || "没有需要处理的问题。"}</p>}
+        <code>{preview.reportPath}</code>
+      </> : <p role="status">{snapshot?.error ? "检查失败，请稍后重试。" : "正在检查记忆…"}</p>}
+    </div>
     <Footer disabled={!preview || preview.skipped}>确认整理</Footer>
   </form>;
 }
@@ -399,31 +404,30 @@ function firstRun(night: boolean) {
 const kinds = { reminder: "定时提醒", dream: "夜间整理", goal: "定时执行任务" };
 
 function CreateAutomation() {
-  const { meta, portrait, workspace, memoryOn, run, showDialog, setNotice } = useKada();
+  const { meta, portrait, workspace, memoryOn, run, showDialog, setNotice, setError } = useKada();
   const [kind, setKind] = useState<AutomationSpec["kind"]>("reminder");
   const [objective, setObjective] = useState("");
   const [at, setAt] = useState(() => firstRun(false));
   const [days, setDays] = useState(0);
   const [count, setCount] = useState(7);
   const [preview, setPreview] = useState<AutomationSpec>();
-  const [validation, setValidation] = useState("");
   const needsModel = kind === "goal" && !portrait.model;
   const needsMemory = kind === "dream" && !memoryOn;
   function selectKind(value: AutomationSpec["kind"]) {
     setKind(value);
     setAt(firstRun(value === "dream"));
     setDays(value === "dream" ? 1 : 0);
-    setValidation("");
+    setError("");
   }
   return <form onSubmit={event => {
     event.preventDefault();
     const start = new Date(at).getTime();
     if (!Number.isFinite(start) || start <= Date.now() || start > Date.now() + 366 * 86400000) {
-      setValidation("请将首次运行时间设在未来一年内。");
+      setError("请将首次运行时间设在未来一年内。");
       setPreview(undefined);
       return;
     }
-    setValidation("");
+    setError("");
     if (!preview) {
       const [provider, ...parts] = (portrait.model || "").split("/");
       setPreview({
@@ -449,8 +453,7 @@ function CreateAutomation() {
         {kind === "goal" ? <p>将授权 {portrait.model} 在上述目录中按目标执行任务。每次时限 {duration(preview.runTimeoutMs)}，累计预算上限 {usd(meta.maxEstimatedCostUsd)}。</p> :
           <p>在本机运行，不调用模型。{kind === "dream" && "整理提议需你确认后生效。"}</p>}
       </div>
-      <button type="button" onClick={() => setPreview(undefined)}><ArrowLeft />返回修改</button>
-      <Footer>确认创建</Footer>
+      <Footer onBack={() => setPreview(undefined)}>确认创建</Footer>
     </> : <>
       <label className="field">类型
         <select value={kind} onChange={e => selectKind(e.target.value as AutomationSpec["kind"])}>
@@ -473,7 +476,6 @@ function CreateAutomation() {
       </div>
       {needsModel && <p className="note">请先在模型设置中配置模型。</p>}
       {needsMemory && <p className="note">请先在「我的画像」中启用本机记忆。</p>}
-      {validation && <p className="error-text">{validation}</p>}
       <Footer disabled={needsModel || needsMemory || (kind !== "dream" && !objective.trim())}>预览</Footer>
     </>}
   </form>;
@@ -502,10 +504,70 @@ function ConfirmTask({ kind, task, eventKey }: { kind: "cancel" | "refill" | "ma
   </form>;
 }
 
+const mcpPresets = [
+  { id: "cursor", name: "Cursor" },
+  { id: "claude", name: "Claude Code" },
+  { id: "codex", name: "Codex" },
+  { id: "antigravity", name: "Antigravity" },
+];
+
+function McpConnect() {
+  const { workspace, memory, run, copy, manageMemory, busy } = useKada();
+  const [agent, setAgent] = useState("cursor");
+  const [handoff, setHandoff] = useState(true);
+  const [write, setWrite] = useState(false);
+  const [generated, setGenerated] = useState<string>("");
+  const connections = memory?.connections ?? [];
+  const validAgent = /^[a-zA-Z0-9_-]{1,48}$/.test(agent.trim());
+
+  return <form onSubmit={event => {
+    event.preventDefault();
+    if (!validAgent) return;
+    void run("mcp-connect", async () => {
+      const res = await request<McpConnectResult>("environment/mcp", {
+        agent: agent.trim(),
+        workspace,
+        handoff,
+        write,
+      });
+      const json = JSON.stringify(res.config, null, 2);
+      setGenerated(json);
+      await copy(json, `已生成并复制 kada-${res.agent} 的 MCP 配置`);
+    });
+  }}>
+    <p>为支持 stdio MCP 的 Agent 生成专属本机接入配置，让它按当前项目动态读取画像（<code>memory_profile</code> / <code>memory_context</code>）。</p>
+    <div className="field">
+      <span>目标 Agent</span>
+      <div className="provider-chips">
+        {mcpPresets.map(item => <button key={item.id} type="button"
+          className={"provider-chip" + (agent === item.id ? " active" : "")}
+          onClick={() => setAgent(item.id)}>{item.name}</button>)}
+      </div>
+      <input className="mono" value={agent} onChange={e => setAgent(e.target.value)}
+        placeholder="输入自定义 Agent 标识（字母/数字/-/_）" autoComplete="off" spellCheck={false} />
+    </div>
+    <label className="choice"><input type="checkbox" checked={handoff} onChange={e => setHandoff(e.target.checked)} />允许读取当前项目交接记录</label>
+    <label className="choice"><input type="checkbox" checked={write} onChange={e => setWrite(e.target.checked)} />允许提交新的记忆提议（仍需你审批）</label>
+    {generated && <div className="preview">
+      <h3>已生成配置（粘贴到 Agent 的 MCP 配置文件）</h3>
+      <pre>{generated}</pre>
+    </div>}
+    {connections.length > 0 && <div className="mcp-list">
+      <span>已授权连接</span>
+      {connections.map(conn => <div key={conn.agent} className="mcp-conn-row">
+        <div><strong>{conn.agent}</strong><code className="truncate">{conn.project}</code></div>
+        <button type="button" className="danger" disabled={!!busy} onClick={() => manageMemory({ action: "revoke", agent: conn.agent })}>吊销</button>
+      </div>)}
+    </div>}
+    <Footer disabled={!validAgent}>生成并复制配置</Footer>
+  </form>;
+}
+
 function Contents({ dialog }: { dialog: Dialog }) {
   switch (dialog.kind) {
     case "model": return <ModelSettings />;
-    case "sync": return <RuleSync initialUndo={dialog.undo} />;
+    case "sync": return <RuleSync initialUndo={dialog.undo} initialTarget={dialog.target} initialGlobal={dialog.global} />;
+    case "mcp": return <McpConnect />;
     case "dream": return <DreamPreview />;
     case "quiet": return <QuietHours />;
     case "automation": return <CreateAutomation />;
@@ -519,7 +581,7 @@ function Contents({ dialog }: { dialog: Dialog }) {
 
 export function Dialogs({ dialog }: { dialog: Dialog }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const { showDialog, busy, error } = useKada();
+  const { showDialog, busy, error, notice, setError, setNotice } = useKada();
   useEffect(() => {
     const node = ref.current!;
     node.showModal();
@@ -528,12 +590,15 @@ export function Dialogs({ dialog }: { dialog: Dialog }) {
   }, []);
   return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={e => { e.preventDefault(); if (!busy) showDialog(null); }}
     onClick={e => { if (!busy && e.target === ref.current) showDialog(null); }}>
+    {(error || notice) && <div className={"toast dialog-toast" + (error ? " error" : "")} role={error ? "alert" : "status"}>
+      <span>{error || notice}</span>
+      <button type="button" aria-label="关闭提示" onClick={() => { setError(""); setNotice(""); }}><X /></button>
+    </div>}
     <div className="dialog-body">
       <header><h2 id="dialog-title">{titles[dialog.kind]}</h2>
         <button className="icon" disabled={!!busy} aria-label="关闭弹窗" onClick={() => showDialog(null)}><X /></button>
       </header>
       <Contents dialog={dialog} />
-      {error && <p className="error-text" role="alert">{error}</p>}
     </div>
   </dialog>;
 }

@@ -5,9 +5,9 @@ import { Mascot } from "./Topbar";
 import { useKada } from "./useKada";
 
 const tabs = [
-  { id: "chat", name: "对话与交付", icon: MessagesSquare },
-  { id: "profile", name: "我的画像", icon: CircleUserRound },
+  { id: "profile", name: "记忆中枢", icon: CircleUserRound },
   { id: "inbox", name: "收件箱", icon: Inbox },
+  { id: "chat", name: "对话验证", icon: MessagesSquare },
 ] as const;
 
 export function Sidebar() {

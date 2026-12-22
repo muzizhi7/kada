@@ -1,21 +1,18 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Check, CircleCheck, ClipboardCheck, Clock3, Copy, FileText, LoaderCircle, Play, Settings2, ShieldCheck, UsersRound, X } from "lucide-react";
+import { Check, CircleCheck, ClipboardCheck, Clock3, Copy, FileText, LoaderCircle, Settings2, ShieldCheck, UsersRound, X } from "lucide-react";
 import { duration, fileName, statusNames, time, usd, type Brief, type Demo, type TaskView, type Transcript } from "./api";
 import { Mascot } from "./Topbar";
 import { useKada } from "./useKada";
 
 function Welcome() {
-  const { portrait, showDialog, runDemo, busy } = useKada();
+  const { portrait, showDialog } = useKada();
   return <div className="stage-inner welcome">
     <Mascot size={80} />
     <h1>今天想一起做点什么？</h1>
     <p>随便聊聊，或把任务交给 Kada。执行前，我们会一起确认范围和预算。</p>
-    <div className="actions">
-      <button className="primary" id="demo" disabled={!!busy} onClick={runDemo}>
-        {busy === "demo" ? <><LoaderCircle className="spin" />正在协作并复核…</> : <><Play />试试离线演示</>}
-      </button>
-      {!portrait.model && <button className="secondary" id="configure" onClick={() => showDialog({ kind: "model" })}><Settings2 />配置模型</button>}
-    </div>
+    {!portrait.model && <div className="actions">
+      <button className="primary" id="configure" onClick={() => showDialog({ kind: "model" })}><Settings2 />配置模型</button>
+    </div>}
   </div>;
 }
 
@@ -48,14 +45,14 @@ function DemoDelivery({ result }: { result: Demo }) {
   const passed = result.verdict === "pass";
   const summary = result.summary.startsWith("Verified report:") ? "协作结果已汇总到 report.md，并完成只读复核。" : result.summary;
   return <article className="card delivery" id="demo-delivery">
-    <div className="card-title"><ClipboardCheck /><h2>离线演示交付</h2>
+    <div className="card-title"><ClipboardCheck /><h2>示例任务交付</h2>
       <span className={"tag " + (passed ? "success" : "warning")}>{passed ? <><CircleCheck />复核通过</> : result.verdict}</span>
     </div>
     <p>{summary}</p>
-    <div className="subhead"><UsersRound />{result.workerCount} 位协作助手<span>本机离线运行</span></div>
+    <div className="subhead"><UsersRound />{result.workerCount} 位协作助手<span>示例模拟</span></div>
     {rows.length ? <ul className="findings">{rows.map(row => <li key={row.name}>
       <span className="mono">{row.name}</span>{row.text}
-    </li>)}</ul> : <p className="muted">完整协作结果已保存在演示报告中。</p>}
+    </li>)}</ul> : <p className="muted">完整协作结果已保存在示例报告中。</p>}
     <Artifact path={result.reportPath} />
   </article>;
 }

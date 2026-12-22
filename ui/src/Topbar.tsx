@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Check, ChevronDown, Copy, Files, FolderOpen, FolderSearch, Minus, PanelLeftOpen, Square, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, Copy, FolderOpen, FolderSearch, Minus, PanelLeftOpen, Plug, Square, Undo2, X } from "lucide-react";
 import { fileName } from "./api";
 import { native, pickWorkspace, windowAction } from "./native";
 import { useKada } from "./useKada";
@@ -57,7 +57,7 @@ export function Topbar() {
       <div className="bar-spacer" />
       <div className="bar-actions">
         <button title="复制画像" aria-label="复制画像" disabled={!!busy} onClick={copyProfile}><Copy /><span>复制画像</span></button>
-        <button title="写回规则" aria-label="写回规则" onClick={() => memoryOn ? showDialog({ kind: "sync", undo: false }) : navigate("profile")}><Files /><span>写回规则</span></button>
+        <button title="本机 MCP 接入" aria-label="本机 MCP 接入" onClick={() => memoryOn ? showDialog({ kind: "mcp" }) : navigate("profile")}><Plug /><span>MCP 接入</span></button>
         <button title={memoryOn ? "撤销上一次记忆操作" : "启用本机记忆后可用"} aria-label="撤销上一次记忆操作" disabled={!!busy || !memoryOn} onClick={() => manageMemory({ action: "undo" })}><Undo2 /><span>Undo</span></button>
       </div>
     </> : <form className="path-form" ref={editor} onSubmit={e => { e.preventDefault(); changeWorkspace(path); edit(null); }}>

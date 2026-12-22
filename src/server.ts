@@ -181,6 +181,22 @@ export async function serve(config: Config, options?: RuntimeOptions) {
           confirmed: input.confirmed === true,
         }));
       }
+      if (url.pathname === "/v1/environment/sync-status" && req.method === "GET") {
+        return send(200, await runtime.syncOverview({
+          workspace: url.searchParams.get("workspace") ?? undefined,
+          global: url.searchParams.get("global") === "1",
+        }));
+      }
+      if (url.pathname === "/v1/environment/mcp" && req.method === "POST") {
+        const input = await body(req);
+        if (typeof input.agent !== "string" || typeof input.workspace !== "string") throw new Error("Expected agent and workspace");
+        return send(200, await runtime.mcpConnect({
+          agent: input.agent,
+          workspace: input.workspace,
+          write: input.write === true,
+          handoff: input.handoff !== false,
+        }));
+      }
       if (url.pathname === "/v1/environment/refresh" && req.method === "POST") return send(200, await runtime.localSetup(true));
       if (url.pathname === "/v1/tasks" && req.method === "GET") return send(200, await runtime.list());
       if (url.pathname === "/v1/automations/makeup" && req.method === "POST") {

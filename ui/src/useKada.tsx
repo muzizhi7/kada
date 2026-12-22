@@ -1,13 +1,13 @@
 import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import {
   errorText, loadMemory, request, workspaceQuery,
-  type Demo, type Environment, type Inbox, type MemoryAction, type Meta, type Portrait, type Task, type TaskView, type Transcript,
+  type Demo, type Environment, type Inbox, type MemoryAction, type Meta, type Portrait, type SyncOverview, type Task, type TaskView, type Transcript,
 } from "./api";
 
 export type Tab = "chat" | "profile" | "inbox";
 export type Dialog =
-  | { kind: "model" | "dream" | "automation" | "quiet" }
-  | { kind: "sync"; undo: boolean }
+  | { kind: "model" | "dream" | "automation" | "quiet" | "mcp" }
+  | { kind: "sync"; undo: boolean; target?: string; global?: boolean }
   | { kind: "copy"; text: string }
   | { kind: "cancel" | "refill"; task: TaskView }
   | { kind: "makeup"; task: TaskView; eventKey: string };
@@ -55,9 +55,10 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   const narrow = useSyncExternalStore(observeViewport, () => mobile.matches);
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const [tab, setTab] = useState<Tab>("chat");
+  const [tab, setTab] = useState<Tab>("profile");
   const [workspace, setWorkspace] = useState(meta.defaultWorkspace);
   const [portrait, setPortrait] = useState(initialPortrait);
+  const [syncGlobal, setSyncGlobal] = useState(true);
   const [selection, setSelection] = useState<Task | null>(null);
   const [demo, setDemo] = useState<Demo | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -77,6 +78,33 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   const inbox = useResource("inbox", revision, () => request<Inbox>("inbox"), 15000);
   const environment = useResource("environment", revision, () => request<Environment>("environment"));
   const memory = useResource(memoryOn ? workspace : "", revision, () => loadMemory(workspace), 30000);
+  const syncStatus = useResource(
+    memoryOn ? `${workspace}|${syncGlobal ? "global" : "project"}` : "",
+    revision,
+    () => request<SyncOverview>("environment/sync-status" + workspaceQuery(workspace) + (syncGlobal ? "&global=1" : "")),
+    30000,
+  );
+  useEffect(() => {
+    if (portrait.state !== "running") return;
+    let active = true;
+    const poll = window.setInterval(() => {
+      if (document.hidden) return;
+      void request<Portrait>("portrait").then(async next => {
+        if (!active) return;
+        setPortrait(next);
+        if (next.state === "ready") {
+          const acked = await request<Portrait>("portrait", { action: "ack" }).catch(() => next);
+          if (!active) return;
+          setPortrait(acked);
+          setRevision(i => i + 1);
+          setNotice("AI 画像提炼已完成");
+        } else if (next.state === "failed" && next.error) {
+          setError(next.error);
+        }
+      }).catch(() => {});
+    }, 1500);
+    return () => { active = false; window.clearInterval(poll); };
+  }, [portrait.state]);
   const id = selection?.id ?? "";
   const view = useResource(id, revision, () => request<TaskView>("tasks/" + id + "/view"),
     ["running", "pending", "verifying"].includes(tasks?.value?.find(t => t.id === id)?.status ?? selection?.status ?? "") ? 1800 : 6000);
@@ -131,6 +159,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   function showDialog(next: Dialog | null) {
     setDialog(next);
     setError("");
+    if (next) setNotice("");
     setDrawer(false);
   }
   const reload = () => setRevision(i => i + 1);
@@ -168,7 +197,44 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   function manageMemory(action: MemoryAction) {
     return run("memory", async () => {
       await request("environment/memory", action);
-      setNotice({ approve: "已确认记忆提议", reject: "已忽略提议", forget: "已忘记，可撤销", edit: "记忆已更新", undo: "已撤销上一次记忆操作" }[action.action]);
+      const messages: Record<MemoryAction["action"], string> = {
+        approve: "已确认记忆提议",
+        reject: "已忽略提议",
+        forget: "已忘记，可撤销",
+        edit: "记忆已更新",
+        undo: "已撤销上一次记忆操作",
+        revoke: "已吊销 MCP 连接",
+      };
+      setNotice(messages[action.action]);
+    });
+  }
+  function startUnderstand() {
+    if (!portrait.model) return showDialog({ kind: "model" });
+    void run("understand", async () => {
+      setPortrait(await request<Portrait>("portrait", { action: "understand", model: portrait.model }));
+      setNotice("已开始 AI 画像提炼");
+    }, false);
+  }
+  function portraitAction(action: "pause" | "resume" | "discard" | "ack") {
+    void run("portrait-" + action, async () => {
+      setPortrait(await request<Portrait>("portrait", { action }));
+    });
+  }
+  function syncAllTargets(targets: string[]) {
+    if (!targets.length) return;
+    void run("sync-all", async () => {
+      let applied = 0;
+      for (const target of targets) {
+        const res = await request<{ applied: boolean }>("environment/sync", {
+          target,
+          workspace: syncGlobal ? undefined : workspace,
+          includeHandoffs: !syncGlobal,
+          undo: false,
+          confirmed: true,
+        });
+        if (res.applied) applied++;
+      }
+      setNotice(applied > 0 ? `已同步 ${applied} 个 Agent 的托管规则` : "所有 Agent 均已是最新");
     });
   }
   function taskAction(action: string, body = {}) {
@@ -210,6 +276,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     selection, openTask, tasks: tasks?.value ?? [], task, transcript: transcript?.value,
     demo, runDemo, dialog, showDialog, revision, reload, run, busy, notice, setNotice,
     error, setError, draft, setDraft, send, taskAction, copy, copyProfile, manageMemory,
+    syncGlobal, setSyncGlobal, syncOverview: syncStatus?.value, syncAllTargets, startUnderstand, portraitAction,
     memory: memory?.value, environment: environment?.value, inbox: inbox?.value,
     loadError: tasks?.error || inbox?.error || environment?.error || memory?.error || view?.error || transcript?.error,
   };

@@ -20,7 +20,7 @@ import { needsWeb, WebUse, webExtension } from "./web.js";
 import { briefDigest, preparationExtension, type Confirmation, type TaskBudget } from "./preparation.js";
 import { hashFiles, verificationExtension } from "./verification.js";
 import { pinSkills, skillInstructions, skillReads, SkillStore, settleSkills } from "./skills.js";
-import { connections, revoke } from "./memory-access.js";
+import { connect, connections, revoke } from "./memory-access.js";
 import { LocalDiscovery, localContextInstructions, type DiscoveryOptions, type LocalContext } from "./discovery.js";
 import { conversationInstructions } from "./conversation.js";
 import { continuityExtension, workspaceFileFingerprint } from "./continuity.js";
@@ -226,6 +226,35 @@ export class LocalRuntime {
       includeHandoffs: options.includeHandoffs === true,
       confirmed: options.confirmed === true,
     });
+  }
+  async syncOverview(options: { workspace?: string; global?: boolean } = {}) {
+    if (this.config.discovery !== true) return { enabled: false, empty: true, items: [] as Array<{ target: SyncTargetName; file: string; action: string; bytes: number }> };
+    const project = !options.global && options.workspace ? await memoryProject(options.workspace) : undefined;
+    const inventory = await this.discovery.load();
+    const value = await this.discovery.memory.refresh(inventory, project);
+    const targets: SyncTargetName[] = ["codex", "claude", "antigravity", "gemini"];
+    let empty = false;
+    const items = await Promise.all(targets.map(async target => {
+      try {
+        const res = await syncProfileBlock(value, { home: inventory.home, target, project, confirmed: false });
+        return { target, file: res.file, action: res.action, bytes: res.bytes };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (msg.includes("没有可写回的已确认记忆")) empty = true;
+        return { target, file: "", action: "empty", bytes: 0 };
+      }
+    }));
+    return { enabled: true, scope: project ? "project" : "global", empty, items };
+  }
+  async mcpConnect(options: { agent: string; workspace: string; write?: boolean; handoff?: boolean }) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    const agent = options.agent.trim();
+    if (!/^[a-zA-Z0-9_-]{1,48}$/.test(agent)) throw new Error("Agent 名称仅支持字母、数字、下划线或连字符");
+    const inventory = await this.discovery.load();
+    const configPath = join(this.config.dataDir, "windows.config.json");
+    const launch = await connect(this.config.dataDir, agent, resolve(options.workspace), configPath,
+      { write: options.write === true, life: false, handoff: options.handoff !== false }, inventory.home);
+    return { agent, config: { mcpServers: { ["kada-" + agent]: launch } } };
   }
   async metadata(id: string): Promise<TaskMeta> {
     const meta = await readJson<TaskMeta>(this.metaFile(id));

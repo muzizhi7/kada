@@ -254,7 +254,7 @@ export class LocalDiscovery {
     const value = await this.load(refresh);
     const records = await this.memory.refresh(value).catch(() => undefined);
     const memory = records && this.memory.context(records);
-    return { enabled: true, scannedAt: value.scannedAt, agents: value.agents.length, skills: value.skills.length, plugins: value.plugins.length,
+    return { enabled: true, scannedAt: value.scannedAt, agents: value.agents.length, agentList: value.agents.map(a => ({ id: a.id, name: a.name })), skills: value.skills.length, plugins: value.plugins.length,
       overview: join(this.directory, "overview.md"), catalogue: join(this.directory, "skills.md"), memory: memory?.profile ?? null, memoryFacts: memory?.facts ?? 0,
       notices: [...value.notices, ...(records?.notices ?? ["用户记忆暂不可用，能力发现仍可使用。"]) ] };
   }
