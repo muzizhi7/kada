@@ -30,6 +30,11 @@ static class Program {
     public static readonly string ConfigFile = Path.Combine(Data, "windows.config.json");
     public static readonly Color Ink = Color.FromArgb(44, 41, 57), Purple = Color.FromArgb(113, 73, 180), Pale = Color.FromArgb(248, 246, 252);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    static void EnableHighDpi() {
+        try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch { }
+        try { SetProcessDPIAware(); } catch { }
+    }
     static string DataDirectory() {
         var selected = Environment.GetEnvironmentVariable("KADA_WINDOWS_DATA_DIR");
         if (String.IsNullOrWhiteSpace(selected)) return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KadaWindows", "data");
@@ -43,7 +48,7 @@ static class Program {
             if (!owner) return;
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (sender, e) => MessageBox.Show(e.Exception.Message, "Kada");
-            SetProcessDPIAware();
+            EnableHighDpi();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Directory.CreateDirectory(Data);

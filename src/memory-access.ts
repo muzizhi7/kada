@@ -18,7 +18,7 @@ const dir = (data: string) => join(data, "local-context", "connections");
 const path = (data: string, agent: string) => join(dir(data), name.parse(agent) + ".json");
 
 export async function connect(data: string, agent: string, workspace: string, config: string, options: Pick<Grant, "write" | "life" | "handoff">, home = homedir()) {
-  const project = await memoryProject(workspace);
+  const project = workspace === "*" ? "*" : await memoryProject(workspace);
   if (!project) throw new Error("请选择已存在的项目目录");
   const token = randomBytes(32).toString("hex");
   const record = grant.parse({ agent, home, project, config: resolve(config), hash: digest(token), ...options });
@@ -31,7 +31,8 @@ export async function connect(data: string, agent: string, workspace: string, co
 }
 export async function authorize(data: string, agent: string, token: string) {
   const g = grant.parse(await readJson(path(data, agent)));
-  if (!token || g.hash !== digest(token) || g.agent !== agent || await memoryProject(g.project) !== g.project)
+  const projectOk = g.project === "*" || await memoryProject(g.project) === g.project;
+  if (!token || g.hash !== digest(token) || g.agent !== agent || !projectOk)
     throw new Error("Invalid memory access");
   const config = await readJson<{ discovery?: boolean }>(g.config).catch(error => {
     if (error.code !== "ENOENT") throw error;

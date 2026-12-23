@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, ChevronDown, Eye, EyeOff, Globe, LoaderCircle, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import {
-  duration, errorText, hour, request, time, usd, type AutomationSpec, type Dream, type McpConnectResult, type Portrait,
+  duration, errorText, hour, request, time, usd, type AbTestResult, type AutomationSpec, type Dream, type McpConnectResult, type Portrait,
   type ProviderModelOption, type ProviderOption, type Quiet, type SyncResult, type TaskView,
 } from "./api";
 import { useKada, useResource, type Dialog } from "./useKada";
 
 const titles = {
-  model: "模型设置", sync: "写回规则", dream: "冲突与重复体检", automation: "新建定时任务",
-  quiet: "安静时段", cancel: "取消任务", copy: "手动复制", refill: "追加预算", makeup: "补跑一次", mcp: "本机 MCP 接入",
+  model: "模型设置", sync: "同步规则文件", dream: "记忆清理", automation: "新建定时任务",
+  quiet: "安静时段", cancel: "取消任务", copy: "手动复制", refill: "追加预算", makeup: "补跑一次", mcp: "MCP 配置",
+  onboarding: "复制内容预览", abtest: "效果对比",
 };
 
 function Footer({ children, disabled, danger = false, onBack }: { children: ReactNode; disabled?: boolean; danger?: boolean; onBack?: () => void }) {
@@ -291,13 +292,14 @@ function ModelSettings() {
 
 const syncVerbs = { create: "新建文件", append: "添加规则", update: "更新规则", unchanged: "已是最新", removed: "移除规则", absent: "未找到 Kada 规则" };
 
-function RuleSync({ initialUndo, initialTarget, initialGlobal }: { initialUndo: boolean; initialTarget?: string; initialGlobal?: boolean }) {
+function RuleSync({ initialUndo, initialTarget, initialGlobal, projectWorkspace }: { initialUndo: boolean; initialTarget?: string; initialGlobal?: boolean; projectWorkspace?: string }) {
   const { workspace, run, showDialog, setNotice, setError } = useKada();
+  const effectiveProject = projectWorkspace || workspace;
   const [target, setTarget] = useState(initialTarget || "codex");
   const [global, setGlobal] = useState(initialGlobal ?? false);
   const [includeHandoffs, include] = useState(false);
   const [undo, setUndo] = useState(initialUndo);
-  const args = { target, workspace: global ? undefined : workspace, includeHandoffs: includeHandoffs && !undo && !global, undo };
+  const args = { target, workspace: global ? undefined : effectiveProject, includeHandoffs: includeHandoffs && !undo && !global, undo };
   const snapshot = useResource(JSON.stringify(args), 0, () => request<SyncResult>("environment/sync", { ...args, confirmed: false }));
   const preview = snapshot?.value;
   useEffect(() => {
@@ -316,12 +318,15 @@ function RuleSync({ initialUndo, initialTarget, initialGlobal }: { initialUndo: 
       <label className="field">目标
         <select value={target} onChange={e => setTarget(e.target.value)}>
           <option value="codex">Codex</option><option value="claude">Claude Code</option>
-          <option value="gemini">Gemini</option><option value="antigravity">Antigravity</option>
+          <option value="pi">Pi</option><option value="qwen">Qwen Code</option>
+          <option value="qoder">Qoder</option><option value="antigravity">Antigravity</option>
+          <option value="cursor">Cursor</option><option value="gemini">Gemini CLI</option>
+          <option value="copilot">Copilot</option><option value="opencode">OpenCode</option>
         </select>
       </label>
       <label className="field">范围
         <select value={global ? "global" : "project"} onChange={e => setGlobal(e.target.value === "global")}>
-          <option value="project">当前项目</option><option value="global">全局</option>
+          <option value="project">所选项目</option><option value="global">全局名片</option>
         </select>
       </label>
     </div>
@@ -563,10 +568,140 @@ function McpConnect() {
   </form>;
 }
 
+function OnboardingPack() {
+  const { memory, copy, showDialog, setError } = useKada();
+  const projects = memory?.projects ?? [];
+  const [selectedProject, setSelectedProject] = useState("");
+  const [includeSummary, setIncludeSummary] = useState(Boolean(memory?.understanding?.text));
+  const [includeHandoffs, setIncludeHandoffs] = useState(true);
+  const qs = new URLSearchParams();
+  if (selectedProject) qs.set("workspace", selectedProject);
+  if (includeSummary) qs.set("summary", "1");
+  if (includeHandoffs && selectedProject) qs.set("handoff", "1");
+  const queryStr = qs.toString() ? "?" + qs.toString() : "";
+  const snap = useResource("onboarding:" + queryStr, 0, () =>
+    request<{ markdown: string; itemCount: number; bytes: number; truncated: boolean }>("environment/profile" + queryStr));
+  const pack = snap?.value;
+  useEffect(() => {
+    if (snap?.error) setError(snap.error);
+  }, [snap?.error, setError]);
+
+  return <form onSubmit={e => {
+    e.preventDefault();
+    if (!pack?.markdown) return;
+    void copy(pack.markdown, "已复制新 Agent 入职上下文，直接粘贴即可让它认识你").then(() => showDialog(null));
+  }}>
+    <p>把下面这段精炼上下文直接发给任意新 Agent（ChatGPT、Claude、Cursor、WorkBuddy 或新 CLI），让它第一句就了解你的背景与习惯。</p>
+    <div className="fields">
+      <label className="field">附带项目背景
+        <select value={selectedProject} onChange={e => setSelectedProject(e.target.value)}>
+          <option value="">仅通用个人名片（跨项目适用）</option>
+          {projects.map(p => <option key={p.key} value={p.path || p.key}>{p.label}（{p.count} 条记忆）</option>)}
+        </select>
+      </label>
+    </div>
+    <label className="choice">
+      <input type="checkbox" checked={includeSummary} disabled={!memory?.understanding?.text}
+        onChange={e => setIncludeSummary(e.target.checked)} />
+      附带 AI 个人背景摘要{!memory?.understanding?.text ? "（尚未生成画像）" : ""}
+    </label>
+    {selectedProject && <label className="choice">
+      <input type="checkbox" checked={includeHandoffs} onChange={e => setIncludeHandoffs(e.target.checked)} />
+      附带该项目最近交接记录
+    </label>}
+    <div className="preview">
+      {pack ? <>
+        <h3>入职上下文预览 · {pack.itemCount} 条 · {(pack.bytes / 1024).toFixed(1)} KB</h3>
+        <pre>{pack.markdown}</pre>
+      </> : <p role="status">正在组装入职上下文…</p>}
+    </div>
+    <Footer disabled={!pack || pack.itemCount === 0}>一键复制入职上下文</Footer>
+  </form>;
+}
+
+function AbTestLab() {
+  const { memory, portrait, setError } = useKada();
+  const projects = memory?.projects ?? [];
+  const topProj = projects[0];
+  const presets = [
+    "帮我把这个函数里的可选字符串空值处理改规范一点，顺便看看周围还有没有类似写法。",
+    "这个小改动刚修完，你帮我做一下收尾并汇报结果。",
+    ...(topProj ? [`帮我把 ${topProj.label} 在本机跑起来并检查一下状态。`] : []),
+  ];
+  const [prompt, setPrompt] = useState(presets[0]!);
+  const [project, setProject] = useState("");
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState<AbTestResult | null>(null);
+
+  async function runTest(e: React.FormEvent) {
+    e.preventDefault();
+    if (!prompt.trim() || testing) return;
+    setTesting(true);
+    setError("");
+    try {
+      const res = await request<AbTestResult>("environment/ab-test", {
+        prompt: prompt.trim(),
+        ...(project ? { project } : {}),
+      });
+      setResult(res);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  return <form className="ab-form" onSubmit={e => void runTest(e)}>
+    <p>同一个问题，同时发给「完全不认识你的裸模型」与「刚接入 Kada 记忆的新 Agent」，直接看行为差距。</p>
+    <div className="ab-presets">
+      {presets.map((p, i) => <button key={i} type="button" className={"provider-chip" + (prompt === p ? " active" : "")}
+        onClick={() => { setPrompt(p); if (i === 2 && topProj) setProject(topProj.path || topProj.key); }}>
+        场景 {i + 1}：{p.slice(0, 18)}…
+      </button>)}
+    </div>
+    <div className="fields">
+      <label className="field">测试场景范围
+        <select value={project} onChange={e => setProject(e.target.value)}>
+          <option value="">全局名片（新 Agent 默认状态）</option>
+          {projects.map(p => <option key={p.key} value={p.path || p.key}>带上项目：{p.label}</option>)}
+        </select>
+      </label>
+    </div>
+    <label className="field">模拟用户请求
+      <textarea rows={2} maxLength={600} value={prompt} onChange={e => setPrompt(e.target.value)}
+        placeholder="输入一句平时常对 Agent 说的话…" />
+    </label>
+    <div className="actions">
+      <button type="submit" className="primary" disabled={testing || !prompt.trim() || !portrait.model}>
+        {testing ? <LoaderCircle className="spin" /> : <Sparkles />}
+        {testing ? "正在并行对比两个新 Agent…" : (portrait.model ? "开始 A/B 盲测" : "请先配置模型")}
+      </button>
+    </div>
+    {result && <div className="ab-grid">
+      <div className="ab-col">
+        <div className="ab-col-head">
+          <strong>裸模型（不认识你）</strong>
+          <span className="mini-badge">无记忆</span>
+        </div>
+        <p>{result.baseline}</p>
+      </div>
+      <div className="ab-col kada">
+        <div className="ab-col-head">
+          <strong>接入 Kada 记忆的新 Agent</strong>
+          <span className="mini-badge live">注入 {result.packItems} 条 · {(result.packBytes / 1024).toFixed(1)} KB</span>
+        </div>
+        <p>{result.withKada}</p>
+      </div>
+    </div>}
+  </form>;
+}
+
 function Contents({ dialog }: { dialog: Dialog }) {
   switch (dialog.kind) {
     case "model": return <ModelSettings />;
-    case "sync": return <RuleSync initialUndo={dialog.undo} initialTarget={dialog.target} initialGlobal={dialog.global} />;
+    case "sync": return <RuleSync initialUndo={dialog.undo} initialTarget={dialog.target} initialGlobal={dialog.global} projectWorkspace={dialog.projectWorkspace} />;
+    case "onboarding": return <OnboardingPack />;
+    case "abtest": return <AbTestLab />;
     case "mcp": return <McpConnect />;
     case "dream": return <DreamPreview />;
     case "quiet": return <QuietHours />;
@@ -588,7 +723,7 @@ export function Dialogs({ dialog }: { dialog: Dialog }) {
     node.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input:not(:disabled), select, textarea")?.focus();
     return () => node.close();
   }, []);
-  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={e => { e.preventDefault(); if (!busy) showDialog(null); }}
+  return <dialog ref={ref} className={dialog.kind === "abtest" ? "ab-dialog" : undefined} aria-labelledby="dialog-title" onCancel={e => { e.preventDefault(); if (!busy) showDialog(null); }}
     onClick={e => { if (!busy && e.target === ref.current) showDialog(null); }}>
     {(error || notice) && <div className={"toast dialog-toast" + (error ? " error" : "")} role={error ? "alert" : "status"}>
       <span>{error || notice}</span>

@@ -330,6 +330,12 @@ sealed class NativeWebUiForm : Form {
             return;
         }
         base.WndProc(ref m);
+        if (m.Msg == 0x02E0) { // WM_DPICHANGED
+            SyncBounds();
+            if (controller != null) {
+                try { controller.NotifyParentWindowPositionChanged(); } catch { }
+            }
+        }
     }
 
     void StartWebView() {

@@ -7,10 +7,7 @@ import { native, windowAction } from "./native";
 import { Kada, useController } from "./useKada";
 import { Mascot, Topbar, WindowControls } from "./Topbar";
 import { Sidebar } from "./Sidebar";
-import { ChatStage } from "./ChatStage";
-import { Composer } from "./Composer";
 import { ProfileStage } from "./ProfileStage";
-import { InboxStage } from "./InboxStage";
 import { Dialogs } from "./Dialogs";
 import "./styles.css";
 import "./content.css";
@@ -27,9 +24,8 @@ function Desktop({ meta, portrait }: Session) {
       <main inert={narrow && expanded}>
         <Topbar />
         <section className={"stage " + tab} id="stage" role="tabpanel" aria-labelledby={tab + "-tab"} key={tab}>
-          {tab === "chat" ? <ChatStage /> : tab === "profile" ? <ProfileStage /> : <InboxStage />}
+          <ProfileStage />
         </section>
-        {tab === "chat" && <Composer />}
         {!dialog && (problem || notice) && <div className={"toast" + (problem ? " error" : "")} role={problem ? "alert" : "status"}>
           <span>{problem || notice}</span>
           {loadError && !error ? <button onClick={app.reload}>重试</button> :

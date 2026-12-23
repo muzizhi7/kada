@@ -1,13 +1,13 @@
 import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import {
   errorText, loadMemory, request, workspaceQuery,
-  type Demo, type Environment, type Inbox, type MemoryAction, type Meta, type Portrait, type SyncOverview, type Task, type TaskView, type Transcript,
+  type AtomKind, type ContinuityData, type Demo, type DigestStatus, type DossiersStatus, type Environment, type HookMountStatus, type Inbox, type LiveFeedStatus, type McpMountStatus, type MemoryAction, type MemoryWikiStatus, type Meta, type PlaybookStoreData, type PlaybookTopic, type Portrait, type SyncOverview, type Task, type TaskView, type Transcript, type UnifiedToolsStatus,
 } from "./api";
 
-export type Tab = "chat" | "profile" | "inbox";
+export type Tab = "me" | "playbooks" | "projects" | "updates" | "connect";
 export type Dialog =
-  | { kind: "model" | "dream" | "automation" | "quiet" | "mcp" }
-  | { kind: "sync"; undo: boolean; target?: string; global?: boolean }
+  | { kind: "model" | "dream" | "automation" | "quiet" | "mcp" | "onboarding" | "abtest" }
+  | { kind: "sync"; undo: boolean; target?: string; global?: boolean; projectWorkspace?: string }
   | { kind: "copy"; text: string }
   | { kind: "cancel" | "refill"; task: TaskView }
   | { kind: "makeup"; task: TaskView; eventKey: string };
@@ -55,10 +55,12 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   const narrow = useSyncExternalStore(observeViewport, () => mobile.matches);
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const [tab, setTab] = useState<Tab>("profile");
+  const [tab, setTab] = useState<Tab>("me");
+  const [selectedProject, setSelectedProject] = useState<string>("");
   const [workspace, setWorkspace] = useState(meta.defaultWorkspace);
   const [portrait, setPortrait] = useState(initialPortrait);
   const [syncGlobal, setSyncGlobal] = useState(true);
+  const [syncProject, setSyncProject] = useState("");
   const [selection, setSelection] = useState<Task | null>(null);
   const [demo, setDemo] = useState<Demo | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -78,10 +80,20 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   const inbox = useResource("inbox", revision, () => request<Inbox>("inbox"), 15000);
   const environment = useResource("environment", revision, () => request<Environment>("environment"));
   const memory = useResource(memoryOn ? workspace : "", revision, () => loadMemory(workspace), 30000);
+  const digest = useResource(memoryOn ? "digest" : "", revision, () => request<DigestStatus>("environment/digest"), 30000);
+  const continuity = useResource(memoryOn ? "continuity" : "", revision, () => request<ContinuityData>("environment/continuity"), 30000);
+  const playbooks = useResource(memoryOn ? "playbooks" : "", revision, () => request<PlaybookStoreData>("environment/playbooks"), 30000);
+  const wiki = useResource(memoryOn ? "wiki" : "", revision, () => request<MemoryWikiStatus>("environment/wiki"), 30000);
+  const mcpMounts = useResource(memoryOn ? "mcp-mounts" : "", revision, () => request<{ items: McpMountStatus[] }>("environment/mcp-status"), 30000);
+  const hookMounts = useResource(memoryOn ? "hook-mounts" : "", revision, () => request<{ items: HookMountStatus[] }>("environment/hooks-status"), 30000);
+  const tools = useResource(memoryOn ? "tools" : "", revision, () => request<UnifiedToolsStatus>("environment/tools"), 30000);
+  const liveFeed = useResource(memoryOn ? "live-feed" : "", revision, () => request<LiveFeedStatus>("environment/live-feed"), 15000);
+  const dossiers = useResource(memoryOn ? "dossiers" : "", revision, () => request<DossiersStatus>("environment/dossiers"), 30000);
+  const effectiveSyncWorkspace = syncProject || workspace;
   const syncStatus = useResource(
-    memoryOn ? `${workspace}|${syncGlobal ? "global" : "project"}` : "",
+    memoryOn ? `${effectiveSyncWorkspace}|${syncGlobal ? "global" : "project"}` : "",
     revision,
-    () => request<SyncOverview>("environment/sync-status" + workspaceQuery(workspace) + (syncGlobal ? "&global=1" : "")),
+    () => request<SyncOverview>("environment/sync-status" + workspaceQuery(effectiveSyncWorkspace) + (syncGlobal ? "&global=1" : "")),
     30000,
   );
   useEffect(() => {
@@ -120,9 +132,9 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
       event.preventDefault();
       if (narrow) setDrawer(d => !d);
       else setCollapsed(c => !c);
-    } else if (key === "n" && !event.shiftKey) {
+    } else if (key === "k" && !event.shiftKey) {
       event.preventDefault();
-      openTask(null);
+      navigate("projects");
     }
   });
   useEffect(() => {
@@ -141,12 +153,15 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     setError("");
     setNotice("");
   }
+  function openProject(name: string) {
+    setSelectedProject(name);
+    navigate("projects");
+  }
   function openTask(item: Task | null) {
     setSelection(item);
     setDemo(null);
     if (item) setWorkspace(item.workspace);
-    navigate("chat");
-    if (!item) requestAnimationFrame(() => document.getElementById("message")?.focus());
+    navigate("me");
   }
   function changeWorkspace(path: string) {
     if (!path.trim() || path.trim() === workspace) return;
@@ -187,25 +202,199 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
       showDialog({ kind: "copy", text });
     }
   }
-  function copyProfile() {
-    if (!memoryOn) return navigate("profile");
+  function copyProfile(project?: string, topic?: PlaybookTopic) {
+    if (!memoryOn) return navigate("me");
+    const params = new URLSearchParams();
+    if (typeof project === "string" && project.trim()) params.set("project", project.trim());
+    if (topic) params.set("topic", topic);
+    const qs = params.toString() ? "?" + params.toString() : "";
+    const topicNames: Record<PlaybookTopic, string> = {
+      ui_design: "前端与 UI 方法论",
+      tech_stack: "技术栈与架构方法论",
+      ai_workflow: "AI 协作方法论",
+      engineering: "工程与验收方法论",
+    };
     void run("copy", async () => {
-      const pack = await request<{ markdown: string; truncated: boolean }>("environment/profile" + workspaceQuery(workspace) + "&handoff=1");
-      await copy(pack.markdown, pack.truncated ? "已复制画像，超长内容已截断" : "已复制画像与项目交接");
+      const pack = await request<{ text: string; itemCount: number; bytes: number }>("environment/quick-copy" + qs);
+      const kb = (pack.bytes / 1024).toFixed(1);
+      const label = topic ? `「${topicNames[topic]}」`
+        : typeof project === "string" && project.trim() ? `「${project.trim()}」上下文`
+        : "个人画像";
+      await copy(pack.text, `已复制${label}（${kb} KB），可直接粘贴到任意对话`);
     }, false);
+  }
+  function addPlaybookBullet(topic: PlaybookTopic, kind: "practices" | "avoid", text: string) {
+    return run("pb-add", async () => {
+      await request("environment/playbooks", { action: "add", topic, kind, text });
+      setNotice(kind === "practices" ? "已补充到常用做法" : "已补充到明确避免");
+    });
+  }
+  function removePlaybookBullet(topic: PlaybookTopic, kind: "practices" | "avoid", index: number) {
+    return run("pb-rm", async () => {
+      await request("environment/playbooks", { action: "remove", topic, kind, index });
+      setNotice("已移除该条内容");
+    });
+  }
+  function addWikiAtom(input: { project: string; kind: AtomKind; title: string; content: string }) {
+    return run("wiki-add", async () => {
+      await request("environment/wiki", { action: "add_atom", ...input });
+      setNotice("已沉淀到项目 Wiki 并刷新关联图谱");
+    });
+  }
+  function removeWikiAtom(id: string) {
+    return run("wiki-rm", async () => {
+      await request("environment/wiki", { action: "remove_atom", id });
+      setNotice("已移除该条项目知识");
+    });
   }
   function manageMemory(action: MemoryAction) {
     return run("memory", async () => {
       await request("environment/memory", action);
       const messages: Record<MemoryAction["action"], string> = {
-        approve: "已确认记忆提议",
-        reject: "已忽略提议",
+        add: "已添加到全局核心名片",
+        promote: "已升为全局核心规则",
+        approve: "已采纳记忆建议",
+        reject: "已忽略建议",
         forget: "已忘记，可撤销",
         edit: "记忆已更新",
         undo: "已撤销上一次记忆操作",
         revoke: "已吊销 MCP 连接",
       };
       setNotice(messages[action.action]);
+    });
+  }
+  function configureDigest(patch: Partial<Pick<DigestStatus, "enabled" | "intervalHours" | "useAi" | "includeSessions" | "autoApply" | "autoSync">>) {
+    return run("digest-cfg", async () => {
+      await request<DigestStatus>("environment/digest", { action: "configure", ...patch });
+      setNotice(patch.enabled === true ? "已开启定时自动更新" : patch.enabled === false ? "已关闭定时更新" : "设置已保存");
+    });
+  }
+  function copyContinuity(id: string) {
+    return run("continuity-copy", async () => {
+      const res = await request<{ markdown: string }>("environment/continuity", { action: "pack", id });
+      await copy(res.markdown, "已复制近期进展");
+    }, false);
+  }
+  function removeContinuity(id: string) {
+    return run("continuity-rm", async () => {
+      await request("environment/continuity", { action: "remove", id });
+      setNotice("已移除该进展记录");
+    });
+  }
+  function toggleMcpMount(target: McpMountStatus["target"], mounted: boolean) {
+    return run("mcp-mount-" + target, async () => {
+      const res = await request<McpMountStatus>("environment/mcp-install", {
+        target,
+        action: mounted ? "uninstall" : "install",
+        write: true,
+      });
+      setNotice(res.mounted ? `已为 ${res.name} 启用 Kada MCP` : `已从 ${res.name} 移除 Kada MCP`);
+    });
+  }
+  function toggleHookMount(target: HookMountStatus["target"], installed: boolean) {
+    return run("hook-mount-" + target, async () => {
+      const res = await request<HookMountStatus>("environment/hooks-install", {
+        target,
+        action: installed ? "uninstall" : "install",
+      });
+      setNotice(res.installed ? `已为 ${res.name} 启用自动注入` : `已停用 ${res.name} 自动注入`);
+    });
+  }
+  function toggleTool(target: McpMountStatus["target"], nextConnect: boolean, name?: string) {
+    return run("tool-" + target, async () => {
+      await request<UnifiedToolsStatus>("environment/tools", { target, connect: nextConnect });
+      setNotice(nextConnect ? `已一键接入 ${name || target}（开新对话自动生效）` : `已断开 ${name || target} 并清理托管配置`);
+    });
+  }
+  function connectAllDetectedTools() {
+    return run("tool-all", async () => {
+      const res = await request<UnifiedToolsStatus & { changed?: number }>("environment/tools", { action: "connect_all_detected" });
+      setNotice(res.changed ? `已一键接入本机 ${res.changed} 个工具` : "本机已检测到的工具均已接入");
+    });
+  }
+  function scanLiveFeed() {
+    return run("live-scan", async () => {
+      const res = await request<LiveFeedStatus & { captured?: number }>("environment/live-feed", { action: "scan" });
+      setNotice(res.captured ? `刚从多工具对话实时捕获 ${res.captured} 条新纠错/约束，已自动同步到 Wiki` : "已完成扫描，暂无新增纠错或红线");
+    });
+  }
+  function dismissLiveEvent(id: string) {
+    return run("live-dismiss", async () => {
+      await request("environment/live-feed", { action: "dismiss", id });
+      setNotice("已忽略该条实时捕获");
+    });
+  }
+  function copyHotCapsule(id: string, project: string) {
+    return run("copy-capsule-" + id, async () => {
+      const res = await request<{ markdown: string }>("environment/live-feed", { action: "copy_capsule", id });
+      try {
+        await navigator.clipboard.writeText(res.markdown);
+        setNotice(`已复制「${project}」跨工具热现场，直接粘贴到新 Agent 即可续上`);
+      } catch {
+        showDialog({ kind: "copy", text: res.markdown });
+      }
+    }, false);
+  }
+  function copyProjectDossier(project: string) {
+    return run("copy-dossier-" + project, async () => {
+      const res = await request<{ markdown: string; bytes: number }>("environment/dossier-copy", { project });
+      const kb = (res.bytes / 1024).toFixed(1);
+      try {
+        await navigator.clipboard.writeText(res.markdown);
+        setNotice(`已复制「${project}」深度工程档案（${kb} KB），含运行命令、热点文件与排障结论`);
+      } catch {
+        showDialog({ kind: "copy", text: res.markdown });
+      }
+    }, false);
+  }
+  function runDigestNow() {
+    return run("digest-run", async () => {
+      const res = await request<DigestStatus>("environment/digest", { action: "run", force: true, workspace });
+      setNotice(res.lastSummary || "记忆已更新");
+    });
+  }
+  function rebuildProfile() {
+    if (!portrait.model) return showDialog({ kind: "model" });
+    return run("digest-rebuild", async () => {
+      const res = await request<DigestStatus>("environment/digest", { action: "rebuild_profile" });
+      setNotice(res.lastSummary || "个人档案已更新");
+    });
+  }
+  function refineRule(id: string, feedback: string, remember = true) {
+    if (!portrait.model) return showDialog({ kind: "model" });
+    return run("digest-refine-" + id, async () => {
+      await request<{ text: string; status: DigestStatus }>("environment/digest", {
+        action: "refine_rule", id, feedback, remember,
+      });
+      setNotice(remember && !/^(?:精简压缩|精简一下|压缩一下)$/.test(feedback.trim())
+        ? "已按你的反馈改写，并记住这项偏好"
+        : "已精简表达");
+    });
+  }
+  function removeCalibration(note: string) {
+    return run("digest-cal-rm", async () => {
+      await request<DigestStatus>("environment/digest", { action: "remove_calibration", note });
+      setNotice("已移除该纠偏偏好");
+    });
+  }
+  function rollbackDigest() {
+    return run("digest-rollback", async () => {
+      const res = await request<{ undone: number; autoSynced: string[] }>("environment/digest", { action: "rollback" });
+      const syncHint = res.autoSynced.length ? `，并刷新 ${res.autoSynced.length} 个 Agent` : "";
+      setNotice(`已回滚上次自动消化的 ${res.undone} 项变更${syncHint}`);
+    });
+  }
+  function approveAllDigest(ids?: string[]) {
+    return run("digest-approve", async () => {
+      const res = await request<{ approved: number; autoSynced: string[] }>("environment/digest", { action: "approve_all", ids });
+      const syncHint = res.autoSynced.length ? `，并自动刷新 ${res.autoSynced.length} 个 Agent` : "";
+      setNotice(`已采纳 ${res.approved} 条建议${syncHint}`);
+    });
+  }
+  function rejectAllDigest(ids?: string[]) {
+    return run("digest-reject", async () => {
+      const res = await request<{ rejected: number }>("environment/digest", { action: "reject_all", ids });
+      setNotice(`已忽略 ${res.rejected} 条建议`);
     });
   }
   function startUnderstand() {
@@ -227,7 +416,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
       for (const target of targets) {
         const res = await request<{ applied: boolean }>("environment/sync", {
           target,
-          workspace: syncGlobal ? undefined : workspace,
+          workspace: syncGlobal ? undefined : effectiveSyncWorkspace,
           includeHandoffs: !syncGlobal,
           undo: false,
           confirmed: true,
@@ -235,6 +424,18 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
         if (res.applied) applied++;
       }
       setNotice(applied > 0 ? `已同步 ${applied} 个 Agent 的托管规则` : "所有 Agent 均已是最新");
+    });
+  }
+  function addMemoryImport(input: { path: string; provider: string; domain?: string; project?: string }) {
+    return run("import-add", async () => {
+      await request("environment/imports", input);
+      setNotice("已添加自定义记忆来源并完成扫描");
+    });
+  }
+  function removeMemoryImport(path: string) {
+    return run("import-rm", async () => {
+      await request("environment/imports", { remove: path });
+      setNotice("已移除该自定义来源");
     });
   }
   function taskAction(action: string, body = {}) {
@@ -247,7 +448,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
       const result = await request<Demo>("demo", {});
       setDemo(result);
       setSelection(null);
-      navigate("chat");
+      navigate("me");
     }, false);
   }
   const retry = useRef<{ id: string; message: string; requestId: string } | null>(null);
@@ -272,11 +473,22 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
 
   return {
     meta, narrow, expanded, toggleRail: () => narrow ? setDrawer(!drawer) : setCollapsed(!collapsed),
-    tab, navigate, workspace, changeWorkspace, portrait, setPortrait, memoryOn,
+    tab, navigate, selectedProject, setSelectedProject, openProject, workspace, changeWorkspace, portrait, setPortrait, memoryOn,
     selection, openTask, tasks: tasks?.value ?? [], task, transcript: transcript?.value,
     demo, runDemo, dialog, showDialog, revision, reload, run, busy, notice, setNotice,
     error, setError, draft, setDraft, send, taskAction, copy, copyProfile, manageMemory,
-    syncGlobal, setSyncGlobal, syncOverview: syncStatus?.value, syncAllTargets, startUnderstand, portraitAction,
+    syncGlobal, setSyncGlobal, syncProject, setSyncProject, effectiveSyncWorkspace,
+    syncOverview: syncStatus?.value, syncAllTargets, startUnderstand, portraitAction,
+    digest: digest?.value, configureDigest, runDigestNow, rebuildProfile, refineRule, removeCalibration, rollbackDigest, approveAllDigest, rejectAllDigest,
+    continuity: continuity?.value, copyContinuity, removeContinuity,
+    playbooks: playbooks?.value?.playbooks ?? [], addPlaybookBullet, removePlaybookBullet,
+    wiki: wiki?.value, addWikiAtom, removeWikiAtom,
+    mcpMounts: mcpMounts?.value?.items ?? [], toggleMcpMount,
+    hookMounts: hookMounts?.value?.items ?? [], toggleHookMount,
+    tools: tools?.value, toggleTool, connectAllDetectedTools,
+    liveFeed: liveFeed?.value, scanLiveFeed, dismissLiveEvent, copyHotCapsule,
+    dossiers: dossiers?.value, copyProjectDossier,
+    addMemoryImport, removeMemoryImport,
     memory: memory?.value, environment: environment?.value, inbox: inbox?.value,
     loadError: tasks?.error || inbox?.error || environment?.error || memory?.error || view?.error || transcript?.error,
   };

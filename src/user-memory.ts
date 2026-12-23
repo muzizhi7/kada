@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import lockfile from "proper-lockfile";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import { updateImports, type ImportChange } from "./memory-imports.js";
+import { registrations, updateImports, type ImportChange } from "./memory-imports.js";
 import { Type } from "@earendil-works/pi-ai";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { GoalDoc, plain } from "./goal.js";
@@ -16,6 +16,8 @@ import { handoffSchema, type HandoffPacket } from "./handoff.js";
 import { privateDirectory } from "./private-files.js";
 import { readConsent } from "./memory-consent.js";
 import { buildProfilePack, stripManagedBlock } from "./memory-export.js";
+import { redact } from "./redact.js";
+export { redact };
 
 type Category = "preferences" | "work" | "projects" | "environment" | "life" | "notes";
 type Source = { id: string; path: string; kind: "guidance" | "memory" | "environment" | "user"; scope: "global" | "project"; sha256: string; text: string; observedAt: number; provider?: MemoryProvider; domain?: MemoryDomain; project?: string; snapshot?: string; original?: string; registered?: boolean };
@@ -44,8 +46,6 @@ const categories: Category[] = ["preferences", "work", "projects", "environment"
 const domains: MemoryDomain[] = ["general", "work", "life", "unknown"];
 const domainHeadings: Record<MemoryDomain, string> = { general: "通用", work: "工作", life: "个人生活", unknown: "待分类" };
 const headings: Record<Category, string> = { preferences: "协作与偏好", work: "工作背景", projects: "项目线索", environment: "工作环境", life: "个人生活", notes: "其他线索" };
-const token = /\b(?:sk-[a-z0-9_-]{16,}|(?:gh[pousr]|github_pat|xox[baprs])[_-][a-z0-9_-]{12,}|AIza[a-z0-9_-]{16,})\b/i;
-const credential = /(?:kada_memory_token|api[ _-]?key|access[ _-]?key|secret|token|password|authorization|credential|密钥|密码)["'`]?\s*[=:：]|\bbearer\s+\S+|https?:\/\/[^\s/@]+:[^\s/@]+@/i;
 const MAX_FACTS = 16000, MAX_SOURCES = 512, MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 
 async function readBounded(path: string, limit: number) {
@@ -64,17 +64,9 @@ async function readBounded(path: string, limit: number) {
   } finally { await handle.close(); }
 }
 
-/** A redacted snapshot is traceable but is not claimed to be the original bytes. */
-export function redact(text: string): string {
-  let privateKey = false;
-  return text.split(/\r?\n/).map(line => {
-    if (/-----BEGIN .*PRIVATE KEY-----/.test(line)) privateKey = true;
-    if (privateKey) { if (/-----END .*PRIVATE KEY-----/.test(line)) privateKey = false; return "[凭据内容已省略]"; }
-    return token.test(line) || credential.test(line) ? "[凭据内容已省略]" : line;
-  }).join("\n");
-}
+const TECH_CONTEXT_RE = /\/health|health[-_ ]?check|健康检查|后端|前端|接口|端口|pom\.xml|maven|spring|docker|python|java|node\.?js|next\.?js|react|vue|fastapi|nacos|k8s|sql|redis|postgres|git|repo|api|http:\/\/|https:\/\//i;
 function category(text: string): Category {
-  if (/个人生活|家庭|家人|健康|饮食|旅行|爱好|兴趣|生活习惯|personal life|family|health|hobb(?:y|ies)/i.test(text)) return "life";
+  if (!TECH_CONTEXT_RE.test(text) && /个人生活|家庭|家人|健康|饮食|旅行|爱好|兴趣|生活习惯|personal life|family|\bhealth\b|hobb(?:y|ies)/i.test(text)) return "life";
   if (/偏好|协作|风格|回复|回答|沟通|语言|preference|communication|respond|reply|style/i.test(text)) return "preferences";
   if (/项目|project|repository|repo\b|workspace/i.test(text)) return "projects";
   if (/工作|职业|职位|担任|从事|profession|occupation|career/i.test(text)) return "work";
@@ -96,25 +88,71 @@ function stripMachineBlocks(text: string): string {
     .replace(/<!--\s*([a-z0-9._:-]+?):(begin|start)\s*-->[\s\S]*?<!--\s*\1:end\s*-->\r?\n?/gi, "")
     .replace(/<!--[\s\S]*?-->/g, "");
 }
+function isMemoryIndexChunk(source: Source, text: string): boolean {
+  if (!/(?:^|[\\/])memory\.md$/i.test(source.path)) return false;
+  const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return false;
+  return lines.every(l => /^(?:[-*+]\s+)?\[[^\]]+\]\([^)]+\.(?:md|mdc)(?:#[^)]+)?\)(?:\s*[—–:-].*)?$/i.test(l));
+}
+function isSubLabelLine(line: string): boolean {
+  const t = line.trim();
+  if (!t || t.length > 52) return false;
+  if (/^\*\*[^*\n]{1,44}\*\*[：:]?$/.test(t)) return true;
+  if (/^[^\n：:。！？!?.;；,，]{1,32}[：:]$/.test(t) && !/^\s*(?:[-*+]\s|\d+[.)]\s)/.test(line)) return true;
+  return false;
+}
+function cleanSubLabel(line: string): string {
+  return line.trim().replace(/^\*\*|\*\*[：:]?$|[：:]$/g, "").trim();
+}
 function imported(source: Source): UserFact[] {
-  const facts: UserFact[] = []; let heading = "", code = false, paragraph: string[] = [];
+  const facts: UserFact[] = []; let heading = "", sublabel = "", code = false, paragraph: string[] = [];
+  let fmType = "";
+  try {
+    const parsed = parseFrontmatter(source.text);
+    const fm = parsed.frontmatter as Record<string, unknown> | undefined;
+    const meta = fm?.metadata && typeof fm.metadata === "object" ? fm.metadata as Record<string, unknown> : undefined;
+    const rawType = fm?.type ?? meta?.type;
+    if (typeof rawType === "string") fmType = rawType.trim().toLowerCase();
+  } catch { /* Non-YAML leading dashes are ignored gracefully. */ }
   const emit = () => {
-    const text = paragraph.join("\n").trim(); paragraph = [];
-    if (!text || text.includes("[凭据内容已省略]")) return;
+    const rawText = paragraph.join("\n").trim(); paragraph = [];
+    if (!rawText || rawText.includes("[凭据内容已省略]") || isMemoryIndexChunk(source, rawText)) return;
+    if (isSubLabelLine(rawText)) {
+      sublabel = cleanSubLabel(rawText);
+      return;
+    }
+    const text = sublabel && !rawText.includes(sublabel) && rawText.length < 560
+      ? `${sublabel}：${rawText.replace(/^[-*+]\s+/, "")}`
+      : rawText;
     for (let offset = 0; offset < text.length; offset += 640) {
       const quote = text.slice(offset, offset + 640).trim(); if (!quote) continue;
-      const cat = source.kind === "environment" ? "environment" : source.scope === "global" && projectClue(heading + "\n" + text) ? "projects" : category(`${heading}\n${quote}`);
+      let cat = source.kind === "environment" ? "environment"
+        : source.scope === "global" && projectClue(heading + "\n" + text) ? "projects"
+        : category(`${heading}\n${quote}`);
+      if (source.kind !== "environment" && (fmType === "feedback" || fmType === "user") && cat !== "life") {
+        cat = "preferences";
+      }
       facts.push({ id: hash(`${source.id}:${quote}`).slice(0, 24), text: quote, category: cat, domain: factDomain(cat, `${heading}\n${quote}`, source),
         scope: source.scope, ...(source.project ? { project: source.project } : {}), certainty: source.kind === "memory" ? "inferred" : "stated", origin: "imported", state: "active", evidence: [citation(source, quote)], updatedAt: source.observedAt });
     }
   };
-  const body = stripMachineBlocks(source.text).replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "");
-  for (const line of body.split("\n")) {
+  const body = stripMachineBlocks(source.text).replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
+  for (const line of body.split(/\r?\n/)) {
     if (/^\s*(```|~~~)/.test(line)) { emit(); code = !code; continue; }
     if (code) continue;
-    if (/^#{1,6}\s/.test(line)) { emit(); heading = line; continue; }
+    if (/^#{1,6}\s/.test(line)) { emit(); heading = line; sublabel = ""; continue; }
     if (!line.trim()) { emit(); continue; }
-    if (/^\s*(?:[-*+]\s|\d+[.)]\s)/.test(line)) emit();
+    const isBullet = /^\s*(?:[-*+]\s|\d+[.)]\s)/.test(line);
+    if (isBullet) {
+      const currentLen = paragraph.reduce((n, l) => n + l.length + 1, 0);
+      // Coalesce short sibling bullets under the same section into coherent semantic chunks instead of 10-char shards.
+      if (paragraph.length && (currentLen >= 220 || line.trim().length >= 90 || !/^\s*(?:[-*+]\s|\d+[.)]\s)/.test(paragraph[0]!))) {
+        emit();
+      }
+    } else if (isSubLabelLine(line) && !paragraph.length) {
+      sublabel = cleanSubLabel(line);
+      continue;
+    }
     paragraph.push(line);
   }
   emit(); return facts;
@@ -242,6 +280,9 @@ export class UserMemoryStore {
   updateImports(change: ImportChange) {
     return this.exclusive(() => updateImports(this.directory, change));
   }
+  listImports() {
+    return this.exclusive(() => registrations(this.directory));
+  }
   /** Selection changes read the atomic local snapshot. Re-scan only at dispatch and save. */
   snapshotForPreview(home: string) {
     return this.exclusive(() => this.read(home));
@@ -352,6 +393,60 @@ export class UserMemoryStore {
     const action = ownerAction.parse(request);
     return this.change(home, value => {
       if (action.action === "archive") { value.archiveOriginals = action.enabled; return; }
+      if (action.action === "add") {
+        const text = action.text.trim();
+        if (redact(text) !== text) throw new Error("Remove credentials first");
+        const scope = action.scope;
+        const project = scope === "project" ? action.project : undefined;
+        if (scope === "project" && !project) throw new Error("Project memory requires a project path");
+        const domain = action.domain;
+        const now = Date.now(), sha256 = hash(text);
+        const previousBlocked = value.blocked ? [...value.blocked] : undefined;
+        const sourceId = hash(randomUUID()).slice(0, 16);
+        const source: Source = { id: sourceId, path: "user:local", kind: "user", provider: "user", scope, ...(project ? { project } : {}), domain, sha256, text, observedAt: now };
+        const fact: UserFact = {
+          id: hash(sourceId).slice(0, 24), text, ...(project ? { project } : {}), scope, domain,
+          certainty: "stated", origin: "organized",
+          category: domain === "general" ? "preferences" : domain === "life" ? "life" : "work",
+          state: "active", evidence: [citation(source, text)], updatedAt: now,
+        };
+        const key = memoryKey(fact);
+        if (value.facts.some(f => f.state === "active" && memoryKey(f) === key)) return { id: fact.id, duplicate: true };
+        value.blocked = value.blocked?.filter(k => k !== key);
+        value.sources.push(source);
+        value.facts.push(fact);
+        this.pushUndo(value, { action: "add", at: now, previousBlocked, previousStates: [], addedFactIds: [fact.id], addedSourceIds: [source.id] });
+        return { id: fact.id };
+      }
+      if (action.action === "promote") {
+        const old = value.facts.find(f => f.id === action.id && f.state === "active");
+        if (!old) throw new Error("Memory changed, refresh before promoting");
+        const text = (action.text ?? old.text).trim();
+        if (!text || redact(text) !== text) throw new Error("Remove credentials first");
+        const domain = action.domain;
+        const now = Date.now(), sha256 = hash(text);
+        const previousBlocked = value.blocked ? [...value.blocked] : undefined;
+        const oldProvider = value.sources.find(s => s.id === old.evidence[0]?.sourceId)?.provider;
+        const sourceId = hash(randomUUID()).slice(0, 16);
+        const source: Source = {
+          id: sourceId, path: "user:promoted", kind: "user",
+          ...(oldProvider ? { provider: oldProvider } : {}),
+          scope: "global", domain, sha256, text, observedAt: now,
+        };
+        const fact: UserFact = {
+          id: hash(sourceId).slice(0, 24), text, scope: "global", domain,
+          certainty: "stated", origin: "organized",
+          category: domain === "general" ? "preferences" : domain === "life" ? "life" : "work",
+          state: "active", evidence: [citation(source, text)], updatedAt: now,
+        };
+        const key = memoryKey(fact);
+        if (value.facts.some(f => f.state === "active" && memoryKey(f) === key)) return { id: fact.id, duplicate: true };
+        value.blocked = value.blocked?.filter(k => k !== key);
+        value.sources.push(source);
+        value.facts.push(fact);
+        this.pushUndo(value, { action: "promote", at: now, previousBlocked, previousStates: [], addedFactIds: [fact.id], addedSourceIds: [source.id] });
+        return { id: fact.id };
+      }
       if (action.action === "withdraw") {
         value.handoffs = value.handoffs?.filter(h => h.id !== action.id);
         return;
@@ -446,7 +541,7 @@ export class UserMemoryStore {
   private pushUndo(value: UserMemory, entry: UndoEntry) {
     const stack = value.undoStack ??= [];
     stack.push(entry);
-    if (stack.length > 10) stack.splice(0, stack.length - 10);
+    if (stack.length > 30) stack.splice(0, stack.length - 30);
   }
   async refresh(inventory: LocalInventory, workspace?: string): Promise<UserMemory> {
     return this.exclusive(async () => {

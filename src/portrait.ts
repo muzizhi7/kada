@@ -331,11 +331,13 @@ export class Portrait {
       })) : undefined,
     };
   }
-  private async complete(ref: ModelRef, content: string, signal: AbortSignal, apiKey?: string) {
+  private async complete(ref: ModelRef, content: string, signal: AbortSignal, apiKey?: string, maxTokens?: number) {
     const model = this.models.getModel(ref.provider, ref.modelId)!;
     const result = await this.models.completeSimple(model, { messages: [{ role: "user", content, timestamp: Date.now() }] },
-      { signal, maxTokens: apiKey ? 32 : this.analysis ? 2400 : 1200, maxRetries: this.analysis && !apiKey ? 2 : 0, ...(apiKey ? { apiKey } : {}) });
-    if (result.stopReason !== "stop" && !(apiKey && result.stopReason === "length")) throw new Error("模型未完成回复");
+      { signal, maxTokens: maxTokens ?? (apiKey ? 32 : this.analysis ? 2400 : 1200), maxRetries: this.analysis && !apiKey ? 2 : 0, ...(apiKey ? { apiKey } : {}) });
+    if (result.stopReason !== "stop" && !(apiKey && result.stopReason === "length")) {
+      throw new Error(result.stopReason === "length" ? "模型回复超长被截断，请重试" : "模型未完成回复");
+    }
     return result.content.filter(b => b.type === "text").map(b => b.text).join("").trim();
   }
   private async plan(discovery: LocalDiscovery, request: unknown, preview = false): Promise<Plan> {
@@ -505,6 +507,13 @@ export class Portrait {
     }
   }
   close() { this.job?.controller?.abort(); this.analysis?.controller.abort(); }
+  hasConfiguredModel(): boolean {
+    return Boolean(this.configured && this.config.model);
+  }
+  async completeText(text: string, signal: AbortSignal, maxTokens = 4096): Promise<string> {
+    if (!this.configured || !this.config.model) throw new Error("请先配置对话模型");
+    return this.complete(this.config.model, text, signal, undefined, maxTokens);
+  }
   action(discovery: LocalDiscovery, input: Record<string, unknown>) {
     return this.changes.run(async () => {
       const job = this.job;

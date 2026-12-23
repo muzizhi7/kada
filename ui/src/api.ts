@@ -52,21 +52,344 @@ export type Fact = {
   id: string;
   text: string;
   scope: "global" | "project";
+  domain?: "general" | "work" | "life" | "unknown";
   project?: string;
   category: string;
   provider?: string;
   certainty: "inferred" | "stated";
   origin?: "imported" | "organized";
   overview?: boolean;
+  updatedAt?: number;
   evidence: { path: string; quote: string }[];
 };
 export type Proposal = {
   id: string;
   text: string;
   agent: string;
+  domain?: "general" | "work" | "life" | "unknown";
   project?: string;
+  target?: string;
   forget?: boolean;
   handoff?: boolean;
+  reason?: string;
+};
+export type MemorySourceItem = {
+  id: string;
+  path: string;
+  provider: string;
+  kind: string;
+  scope: "global" | "project";
+  project?: string;
+  registered?: boolean;
+  factsCount: number;
+  observedAt: number;
+};
+export type MemoryProjectItem = {
+  key: string;
+  label: string;
+  path?: string;
+  count: number;
+};
+export type DigestChangeItem = {
+  kind: "promote" | "evolve" | "consolidate" | "continuity" | "playbook" | "forget";
+  label: string;
+  before?: string;
+  after: string;
+  reason?: string;
+};
+export type DigestHistoryItem = {
+  at: number;
+  mode: "ai" | "local";
+  status: "skipped" | "digested" | "error";
+  proposed: number;
+  applied?: number;
+  summary: string;
+};
+export type PortfolioGroup = {
+  domain: string;
+  projects: string[];
+  summary: string;
+};
+export type DiscoveredRepo = {
+  name: string;
+  path: string;
+  stack: string[];
+  description?: string;
+  sessions: number;
+  lastActiveAt?: number;
+};
+export type PersonaHeader = {
+  headline: string;
+  bio: string;
+};
+export type SkillGroup = {
+  scenario: string;
+  skills: string[];
+  note: string;
+};
+export type ReferenceAnchor = {
+  kind: string;
+  target: string;
+  note: string;
+};
+export type ToolkitProfile = {
+  skills: SkillGroup[];
+  references: ReferenceAnchor[];
+  environment: string[];
+};
+export type DigestStatus = {
+  enabled: boolean;
+  intervalHours: number;
+  useAi: boolean;
+  includeSessions: boolean;
+  autoApply: boolean;
+  autoSync: boolean;
+  running: boolean;
+  aiAvailable: boolean;
+  lastRunAt?: number;
+  nextRunAt?: number;
+  lastMode?: "ai" | "local";
+  lastStatus?: "idle" | "skipped" | "digested" | "error";
+  lastSummary?: string;
+  lastError?: string;
+  lastProposed?: number;
+  lastApplied?: number;
+  lastScanned?: number;
+  lastSessionsScanned?: number;
+  lastUndoSteps?: number;
+  lastAutoSynced?: string[];
+  lastChanges?: DigestChangeItem[];
+  discoveredProjects?: number;
+  discoveredRepos?: DiscoveredRepo[];
+  persona?: PersonaHeader;
+  portfolio?: PortfolioGroup[];
+  toolkit?: ToolkitProfile;
+  calibrationNotes?: string[];
+  history: DigestHistoryItem[];
+};
+export type ContinuityEntry = {
+  id: string;
+  project: string;
+  projectPath?: string;
+  lastAgent: string;
+  updatedAt: number;
+  summary: string;
+  decisions: string[];
+  nextSteps: string[];
+};
+export type PlaybookTopic = "ui_design" | "tech_stack" | "ai_workflow" | "engineering";
+export type PlaybookItem = {
+  id: string;
+  topic: PlaybookTopic;
+  title: string;
+  summary: string;
+  practices: string[];
+  avoid: string[];
+  sources: string[];
+  updatedAt: number;
+};
+export type PlaybookStoreData = {
+  version: number;
+  updatedAt: number;
+  playbooks: PlaybookItem[];
+};
+export type ContinuityData = {
+  version: number;
+  updatedAt: number;
+  entries: ContinuityEntry[];
+};
+export type McpMountStatus = {
+  target: "codex" | "claude" | "pi" | "qwen" | "qoder" | "gemini" | "antigravity" | "cursor" | "copilot" | "opencode";
+  name: string;
+  file: string;
+  detected: boolean;
+  mounted: boolean;
+};
+export type HookMountStatus = {
+  target: "claude" | "codex" | "qwen" | "qoder" | "gemini";
+  name: string;
+  file: string;
+  detected: boolean;
+  installed: boolean;
+};
+export type UnifiedToolItem = {
+  target: McpMountStatus["target"];
+  name: string;
+  detected: boolean;
+  connected: boolean;
+  supportedChannels: string[];
+  activeChannels: string[];
+  channels: {
+    hooks?: { enabled: boolean; file: string };
+    mcp: { enabled: boolean; file: string };
+    rules?: { enabled: boolean; file: string; action: string };
+  };
+};
+export type UnifiedToolsStatus = {
+  items: UnifiedToolItem[];
+  connectedCount: number;
+  detectedCount: number;
+};
+export type AtomKind = "decision" | "pitfall" | "architecture" | "runbook" | "preference";
+export type MemoryAtom = {
+  id: string;
+  kind: AtomKind;
+  project: string;
+  projectPath?: string;
+  title: string;
+  content: string;
+  entities: string[];
+  sources: string[];
+  confidence: "high" | "medium" | "low";
+  reinforcements: number;
+  state: "active" | "superseded";
+  supersedes?: string;
+  createdAt: number;
+  updatedAt: number;
+  lastSeenAt: number;
+};
+export type WikiPageMeta = {
+  slug: string;
+  project: string;
+  projectPath?: string;
+  stack: string[];
+  summary?: string;
+  file: string;
+  atomCount: number;
+  entities: string[];
+  updatedAt: number;
+};
+export type EntityNode = {
+  name: string;
+  key: string;
+  projects: string[];
+  atomIds: string[];
+  mentions: number;
+};
+export type MemoryWikiStatus = {
+  version: number;
+  updatedAt: number;
+  wikiDir: string;
+  atoms: MemoryAtom[];
+  pages: WikiPageMeta[];
+  entities: EntityNode[];
+};
+export type LiveMemoryEvent = {
+  id: string;
+  at: number;
+  sourceAgent: string;
+  project: string;
+  projectPath?: string;
+  kind: "correction" | "pitfall" | "decision" | "error_fix" | "finding";
+  title: string;
+  text: string;
+  entities: string[];
+  autoSaved: boolean;
+  status: "active" | "dismissed";
+};
+export type HotCapsule = {
+  id: string;
+  project: string;
+  projectPath?: string;
+  lastAgent: string;
+  updatedAt: number;
+  branch?: string;
+  dirtyCount: number;
+  dirtyFiles: string[];
+  editedSymbols?: string[];
+  recentCommits: string[];
+  recentRequests: string[];
+  lastOutcome?: string;
+  recentFixes: string[];
+  verifiedFindings?: string[];
+};
+export type HookReceipt = {
+  id: string;
+  at: number;
+  mode: "session-start" | "prompt";
+  targetAgent: string;
+  project?: string;
+  query?: string;
+  injectedCapsule?: string;
+  injectedSkills: string[];
+  injectedCount: number;
+  latencyMs: number;
+  preview: string;
+};
+export type LiveFeedStatus = {
+  watching: boolean;
+  watchedAgents: string[];
+  events: LiveMemoryEvent[];
+  hotCapsules: HotCapsule[];
+  receipts: HookReceipt[];
+  updatedAt: number;
+  deepIndex: { docChunks: number; skills: number; updatedAt: number };
+};
+export type SkillMatch = {
+  name: string;
+  owner: string;
+  path: string;
+  description: string;
+  score: number;
+};
+export type HybridRecallHit = {
+  id: string;
+  kind: "global" | "project_card" | "project_fact" | "continuity" | "playbook" | "wiki_atom" | "doc_chunk";
+  atomKind?: AtomKind;
+  text: string;
+  project?: string;
+  file?: string;
+  agent?: string;
+  score: number;
+  matchedConcepts: string[];
+  matchedEntities?: string[];
+  reinforcements?: number;
+};
+export type RepoAnatomy = {
+  project: string;
+  path: string;
+  stack: string[];
+  runtime: string[];
+  description?: string;
+  commands: Array<{ label: string; cmd: string; source: string }>;
+  ports: string[];
+  envKeys: string[];
+  modules: Array<{ name: string; files: number; role?: string }>;
+  entryPoints: string[];
+  hotspots: Array<{ file: string; touches: number }>;
+  docFiles: string[];
+  experimentNotes: string[];
+  recentSessions: Array<{ agent: string; updatedAt: number; task?: string; outcome?: string }>;
+  agentCounts: Record<string, number>;
+  updatedAt: number;
+};
+export type DossiersStatus = {
+  updatedAt: number;
+  repos: RepoAnatomy[];
+  docChunksByProject: Record<string, Array<{ fileName: string; heading: string; content: string }>>;
+};
+export type HybridRecallResult = {
+  hits: HybridRecallHit[];
+  concepts: string[];
+  matchedEntities?: string[];
+  recommendedSkills?: SkillMatch[];
+  latencyMs?: number;
+  hookPreview?: string;
+  hookMeta?: {
+    project?: string;
+    injectedCapsule?: string;
+    injectedSkills: string[];
+    injectedCount: number;
+  };
+};
+export type AbTestResult = {
+  prompt: string;
+  project?: string;
+  packItems: number;
+  packBytes: number;
+  baseline: string;
+  withKada: string;
+  durationMs: number;
 };
 export type McpConnection = {
   agent: string;
@@ -81,6 +404,8 @@ export type Memory = {
   pending?: Proposal[];
   notices: string[];
   connections?: McpConnection[];
+  sources?: MemorySourceItem[];
+  projects?: MemoryProjectItem[];
   understanding?: {
     text: string;
     count?: number;
@@ -91,10 +416,12 @@ export type MemoryAction =
   | { action: "undo" }
   | { action: "revoke"; agent: string }
   | { action: "approve" | "reject" | "forget"; id: string }
-  | { action: "edit"; id: string; text: string };
+  | { action: "add"; text: string; scope?: "global" | "project"; domain?: "general" | "work" | "life"; project?: string }
+  | { action: "promote"; id: string; text?: string; domain?: "general" | "work" | "life" }
+  | { action: "edit"; id: string; text: string; domain?: "general" | "work" | "life" | "unknown" };
 
 export type SyncTargetItem = {
-  target: "codex" | "claude" | "antigravity" | "gemini";
+  target: "codex" | "claude" | "pi" | "qwen" | "qoder" | "gemini" | "antigravity" | "cursor" | "copilot" | "opencode";
   file: string;
   action: "create" | "append" | "update" | "unchanged" | "empty";
   bytes: number;
@@ -249,14 +576,19 @@ export function errorText(error: unknown) {
 export const workspaceQuery = (path: string) => "?workspace=" + encodeURIComponent(path);
 
 export async function loadMemory(workspace: string): Promise<Memory> {
-  // The scoped endpoint only returns project facts. Global proposals live on the owner view.
+  // Show the complete personal knowledge base (global + all scanned project memories),
+  // while also refreshing the active workspace's project files.
   const all = await request<Memory>("environment/memory");
-  const project = await request<Memory>("environment/memory" + workspaceQuery(workspace));
+  const project = await request<Memory>("environment/memory" + workspaceQuery(workspace)).catch(() => undefined);
+  const byId = new Map<string, Fact>();
+  for (const fact of all.facts) byId.set(fact.id, fact);
+  for (const fact of project?.facts ?? []) byId.set(fact.id, fact);
   return {
     ...all,
-    facts: [...all.facts.filter(fact => fact.scope === "global"), ...project.facts],
-    pending: all.pending?.filter(item => !item.project || item.project === (project.project ?? workspace)),
-    notices: [...new Set([...all.notices, ...project.notices])],
+    project: project?.project,
+    facts: [...byId.values()],
+    pending: all.pending ?? [],
+    notices: [...new Set([...all.notices, ...(project?.notices ?? [])])],
   };
 }
 

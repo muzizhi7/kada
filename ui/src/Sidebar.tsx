@@ -1,74 +1,113 @@
 import { useEffect, useRef } from "react";
-import { CircleUserRound, Inbox, MessagesSquare, PanelLeftClose, Plus, Settings } from "lucide-react";
-import { statusNames, usd } from "./api";
+import { BookOpen, CircleUserRound, Clock, FolderGit2, PanelLeftClose, Plug, RefreshCw, Undo2 } from "lucide-react";
+import { request } from "./api";
 import { Mascot } from "./Topbar";
-import { useKada } from "./useKada";
+import { useKada, type Tab } from "./useKada";
 
-const tabs = [
-  { id: "profile", name: "记忆中枢", icon: CircleUserRound },
-  { id: "inbox", name: "收件箱", icon: Inbox },
-  { id: "chat", name: "对话验证", icon: MessagesSquare },
-] as const;
+const navItems: Array<{ id: Tab; name: string; icon: typeof CircleUserRound }> = [
+  { id: "me", name: "画像", icon: CircleUserRound },
+  { id: "playbooks", name: "方法论", icon: BookOpen },
+  { id: "projects", name: "项目", icon: FolderGit2 },
+  { id: "updates", name: "自动更新", icon: Clock },
+  { id: "connect", name: "连接", icon: Plug },
+];
+
+function projectLabel(project: string): string {
+  if (project.startsWith("claude:")) {
+    const raw = project.slice("claude:".length);
+    return raw.split("--").filter(Boolean).at(-1) || raw;
+  }
+  return project.split(/[\\/]/).filter(Boolean).at(-1) || project;
+}
 
 export function Sidebar() {
-  const { tab, navigate, selection, openTask, tasks, task, meta, portrait, memory, inbox, showDialog, expanded, narrow, toggleRail } = useKada();
+  const {
+    tab, navigate, selectedProject, openProject, portrait, memory, memoryOn,
+    digest, continuity, playbooks, hookMounts, mcpMounts, showDialog, expanded, narrow, toggleRail,
+    manageMemory, run, setNotice, busy,
+  } = useKada();
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (expanded && narrow) close.current?.focus();
   }, [expanded, narrow]);
-  const budget = task?.budget;
-  const limit = budget ? budget.costLimit : meta.maxEstimatedCostUsd;
+
+  const continuityEntries = continuity?.entries ?? [];
+  const discoveredRepos = digest?.discoveredRepos ?? [];
+  const projectCount = new Set([
+    ...(memory?.facts ?? []).filter(f => f.scope === "project" && f.category !== "environment" && f.project).map(f => projectLabel(f.project!).toLowerCase()),
+    ...continuityEntries.map(e => e.project.toLowerCase()),
+    ...discoveredRepos.map(r => r.name.toLowerCase()),
+  ]).size;
+  const connectedCount = hookMounts.filter(h => h.installed).length + mcpMounts.filter(m => m.mounted).length;
+  const modelLabel = portrait.model?.includes("/") ? portrait.model.split("/").slice(1).join("/") : (portrait.model || "配置模型");
+
   return <>
     {narrow && expanded && <div className="backdrop" onClick={toggleRail} />}
-    <aside className="sidebar" inert={!expanded} aria-label="侧栏" onKeyDown={event => {
+    <aside className="sidebar" inert={!expanded} aria-label="导航" onKeyDown={event => {
       if (narrow && event.key === "Escape") {
         toggleRail();
         requestAnimationFrame(() => document.getElementById("expand-rail")?.focus());
       }
     }}>
       <header className="rail-header" data-drag-region="">
-        <Mascot /><strong>Kada</strong>
+        <Mascot size={30} mood={busy ? "working" : "idle"} /><strong>Kada</strong>
         <button className="icon" ref={close} title="收起侧栏 (Ctrl+B)" aria-label="收起侧栏" onClick={toggleRail}><PanelLeftClose /></button>
       </header>
-      <button id="new-chat" title="新对话 (Ctrl+N)" onClick={() => openTask(null)}><Plus />新对话</button>
-      <nav role="tablist" aria-label="工作区" aria-orientation="vertical">
-        {tabs.map(({ id, name, icon: Icon }, index) => {
-          const count = id === "profile"
-            ? (memory?.facts ?? []).filter(fact => fact.category !== "environment").length
-            : inbox?.unread ?? 0;
+
+      <nav className="rail-nav" role="tablist" aria-label="主导航" aria-orientation="vertical">
+        {navItems.map(({ id, name, icon: Icon }, index) => {
+          const badge = id === "playbooks" && playbooks.length > 0 ? String(playbooks.length)
+            : id === "projects" && projectCount > 0 ? String(projectCount)
+            : id === "connect" && connectedCount > 0 ? String(connectedCount)
+            : "";
+          const showAutoDot = id === "updates" && Boolean(digest?.enabled);
           return <button key={id} id={id + "-tab"} role="tab" aria-selected={id === tab}
             aria-controls={id === tab ? "stage" : undefined} tabIndex={id === tab ? 0 : -1} onClick={() => navigate(id)}
             onKeyDown={event => {
               const delta = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
               if (!delta) return;
               event.preventDefault();
-              const next = tabs[(index + delta + tabs.length) % tabs.length]!;
+              const next = navItems[(index + delta + navItems.length) % navItems.length]!;
               document.getElementById(next.id + "-tab")?.focus();
               if (!narrow) navigate(next.id);
             }}>
-            <Icon />{name}
-            {id !== "chat" && <span className={"count" + (id === "inbox" && count ? " unread" : "")}>{count}</span>}
+            <Icon /><span>{name}</span>
+            {showAutoDot && <i className="dot completed rail-dot" title="定时更新已开启" />}
+            {badge && <span className={"count" + (id === "connect" ? " live" : "")}>{badge}</span>}
           </button>;
         })}
       </nav>
-      <h2 className="recent-label">最近任务</h2>
-      <div className="recent">
-        {!tasks.length && <p>暂无历史任务</p>}
-        {tasks.map(item => {
-          const current = item.id === selection?.id;
-          const status = current && task ? task.status : item.status;
-          return <button key={item.id} title={item.objective} onClick={() => openTask(item)} aria-current={current && tab === "chat" ? "true" : undefined}>
-            <i className={"dot " + status} aria-label={statusNames[status] ?? status} /><span className="truncate">{item.objective}</span>
-          </button>;
-        })}
-      </div>
-      <footer className="rail-footer">
-        <button id="settings" title={portrait.model || "配置模型"} onClick={() => showDialog({ kind: "model" })}>
-          <i className={"dot" + (portrait.model ? " completed" : "")} /><span className="truncate">{portrait.model || "尚未配置模型"}</span><Settings />
+
+      {memoryOn && continuityEntries.length > 0 && <>
+        <h2 className="recent-label">近期活跃</h2>
+        <div className="recent">
+          {continuityEntries.slice(0, 6).map(entry => {
+            const active = tab === "projects" && selectedProject.toLowerCase() === entry.project.toLowerCase();
+            return <button key={entry.id} title={`${entry.project} · ${entry.lastAgent}`}
+              aria-current={active ? "true" : undefined}
+              onClick={() => openProject(entry.project)}>
+              <i className="dot completed" />
+              <span className="truncate">{entry.project}</span>
+            </button>;
+          })}
+        </div>
+      </>}
+      {(!memoryOn || !continuityEntries.length) && <div className="recent" />}
+
+      <footer className="rail-footer rail-footer-row">
+        <button id="settings" title={portrait.model ? `当前模型：${portrait.model}（点击切换）` : "配置模型"} onClick={() => showDialog({ kind: "model" })}>
+          <i className={"dot" + (portrait.model ? " completed" : "")} />
+          <span className="truncate">{modelLabel}</span>
         </button>
-        {task && budget && <div className="meta">
-          <span>当前任务预算</span>
-          <span className="mono" title="当前任务估算费用 / 预算上限">{budget.unknownCostBuckets.length ? "未知" : "$" + budget.estimatedCostUsd.toFixed(4)} / {limit == null ? "—" : usd(limit)}</span>
+        {memoryOn && <div className="rail-footer-icons">
+          <button type="button" className="icon" title="刷新本地来源" aria-label="刷新本地来源" disabled={!!busy}
+            onClick={() => run("scan", async () => { await request("environment/refresh", {}); setNotice("本地来源已刷新"); })}>
+            <RefreshCw className={busy === "scan" ? "spin" : ""} />
+          </button>
+          <button type="button" className="icon" title="撤销上次改动" aria-label="撤销上次改动" disabled={!!busy}
+            onClick={() => void manageMemory({ action: "undo" })}>
+            <Undo2 />
+          </button>
         </div>}
       </footer>
     </aside>

@@ -138,6 +138,9 @@ export async function scanLocalAgents(options: DiscoveryOptions = {}): Promise<L
     ["pi", "Pi", ".pi/agent", ["settings.json", "mcp.json"]],
     ["codex", "Codex", ".codex", ["config.toml"]],
     ["claude", "Claude Code", ".claude", ["settings.json", ".mcp.json", "../.claude.json"]],
+    ["qwen", "Qwen Code", ".qwen", ["settings.json"]],
+    ["qwenwork", "QwenWork", ".qwenworkcn", []],
+    ["qoder", "Qoder", ".qoder", ["settings.json", "../.qoder.json"]],
     ["cursor", "Cursor", ".cursor", ["mcp.json"]],
     ["opencode", "OpenCode", ".config/opencode", ["opencode.json", "opencode.jsonc"]],
     ["gemini", "Gemini CLI", ".gemini", ["settings.json"]],
@@ -162,7 +165,7 @@ export async function scanLocalAgents(options: DiscoveryOptions = {}): Promise<L
         const path = localPath(value, root); if (path) extraSkills.push(path);
       }
     }
-    for (const file of ["AGENTS.md", "CLAUDE.md", "GEMINI.md"]) {
+    for (const file of ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "QWEN.md"]) {
       const path = join(root, file);
       if ((await stat(path).catch(() => undefined))?.isFile()) result.guidance.push({ owner: id, path });
     }
@@ -263,12 +266,63 @@ export class LocalDiscovery {
     const value = existing ?? await this.memory.refresh(await this.load());
     const providers = new Map(value.sources.map(s => [s.id, s.provider]));
     const active = value.facts.filter(f => f.state === "active").sort((a,b) => Number(explicit(b)) - Number(explicit(a)) || Number(b.origin === "organized") - Number(a.origin === "organized"));
+    const factCountBySource = new Map<string, number>();
+    for (const f of active) {
+      const sid = f.evidence[0]?.sourceId;
+      if (sid) factCountBySource.set(sid, (factCountBySource.get(sid) ?? 0) + 1);
+    }
+    const sources = value.sources
+      .filter(s => s.kind !== "environment" && s.kind !== "user")
+      .map(s => ({
+        id: s.id, path: s.path, provider: s.provider ?? "other", kind: s.kind, scope: s.scope,
+        ...(s.project ? { project: s.project } : {}),
+        ...(s.registered ? { registered: true } : {}),
+        factsCount: factCountBySource.get(s.id) ?? 0,
+        observedAt: s.observedAt,
+      }));
+    const projectCounts = new Map<string, number>();
+    for (const f of active) {
+      if (f.scope === "project" && f.project) projectCounts.set(f.project, (projectCounts.get(f.project) ?? 0) + 1);
+    }
+    const resolveClaudePath = async (key: string): Promise<string | undefined> => {
+      if (!key.startsWith("claude:")) return (await stat(key).catch(() => undefined))?.isDirectory() ? key : undefined;
+      const raw = key.slice("claude:".length);
+      // Windows encoded paths look like E--MimirQ or C--Users-jiahuanl
+      const winDrive = /^([A-Za-z])--(.*)$/.exec(raw);
+      if (winDrive) {
+        const direct = `${winDrive[1]}:\\${winDrive[2]!.replaceAll("-", "\\")}`;
+        if ((await stat(direct).catch(() => undefined))?.isDirectory()) return direct;
+        const shallow = `${winDrive[1]}:\\${winDrive[2]}`;
+        if ((await stat(shallow).catch(() => undefined))?.isDirectory()) return shallow;
+        const parts = winDrive[2]!.split("-");
+        for (let i = 1; i < parts.length; i++) {
+          const candidate = `${winDrive[1]}:\\${parts.slice(0, i).join("\\")}\\${parts.slice(i).join("-")}`;
+          if ((await stat(candidate).catch(() => undefined))?.isDirectory()) return candidate;
+        }
+      } else if (raw.startsWith("-")) {
+        const posix = "/" + raw.slice(1).replaceAll("-", "/");
+        if ((await stat(posix).catch(() => undefined))?.isDirectory()) return posix;
+      }
+      return undefined;
+    };
+    const homeNorm = value.home.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
+    const resolvedProjects = await Promise.all([...projectCounts.entries()].map(async ([key, count]) => {
+      const resolvedPath = await resolveClaudePath(key);
+      if (resolvedPath && resolvedPath.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase() === homeNorm) return undefined;
+      const label = resolvedPath
+        ? (resolvedPath.split(/[\\/]/).filter(Boolean).at(-1) || resolvedPath)
+        : (key.startsWith("claude:") ? (key.slice("claude:".length).split("--").filter(Boolean).at(-1) || key) : (key.split(/[\\/]/).filter(Boolean).at(-1) || key));
+      return { key, label, ...(resolvedPath ? { path: resolvedPath } : {}), count };
+    }));
+    const projects = resolvedProjects.filter((p): p is NonNullable<typeof p> => Boolean(p));
+    projects.sort((a, b) => b.count - a.count);
     const summary = value.understanding;
     return { understanding: summary && { text: summary.text, count: summary.ids.length, sections: summary.sections },
       enabled: true, updatedAt: value.updatedAt, profile: this.memory.profile,
       archiveOriginals: value.archiveOriginals === true, pending: value.pending ?? [], handoffs: value.handoffs ?? [],
+      sources, projects,
       // Keep selectable excerpts independent of their summaries and of identical text from another file.
-      facts: [...active.filter(f => f.overview), ...distinct(active.filter(f => f.origin === "organized" && !f.overview)), ...active.filter(f => f.origin === "imported")].map(({ id, text, category, domain, scope, project, certainty, evidence, origin, overview }) => ({ id, overview, text, category, domain, scope, project, certainty, evidence, origin, provider: providers.get(evidence[0]!.sourceId) })),
+      facts: [...active.filter(f => f.overview), ...distinct(active.filter(f => f.origin === "organized" && !f.overview)), ...active.filter(f => f.origin === "imported")].map(({ id, text, category, domain, scope, project, certainty, evidence, origin, overview, updatedAt }) => ({ id, overview, text, category, domain, scope, project, certainty, evidence, origin, updatedAt, provider: providers.get(evidence[0]!.sourceId) })),
       notices: value.notices };
   }
 }

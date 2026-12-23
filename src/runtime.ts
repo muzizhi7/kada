@@ -1,4 +1,4 @@
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -28,8 +28,18 @@ import { privateDirectory } from "./private-files.js";
 import { AutomationDoc, automationSpec, automationExtension, automationEvent, type AutomationSpec } from "./automation.js";
 import { InboxStore, type InboxItem } from "./inbox.js";
 import { memoryProject } from "./memory-sources.js";
-import { buildProfilePack, syncProfileBlock, undoProfileSync, type SyncTargetName } from "./memory-export.js";
+import { buildProfilePack, buildQuickCopyPrompt, SYNC_TARGET_LIST, syncProfileBlock, undoProfileSync, type SyncTargetName } from "./memory-export.js";
+import { PLAYBOOK_TOPICS, type PlaybookTopic } from "./memory-playbooks.js";
+import { buildEntityGraph, type AtomKind } from "./memory-wiki.js";
 import { runDreamPass } from "./memory-dream.js";
+import { MemoryDigest, type DigestDeps } from "./memory-digest.js";
+import { formatContinuityPack } from "./memory-continuity.js";
+import { inspectMcpMounts, installMcpMount, MCP_MOUNT_TARGETS, uninstallMcpMount, type McpMountTarget } from "./mcp-installer.js";
+import { HOOK_TARGETS, inspectHooks, installHooks, uninstallHooks, type HookTarget } from "./hook-installer.js";
+import { hybridRecall, matchSkillsForPrompt } from "./memory-recall.js";
+import { buildHookInjection } from "./memory-hook.js";
+import { formatHotCapsuleCopyPack } from "./hot-context.js";
+import { formatProjectDeepBriefing } from "./repo-anatomy.js";
 
 export type Control = "active" | "paused" | "cancelled" | "budget_limited";
 export interface TaskMeta {
@@ -87,7 +97,7 @@ interface Active {
   /** Disposable cache derived from Pi entries; rebuilt from storage after reopening. */
   compactionCounts: Map<Conversation["id"], { last?: EntryId; count: number }>;
 }
-export interface RuntimeOptions { models: Models; extensions?: Extension[]; discovery?: DiscoveryOptions; /** Test clock acceleration only. Production polls once per 30 seconds. */ waitPollMs?: number; automationMinIntervalMs?: number; /** Compatibility fixtures only; never changes persisted tasks. */ legacyResources?: boolean }
+export interface RuntimeOptions { models: Models; extensions?: Extension[]; discovery?: DiscoveryOptions; digest?: DigestDeps; /** Test clock acceleration only. Production polls once per 30 seconds. */ waitPollMs?: number; automationMinIntervalMs?: number; /** Compatibility fixtures only; never changes persisted tasks. */ legacyResources?: boolean }
 
 /** Each top-level task owns a Pi session. The host, rather than the model, decides completion. */
 export class LocalRuntime {
@@ -96,12 +106,21 @@ export class LocalRuntime {
   private closing = false;
   private ticking = false;
   private timer: NodeJS.Timeout;
+  private digestTimer: NodeJS.Timeout;
   private skillStore?: Promise<SkillStore>;
   readonly discovery: LocalDiscovery;
+  readonly digest: MemoryDigest;
   private readonly inboxStore: InboxStore;
   constructor(readonly config: Config, private options: RuntimeOptions) {
     this.inboxStore = new InboxStore(config.dataDir);
     this.discovery = new LocalDiscovery(config.dataDir, options.discovery);
+    this.digest = new MemoryDigest(config.dataDir, this.discovery, options.digest);
+    if (this.config.discovery === true) this.digest.startLiveWatch();
+    this.digestTimer = setInterval(() => {
+      if (this.closing || this.config.discovery !== true) return;
+      void this.digest.tick().catch(error => console.error(errorText(error)));
+    }, 60_000);
+    this.digestTimer.unref();
     this.timer = setInterval(() => {
       if (this.closing || this.ticking) return;
       this.ticking = true;
@@ -144,6 +163,11 @@ export class LocalRuntime {
     } else {
       const inventory = await this.discovery.load();
       await this.discovery.memory.manage(inventory.home, request);
+      const action = request && typeof request === "object" && "action" in request ? String(request.action) : "";
+      if (["add", "promote", "approve", "edit", "forget", "undo"].includes(action)) {
+        const st = await this.digest.status();
+        if (st.autoSync) void this.digest.refreshSyncedTargets().catch(() => {});
+      }
     }
     return this.localMemory();
   }
@@ -193,12 +217,494 @@ export class LocalRuntime {
     return { ...result, partial: result.partial || tasks.length > 256,
       notices: tasks.length > 256 ? ["收件箱只扫描了最近 256 个任务，请通过任务列表查看更早任务。"] : [] };
   }
-  async profilePack(workspace?: string, includeHandoffs = false) {
+  async profilePack(workspace?: string, includeHandoffs = false, includeUnderstanding = false) {
     if (this.config.discovery !== true) throw new Error("用户记忆已关闭");
-    const project = workspace ? await memoryProject(workspace) : undefined;
-    if (workspace !== undefined && !project) throw new Error("请选择已存在的项目目录");
-    const value = await this.discovery.memory.refresh(await this.discovery.load(), project);
-    return buildProfilePack(value, { project, domain: "general", includeHandoffs });
+    const rawProject = workspace?.trim();
+    const project = rawProject
+      ? (rawProject.startsWith("claude:") ? rawProject : await memoryProject(rawProject))
+      : undefined;
+    if (workspace !== undefined && rawProject && !project) throw new Error("请选择已存在的项目目录");
+    const value = await this.discovery.memory.refresh(await this.discovery.load(), project && !project.startsWith("claude:") ? project : undefined);
+    const continuityData = await this.digest.continuity.read();
+    const digestState = await this.digest.status();
+    return buildProfilePack(value, {
+      project, domain: "general", includeHandoffs, includeClaudeProject: Boolean(project),
+      includeUnderstanding, includeProjectIndex: !project, continuityEntries: continuityData.entries,
+      portfolio: digestState.portfolio,
+      toolkit: digestState.toolkit,
+    });
+  }
+  async quickCopyPrompt(project?: string, topic?: string) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    const inventory = await this.discovery.load();
+    const value = await this.discovery.memory.snapshotForPreview(inventory.home);
+    const [continuityData, playbooksData, wikiData, digestState, anatomyData, capsulesData] = await Promise.all([
+      this.digest.continuity.read(),
+      this.digest.playbooks.read(),
+      this.digest.wiki.read(),
+      this.digest.status(),
+      this.digest.repoAnatomy.read(),
+      this.digest.liveBus.capsules.read(),
+    ]);
+    const validTopic = PLAYBOOK_TOPICS.some(t => t.topic === topic) ? topic as PlaybookTopic : undefined;
+    return buildQuickCopyPrompt(value, {
+      project,
+      topic: validTopic,
+      persona: digestState.persona,
+      agents: inventory.agents.filter(a => a.id !== "shared").map(a => a.name),
+      toolkit: digestState.toolkit,
+      continuityEntries: continuityData.entries,
+      portfolio: digestState.portfolio,
+      playbooks: playbooksData.playbooks,
+      wikiAtoms: wikiData.atoms.filter(a => a.state === "active"),
+      repoAnatomies: anatomyData.repos,
+      hotCapsules: capsulesData.capsules,
+    });
+  }
+  async wikiStatus() {
+    if (this.config.discovery !== true) return { version: 1, updatedAt: 0, wikiDir: "", atoms: [], pages: [], entities: [] };
+    const data = await this.digest.wiki.read();
+    const graph = buildEntityGraph(data.atoms);
+    const entities = [...graph.values()]
+      .sort((a, b) => b.mentions - a.mentions || b.projects.length - a.projects.length)
+      .slice(0, 40);
+    return { ...data, entities };
+  }
+  async wikiAction(input: Record<string, unknown>) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    if (input.action === "page" && typeof input.slug === "string") {
+      const slug = input.slug;
+      const data = await this.digest.wiki.read();
+      const page = data.pages.find(p => p.slug === slug || p.project.toLowerCase() === slug.toLowerCase());
+      if (!page) throw new Error("找不到该项目 Wiki 页");
+      const markdown = await readFile(page.file, "utf8").catch(() => "");
+      return { page, markdown };
+    }
+    if (input.action === "add_atom") {
+      const project = typeof input.project === "string" ? input.project.trim() : "";
+      const title = typeof input.title === "string" ? input.title.trim() : "";
+      const content = typeof input.content === "string" ? input.content.trim() : "";
+      const kind = typeof input.kind === "string" && ["decision", "pitfall", "architecture", "runbook", "preference"].includes(input.kind)
+        ? input.kind as AtomKind : "decision";
+      if (!project || !title || !content) throw new Error("请填写项目、标题和内容");
+      await this.digest.wiki.upsertAtoms([{ kind, project, title, content, sources: ["手动补充"], confidence: "high" }]);
+      const st = await this.digest.status();
+      const inventory = await this.discovery.load();
+      const snap = await this.discovery.memory.snapshotForPreview(inventory.home);
+      const globalRules = snap.facts.filter(f => f.state === "active" && f.scope === "global" && f.domain === "general").map(f => f.text);
+      await this.digest.wiki.compileWiki({
+        persona: st.persona, globalRules,
+        playbooks: (await this.digest.playbooks.read()).playbooks,
+        continuity: (await this.digest.continuity.read()).entries,
+        repos: st.discoveredRepos,
+      });
+      return this.wikiStatus();
+    }
+    if (input.action === "remove_atom" && typeof input.id === "string") {
+      await this.digest.wiki.removeAtom(input.id);
+      const st = await this.digest.status();
+      const inventory = await this.discovery.load();
+      const snap = await this.discovery.memory.snapshotForPreview(inventory.home);
+      const globalRules = snap.facts.filter(f => f.state === "active" && f.scope === "global" && f.domain === "general").map(f => f.text);
+      await this.digest.wiki.compileWiki({
+        persona: st.persona, globalRules,
+        playbooks: (await this.digest.playbooks.read()).playbooks,
+        continuity: (await this.digest.continuity.read()).entries,
+        repos: st.discoveredRepos,
+      });
+      return this.wikiStatus();
+    }
+    throw new Error("不支持的 Wiki 操作");
+  }
+  async playbooksStatus() {
+    if (this.config.discovery !== true) return { version: 1, updatedAt: 0, playbooks: [] };
+    return this.digest.playbooks.read();
+  }
+  async playbooksAction(input: Record<string, unknown>) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    const topic = typeof input.topic === "string" && PLAYBOOK_TOPICS.some(t => t.topic === input.topic)
+      ? input.topic as PlaybookTopic
+      : undefined;
+    const kind = input.kind === "avoid" ? "avoid" : "practices";
+    if (input.action === "add" && topic && typeof input.text === "string") {
+      return this.digest.playbooks.addBullet(topic, kind, input.text);
+    }
+    if (input.action === "remove" && topic && typeof input.index === "number") {
+      return this.digest.playbooks.removeBullet(topic, kind, input.index);
+    }
+    throw new Error("不支持的方法论操作");
+  }
+  async continuityStatus() {
+    if (this.config.discovery !== true) return { version: 1, updatedAt: 0, entries: [] };
+    return this.digest.continuity.read();
+  }
+  async continuityAction(input: Record<string, unknown>) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    if (input.action === "remove" && typeof input.id === "string") {
+      return this.digest.continuity.remove(input.id);
+    }
+    if (input.action === "pack" && typeof input.id === "string") {
+      const data = await this.digest.continuity.read();
+      const found = data.entries.find(e => e.id === input.id);
+      if (!found) throw new Error("找不到该跨 Agent 接力记录");
+      return { entry: found, markdown: formatContinuityPack(found) };
+    }
+    throw new Error("不支持的接力操作");
+  }
+  async mcpMountStatus() {
+    if (this.config.discovery !== true) return { items: [] };
+    const inventory = await this.discovery.load();
+    return { items: await inspectMcpMounts(inventory.home) };
+  }
+  async mcpMountAction(input: Record<string, unknown>) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    const target = input.target;
+    if (typeof target !== "string" || !MCP_MOUNT_TARGETS.includes(target as McpMountTarget)) {
+      throw new Error("不支持的 MCP 挂载目标");
+    }
+    const inventory = await this.discovery.load();
+    const configPath = join(this.config.dataDir, "windows.config.json");
+    if (input.action === "uninstall") {
+      return uninstallMcpMount({ target: target as McpMountTarget, home: inventory.home, dataDir: this.config.dataDir });
+    }
+    return installMcpMount({
+      target: target as McpMountTarget,
+      home: inventory.home,
+      dataDir: this.config.dataDir,
+      configPath,
+      write: input.write !== false,
+    });
+  }
+  async hookStatus() {
+    if (this.config.discovery !== true) return { items: [] };
+    const inventory = await this.discovery.load();
+    return { items: await inspectHooks(inventory.home) };
+  }
+  async hookAction(input: Record<string, unknown>) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    const target = input.target;
+    if (typeof target !== "string" || !HOOK_TARGETS.includes(target as HookTarget)) {
+      throw new Error("不支持的 Hooks 挂载目标");
+    }
+    const inventory = await this.discovery.load();
+    if (input.action === "uninstall") {
+      return uninstallHooks({ target: target as HookTarget, home: inventory.home });
+    }
+    return installHooks({ target: target as HookTarget, home: inventory.home, dataDir: this.config.dataDir });
+  }
+  async toolsStatus() {
+    if (this.config.discovery !== true) return { items: [], connectedCount: 0, detectedCount: 0 };
+    const inventory = await this.discovery.load();
+    const [hooksList, mcpList, syncList] = await Promise.all([
+      inspectHooks(inventory.home),
+      inspectMcpMounts(inventory.home),
+      this.syncOverview({ global: true }),
+    ]);
+    const hookById = new Map(hooksList.map(h => [h.target as string, h]));
+    const syncById = new Map(syncList.items.map(s => [s.target as string, s]));
+    const items = mcpList.map(m => {
+      const hook = hookById.get(m.target);
+      const sync = syncById.get(m.target);
+      const rulesEnabled = sync?.action === "unchanged" || sync?.action === "update";
+      const supportedChannels: string[] = [];
+      const activeChannels: string[] = [];
+      if (hook) {
+        supportedChannels.push("自动注入");
+        if (hook.installed) activeChannels.push("自动注入");
+      }
+      supportedChannels.push("MCP");
+      if (m.mounted) activeChannels.push("MCP");
+      if (sync) {
+        supportedChannels.push("规则文件");
+        if (rulesEnabled) activeChannels.push("规则文件");
+      }
+      const connected = activeChannels.length > 0;
+      const detected = m.detected || Boolean(hook?.detected);
+      return {
+        target: m.target,
+        name: m.name,
+        detected,
+        connected,
+        supportedChannels,
+        activeChannels,
+        channels: {
+          ...(hook ? { hooks: { enabled: hook.installed, file: hook.file } } : {}),
+          mcp: { enabled: m.mounted, file: m.file },
+          ...(sync ? { rules: { enabled: rulesEnabled, file: sync.file, action: sync.action } } : {}),
+        },
+      };
+    }).sort((a, b) => Number(b.connected) - Number(a.connected) || Number(b.detected) - Number(a.detected));
+    return {
+      items,
+      connectedCount: items.filter(i => i.connected).length,
+      detectedCount: items.filter(i => i.detected).length,
+    };
+  }
+  async toolAction(input: Record<string, unknown>) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    const inventory = await this.discovery.load();
+    const configPath = join(this.config.dataDir, "windows.config.json");
+
+    const toggleOne = async (target: McpMountTarget, connect: boolean) => {
+      const errors: string[] = [];
+      if (connect) {
+        if (HOOK_TARGETS.includes(target as HookTarget)) {
+          await installHooks({ target: target as HookTarget, home: inventory.home, dataDir: this.config.dataDir }).catch(e => errors.push(errorText(e)));
+        }
+        await installMcpMount({ target, home: inventory.home, dataDir: this.config.dataDir, configPath, write: true }).catch(e => errors.push(errorText(e)));
+        if (SYNC_TARGET_LIST.includes(target as SyncTargetName)) {
+          await this.syncProfile({ target, confirmed: true }).catch(() => { /* Skip if profile empty */ });
+        }
+      } else {
+        if (HOOK_TARGETS.includes(target as HookTarget)) {
+          await uninstallHooks({ target: target as HookTarget, home: inventory.home }).catch(e => errors.push(errorText(e)));
+        }
+        await uninstallMcpMount({ target, home: inventory.home, dataDir: this.config.dataDir }).catch(e => errors.push(errorText(e)));
+        if (SYNC_TARGET_LIST.includes(target as SyncTargetName)) {
+          await undoProfileSync({ home: inventory.home, target: target as SyncTargetName, confirmed: true }).catch(() => {});
+        }
+      }
+      if (errors.length && connect) {
+        // Only throw if every channel failed
+        const statusNow = await this.toolsStatus();
+        const item = statusNow.items.find(i => i.target === target);
+        if (!item?.connected) throw new Error(errors[0]!);
+      }
+    };
+
+    if (input.action === "connect_all_detected") {
+      const before = await this.toolsStatus();
+      const targets = before.items.filter(i => i.detected && !i.connected).map(i => i.target);
+      for (const t of targets) await toggleOne(t, true);
+      const after = await this.toolsStatus();
+      return { ...after, changed: targets.length };
+    }
+
+    const target = input.target;
+    if (typeof target !== "string" || !MCP_MOUNT_TARGETS.includes(target as McpMountTarget)) {
+      throw new Error("不支持的工具目标");
+    }
+    const connect = input.connect === true;
+    await toggleOne(target as McpMountTarget, connect);
+    const after = await this.toolsStatus();
+    return { ...after, target, connected: connect };
+  }
+  async dossiersStatus() {
+    if (this.config.discovery !== true) return { updatedAt: 0, repos: [], docChunksByProject: {} as Record<string, Array<{ fileName: string; heading: string; content: string }>> };
+    const [anatomyData, idxData] = await Promise.all([
+      this.digest.repoAnatomy.read(),
+      this.digest.deepIndex.read(),
+    ]);
+    const docChunksByProject: Record<string, Array<{ fileName: string; heading: string; content: string }>> = {};
+    for (const ch of idxData.docChunks) {
+      const key = ch.project.toLowerCase();
+      const arr = docChunksByProject[key] ?? [];
+      if (arr.length < 12) arr.push({ fileName: ch.fileName, heading: ch.heading, content: ch.content });
+      docChunksByProject[key] = arr;
+    }
+    return {
+      updatedAt: anatomyData.updatedAt,
+      repos: anatomyData.repos,
+      docChunksByProject,
+    };
+  }
+  async copyProjectDossier(input: Record<string, unknown>) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    const project = typeof input.project === "string" ? input.project.trim() : "";
+    if (!project) throw new Error("请指定项目名称");
+    const key = project.toLowerCase();
+    const inventory = await this.discovery.load();
+    const [value, anatomyData, capData, wikiData, idxData] = await Promise.all([
+      this.discovery.memory.snapshotForPreview(inventory.home),
+      this.digest.repoAnatomy.read(),
+      this.digest.liveBus.capsules.read(),
+      this.digest.wiki.read(),
+      this.digest.deepIndex.read(),
+    ]);
+    const anatomy = anatomyData.repos.find(r => r.project.toLowerCase() === key);
+    const capsule = capData.capsules.find(c => c.project.toLowerCase() === key);
+    const wikiAtoms = wikiData.atoms.filter(a => a.state === "active" && a.project.toLowerCase() === key);
+    const docHeadings = idxData.docChunks.filter(c => c.project.toLowerCase() === key).map(c => `${c.fileName}#${c.heading}`);
+    const globalRules = value.facts
+      .filter(f => f.state === "active" && f.scope === "global" && f.domain === "general" && f.category !== "environment")
+      .map(f => f.text)
+      .slice(0, 6);
+    const markdown = formatProjectDeepBriefing({ project, anatomy, capsule, wikiAtoms, globalRules, docHeadings });
+    return { project, markdown, bytes: Buffer.byteLength(markdown, "utf8") };
+  }
+  async recallMemory(input: Record<string, unknown>) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    const t0 = performance.now();
+    const query = typeof input.query === "string" ? input.query.trim() : "";
+    if (!query || query.length > 500) throw new Error("请输入 1–500 字的检索问题");
+    const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd.trim() : undefined;
+    const limit = typeof input.limit === "number" ? Math.max(1, Math.min(12, Math.floor(input.limit))) : 6;
+    const inventory = await this.discovery.load();
+    const [value, continuityData, playbooksData, wikiData, idxData, capData, anatomyData] = await Promise.all([
+      this.discovery.memory.snapshotForPreview(inventory.home),
+      this.digest.continuity.read(),
+      this.digest.playbooks.read(),
+      this.digest.wiki.read(),
+      this.digest.deepIndex.read(),
+      this.digest.liveBus.capsules.read(),
+      this.digest.repoAnatomy.read(),
+    ]);
+    const recalled = hybridRecall(value, query, {
+      cwd,
+      continuity: continuityData.entries,
+      playbooks: playbooksData.playbooks,
+      wikiAtoms: wikiData.atoms.filter(a => a.state === "active"),
+      docChunks: idxData.docChunks,
+      limit,
+      includeGlobal: true,
+      minScore: 0.8,
+    });
+    const recommendedSkills = matchSkillsForPrompt(query, idxData.skills, 3);
+    const hookRes = buildHookInjection("prompt", { cwd, prompt: query }, {
+      memory: value,
+      project: cwd,
+      continuity: continuityData.entries,
+      playbooks: playbooksData.playbooks,
+      wikiAtoms: wikiData.atoms.filter(a => a.state === "active"),
+      deepIndex: idxData,
+      hotCapsules: capData.capsules,
+      repoAnatomies: anatomyData.repos,
+    });
+    const latencyMs = Math.round((performance.now() - t0) * 10) / 10;
+    return {
+      ...recalled,
+      recommendedSkills,
+      latencyMs,
+      hookPreview: hookRes.output.hookSpecificOutput?.additionalContext ?? "",
+      hookMeta: hookRes.meta,
+    };
+  }
+  async liveFeedStatus() {
+    if (this.config.discovery !== true) {
+      return {
+        watching: false,
+        watchedAgents: [] as string[],
+        events: [],
+        hotCapsules: [],
+        receipts: [],
+        updatedAt: 0,
+        deepIndex: { docChunks: 0, skills: 0, updatedAt: 0 },
+      };
+    }
+    const [feed, idx, cap] = await Promise.all([
+      this.digest.liveBus.read(),
+      this.digest.deepIndex.read(),
+      this.digest.liveBus.capsules.read(),
+    ]);
+    return {
+      watching: true,
+      watchedAgents: feed.watchedAgents,
+      events: feed.events.filter(e => e.status === "active").slice(0, 16),
+      hotCapsules: cap.capsules.slice(0, 6),
+      receipts: feed.receipts.slice(0, 12),
+      updatedAt: feed.updatedAt,
+      deepIndex: { docChunks: idx.docChunks.length, skills: idx.skills.length, updatedAt: idx.updatedAt },
+    };
+  }
+  async liveFeedAction(input: Record<string, unknown>) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    const action = typeof input.action === "string" ? input.action : "scan";
+    if (action === "dismiss" && typeof input.id === "string") {
+      await this.digest.liveBus.dismiss(input.id);
+      return this.liveFeedStatus();
+    }
+    if (action === "copy_capsule" && typeof input.id === "string") {
+      const cap = await this.digest.liveBus.capsules.read();
+      const target = cap.capsules.find(c => c.id === input.id);
+      if (!target) throw new Error("未找到该项目热现场");
+      return { capsule: target, markdown: formatHotCapsuleCopyPack(target) };
+    }
+    if (action === "rebuild_index") {
+      await this.digest.ensureDeepIndex(true);
+      return this.liveFeedStatus();
+    }
+    const inventory = await this.discovery.load();
+    const res = await this.digest.liveBus.scanOnce(inventory.home);
+    await this.digest.ensureDeepIndex(false);
+    return { ...(await this.liveFeedStatus()), captured: res.captured };
+  }
+  private hookCache?: {
+    at: number;
+    memory: Awaited<ReturnType<LocalDiscovery["memory"]["snapshotForPreview"]>>;
+    continuity: Awaited<ReturnType<MemoryDigest["continuity"]["read"]>>;
+    playbooks: Awaited<ReturnType<MemoryDigest["playbooks"]["read"]>>;
+    wiki: Awaited<ReturnType<MemoryDigest["wiki"]["read"]>>;
+    deepIndex: Awaited<ReturnType<MemoryDigest["deepIndex"]["read"]>>;
+    capsules: Awaited<ReturnType<MemoryDigest["liveBus"]["capsules"]["read"]>>;
+    repoAnatomy: Awaited<ReturnType<MemoryDigest["repoAnatomy"]["read"]>>;
+  };
+  async hookInject(input: Record<string, unknown>) {
+    const t0 = performance.now();
+    if (this.config.discovery !== true) return {};
+    const mode = typeof input.mode === "string" ? input.mode : "prompt";
+    const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd.trim() : undefined;
+    const prompt = typeof input.prompt === "string" ? input.prompt : (typeof input.user_prompt === "string" ? input.user_prompt : undefined);
+    const targetAgent = typeof input.source_agent === "string" && input.source_agent.trim() ? input.source_agent.trim() : "Hook";
+    const now = Date.now();
+    if (!this.hookCache || now - this.hookCache.at > 15_000) {
+      const inventory = await this.discovery.load();
+      const [memory, continuity, playbooks, wiki, deepIndex, capsules, repoAnatomy] = await Promise.all([
+        this.discovery.memory.snapshotForPreview(inventory.home),
+        this.digest.continuity.read(),
+        this.digest.playbooks.read(),
+        this.digest.wiki.read(),
+        this.digest.deepIndex.read(),
+        this.digest.liveBus.capsules.read(),
+        this.digest.repoAnatomy.read(),
+      ]);
+      this.hookCache = { at: now, memory, continuity, playbooks, wiki, deepIndex, capsules, repoAnatomy };
+    }
+    const project = cwd ? await memoryProject(cwd).catch(() => undefined) : undefined;
+    const res = buildHookInjection(mode, { cwd, prompt }, {
+      memory: this.hookCache.memory,
+      project,
+      continuity: this.hookCache.continuity.entries,
+      playbooks: this.hookCache.playbooks.playbooks,
+      wikiAtoms: this.hookCache.wiki.atoms,
+      deepIndex: this.hookCache.deepIndex,
+      hotCapsules: this.hookCache.capsules.capsules,
+      repoAnatomies: this.hookCache.repoAnatomy.repos,
+      now,
+    });
+    const latencyMs = performance.now() - t0;
+    if (res.output.hookSpecificOutput?.additionalContext) {
+      void this.digest.liveBus.recordReceipt({
+        mode: mode === "session-start" ? "session-start" : "prompt",
+        targetAgent,
+        ...(res.meta.project ? { project: res.meta.project } : {}),
+        ...(prompt ? { query: prompt } : {}),
+        ...(res.meta.injectedCapsule ? { injectedCapsule: res.meta.injectedCapsule } : {}),
+        injectedSkills: res.meta.injectedSkills,
+        injectedCount: res.meta.injectedCount,
+        latencyMs,
+        preview: res.meta.preview,
+      }).catch(() => {});
+    }
+    return res.output;
+  }
+  async listMemoryImports() {
+    if (this.config.discovery !== true) return { enabled: false, imports: [] };
+    return { enabled: true, imports: await this.discovery.memory.listImports() };
+  }
+  async manageMemoryImports(input: Record<string, unknown>) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    if (typeof input.remove === "string" && input.remove.trim()) {
+      const imports = await this.discovery.memory.updateImports({ remove: input.remove.trim() });
+      await this.discovery.memory.refresh(await this.discovery.load());
+      return { imports };
+    }
+    if (typeof input.path !== "string" || !input.path.trim()) throw new Error("请输入记忆文件或目录路径");
+    const provider = typeof input.provider === "string" && input.provider.trim() ? input.provider.trim().toLowerCase() : "custom";
+    const domain = typeof input.domain === "string" && ["general", "work", "life", "unknown"].includes(input.domain) ? input.domain : "work";
+    const project = typeof input.project === "string" && input.project.trim() ? input.project.trim() : undefined;
+    const imports = await this.discovery.memory.updateImports({ path: input.path.trim(), provider, domain, ...(project ? { project } : {}) });
+    await this.discovery.memory.refresh(await this.discovery.load());
+    return { imports };
   }
   async dreamMemory(options: { workspace?: string; force?: boolean; confirmed?: boolean } = {}) {
     if (this.config.discovery !== true) throw new Error("用户记忆已关闭");
@@ -208,10 +714,135 @@ export class LocalRuntime {
       workspace: project, force: options.force === true, apply: options.confirmed === true,
     });
   }
+  async digestStatus() {
+    if (this.config.discovery !== true) {
+      return { enabled: false, intervalHours: 6, useAi: true, includeSessions: true, autoApply: true, autoSync: true, running: false, aiAvailable: false, version: 1, lastStatus: "idle", history: [] };
+    }
+    return this.digest.status();
+  }
+  async digestAction(input: Record<string, unknown>) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    const action = input.action;
+    if (action === "configure") {
+      return this.digest.configure({
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.intervalHours !== undefined ? { intervalHours: input.intervalHours } : {}),
+        ...(input.useAi !== undefined ? { useAi: input.useAi } : {}),
+        ...(input.includeSessions !== undefined ? { includeSessions: input.includeSessions } : {}),
+        ...(input.autoApply !== undefined ? { autoApply: input.autoApply } : {}),
+        ...(input.autoSync !== undefined ? { autoSync: input.autoSync } : {}),
+      });
+    }
+    if (action === "rollback") {
+      return this.digest.rollbackLast();
+    }
+    if (action === "run") {
+      const workspace = typeof input.workspace === "string" && input.workspace.trim() ? await memoryProject(input.workspace) : undefined;
+      return this.digest.run({ force: input.force !== false, workspace });
+    }
+    if (action === "rebuild_profile") {
+      return this.digest.rebuildProfile();
+    }
+    if (action === "refine_rule") {
+      if (typeof input.id !== "string" || typeof input.feedback !== "string") {
+        throw new Error("请提供规则 ID 和纠偏说明");
+      }
+      return this.digest.refineRule({
+        id: input.id,
+        feedback: input.feedback,
+        remember: input.remember !== false,
+      });
+    }
+    if (action === "remove_calibration") {
+      if (typeof input.note !== "string") throw new Error("请提供要移除的纠偏偏好");
+      return this.digest.removeCalibration(input.note);
+    }
+    if (action === "approve_all") {
+      const inventory = await this.discovery.load();
+      const snapshot = await this.discovery.memory.snapshotForPreview(inventory.home);
+      const ids = Array.isArray(input.ids)
+        ? input.ids.filter((x): x is string => typeof x === "string")
+        : (snapshot.pending ?? []).filter(p => p.agent === "kada-digest" || p.agent === "kada-dream").map(p => p.id);
+      let approved = 0;
+      for (const id of ids) {
+        try {
+          await this.discovery.memory.manage(inventory.home, { action: "approve", id });
+          approved++;
+        } catch {
+          // Skip stale/already-processed proposals.
+        }
+      }
+      const status = await this.digest.status();
+      const autoSynced = status.autoSync && approved > 0 ? (await this.digest.refreshSyncedTargets()).updated : [];
+      return { approved, autoSynced, status };
+    }
+    if (action === "reject_all") {
+      const inventory = await this.discovery.load();
+      const snapshot = await this.discovery.memory.snapshotForPreview(inventory.home);
+      const ids = Array.isArray(input.ids)
+        ? input.ids.filter((x): x is string => typeof x === "string")
+        : (snapshot.pending ?? []).filter(p => p.agent === "kada-digest" || p.agent === "kada-dream").map(p => p.id);
+      let rejected = 0;
+      for (const id of ids) {
+        try {
+          await this.discovery.memory.manage(inventory.home, { action: "reject", id });
+          rejected++;
+        } catch {
+          // Skip stale/already-processed proposals.
+        }
+      }
+      return { rejected, status: await this.digest.status() };
+    }
+    throw new Error("不支持的消化操作");
+  }
+  async abTestMemory(input: Record<string, unknown>) {
+    if (this.config.discovery !== true) throw new Error("请先启用本机记忆");
+    const complete = this.options.digest?.complete;
+    if (!complete || !this.options.digest?.aiAvailable?.()) throw new Error("请先配置对话模型后再进行实测对比");
+    const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
+    if (prompt.length < 2 || prompt.length > 600) throw new Error("请输入 2–600 字的测试请求");
+    const rawProject = typeof input.project === "string" && input.project.trim() ? input.project.trim() : undefined;
+    const project = rawProject
+      ? (rawProject.startsWith("claude:") ? rawProject : await memoryProject(rawProject))
+      : undefined;
+    const inventory = await this.discovery.load();
+    const value = await this.discovery.memory.refresh(inventory, project && !project.startsWith("claude:") ? project : undefined);
+    const continuityData = await this.digest.continuity.read();
+    const digestState = await this.digest.status();
+    const pack = buildProfilePack(value, {
+      project,
+      domain: "general",
+      includeClaudeProject: Boolean(project),
+      includeUnderstanding: true,
+      includeProjectIndex: !project,
+      includeFeedbackHint: false,
+      continuityEntries: continuityData.entries,
+      portfolio: digestState.portfolio,
+      maxBytes: 4096,
+    });
+    if (pack.itemCount === 0) throw new Error("当前还没有可注入的记忆，请先点击「立即消化」或添加规则");
+    const start = Date.now();
+    const signal = AbortSignal.timeout(40_000);
+    const baselinePrompt = `你是一个刚打开的新 AI 编程与协作助手，你不了解这位用户的任何背景、项目和习惯。请直接回答下面的用户请求（用简洁中文，控制在 140–240 字，便于横向对比行为差异）：\n\n用户请求：${prompt}`;
+    const withKadaPrompt = `你是一个刚刚接入 Kada 个人记忆库的全新 AI 编程与协作助手。请严格遵循以下关于该用户的个人记忆、习惯红线与项目事实来回答用户请求（用简洁中文，控制在 140–240 字，不要机械背诵记忆原文，而是自然体现在你的做法、判断和提醒里）：\n\n${pack.markdown}\n\n用户请求：${prompt}`;
+    const [baseline, withKada] = await Promise.all([
+      complete(baselinePrompt, signal),
+      complete(withKadaPrompt, signal),
+    ]);
+    return {
+      prompt,
+      ...(project ? { project } : {}),
+      packItems: pack.itemCount,
+      packBytes: pack.bytes,
+      baseline: baseline.trim(),
+      withKada: withKada.trim(),
+      durationMs: Date.now() - start,
+    };
+  }
   async syncProfile(options: { target: string; workspace?: string; includeHandoffs?: boolean; undo?: boolean; confirmed?: boolean }) {
     if (this.config.discovery !== true) throw new Error("用户记忆已关闭");
-    if (!["codex", "claude", "gemini", "antigravity"].includes(options.target)) {
-      throw new Error("请选择支持的同步目标：codex、claude、gemini 或 antigravity");
+    if (!SYNC_TARGET_LIST.includes(options.target as SyncTargetName)) {
+      throw new Error("请选择支持的同步目标：" + SYNC_TARGET_LIST.join("、"));
     }
     const target = options.target as SyncTargetName;
     const project = options.workspace ? await memoryProject(options.workspace) : undefined;
@@ -221,9 +852,15 @@ export class LocalRuntime {
       return undoProfileSync({ home: inventory.home, target, project, confirmed: options.confirmed === true });
     }
     const value = await this.discovery.memory.refresh(inventory, project);
+    const continuityData = await this.digest.continuity.read();
+    const digestState = await this.digest.status();
     return syncProfileBlock(value, {
       home: inventory.home, target, project,
       includeHandoffs: options.includeHandoffs === true,
+      includeClaudeProject: Boolean(project),
+      continuityEntries: continuityData.entries,
+      portfolio: digestState.portfolio,
+      toolkit: digestState.toolkit,
       confirmed: options.confirmed === true,
     });
   }
@@ -232,11 +869,13 @@ export class LocalRuntime {
     const project = !options.global && options.workspace ? await memoryProject(options.workspace) : undefined;
     const inventory = await this.discovery.load();
     const value = await this.discovery.memory.refresh(inventory, project);
-    const targets: SyncTargetName[] = ["codex", "claude", "antigravity", "gemini"];
+    const continuityData = await this.digest.continuity.read();
+    const digestState = await this.digest.status();
+    const targets: readonly SyncTargetName[] = SYNC_TARGET_LIST;
     let empty = false;
     const items = await Promise.all(targets.map(async target => {
       try {
-        const res = await syncProfileBlock(value, { home: inventory.home, target, project, confirmed: false });
+        const res = await syncProfileBlock(value, { home: inventory.home, target, project, includeClaudeProject: Boolean(project), continuityEntries: continuityData.entries, portfolio: digestState.portfolio, toolkit: digestState.toolkit, confirmed: false });
         return { target, file: res.file, action: res.action, bytes: res.bytes };
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -1182,7 +1821,7 @@ export class LocalRuntime {
     try { await active.harness.close(ctx); } finally { this.active.delete(id); }
   }
   async close(): Promise<void> {
-    this.closing = true; clearInterval(this.timer);
+    this.closing = true; clearInterval(this.timer); clearInterval(this.digestTimer); this.digest.close();
     await this.changes.run(async () => { await Promise.all([...this.active.keys()].map(id => this.closeTask(id))); });
   }
 }

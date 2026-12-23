@@ -71,8 +71,8 @@ test("real MCP clients share scoped context, gated proposals, approved handoffs 
   const f=await fixture();
   try {
     const writer=await f.start("writer",f.a,true,false,true), reader=await f.start("reader",f.b);
-    assert.equal((await writer.tools()).length,6);
-    assert.deepEqual((await reader.tools()).sort(),["memory_context","memory_profile","memory_search"]);
+    assert.equal((await writer.tools()).length,9);
+    assert.deepEqual((await reader.tools()).sort(),["memory_context","memory_continuity","memory_playbook","memory_profile","memory_search","memory_wiki"]);
     const profile=await writer.call("memory_profile");
     assert.equal(profile.matches.length,1); assert.equal(profile.matches[0].sources.length,2);
     assert(!JSON.stringify(profile).includes(f.root));

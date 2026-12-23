@@ -20,6 +20,9 @@ const UI_ASSETS: Record<string, string> = {
   "/ui/styles.css": "text/css; charset=utf-8",
   "/ui/app.js": "application/javascript; charset=utf-8",
   "/ui/mascot.jpg": "image/jpeg",
+  "/ui/kada-3d.glb": "model/gltf-binary",
+  "/ui/kada-icon.svg": "image/svg+xml; charset=utf-8",
+  "/ui/kada-companion.png": "image/png",
 };
 
 function parseCookie(header: string | undefined, name: string): string | undefined {
@@ -113,7 +116,7 @@ export async function serve(config: Config, options?: RuntimeOptions) {
         const bytes = await readFile(file);
         res.writeHead(200, {
           "Content-Type": UI_ASSETS[url.pathname]!,
-          "Cache-Control": url.pathname.endsWith(".jpg") ? "private, max-age=3600" : "no-store",
+          "Cache-Control": /\.(?:jpg|png|svg|glb)$/.test(url.pathname) ? "private, max-age=3600" : "no-store",
           "X-Content-Type-Options": "nosniff",
         });
         res.end(bytes);
@@ -161,7 +164,25 @@ export async function serve(config: Config, options?: RuntimeOptions) {
       if (url.pathname === "/v1/inbox" && req.method === "POST") return send(200, await runtime.inbox(await body(req)));
       if (url.pathname === "/v1/environment/memory" && req.method === "GET") return send(200, await runtime.localMemory(url.searchParams.get("workspace") ?? undefined));
       if (url.pathname === "/v1/environment/memory" && req.method === "POST") return send(200, await runtime.manageMemory(await body(req)));
-      if (url.pathname === "/v1/environment/profile" && req.method === "GET") return send(200, await runtime.profilePack(url.searchParams.get("workspace") ?? undefined, url.searchParams.get("handoff") === "1"));
+      if (url.pathname === "/v1/environment/profile" && req.method === "GET") {
+        return send(200, await runtime.profilePack(
+          url.searchParams.get("workspace") ?? undefined,
+          url.searchParams.get("handoff") === "1",
+          url.searchParams.get("summary") === "1",
+        ));
+      }
+      if (url.pathname === "/v1/environment/quick-copy" && req.method === "GET") {
+        return send(200, await runtime.quickCopyPrompt(
+          url.searchParams.get("project") ?? undefined,
+          url.searchParams.get("topic") ?? undefined,
+        ));
+      }
+      if (url.pathname === "/v1/environment/playbooks" && req.method === "GET") return send(200, await runtime.playbooksStatus());
+      if (url.pathname === "/v1/environment/playbooks" && req.method === "POST") return send(200, await runtime.playbooksAction(await body(req)));
+      if (url.pathname === "/v1/environment/wiki" && req.method === "GET") return send(200, await runtime.wikiStatus());
+      if (url.pathname === "/v1/environment/wiki" && req.method === "POST") return send(200, await runtime.wikiAction(await body(req)));
+      if (url.pathname === "/v1/environment/imports" && req.method === "GET") return send(200, await runtime.listMemoryImports());
+      if (url.pathname === "/v1/environment/imports" && req.method === "POST") return send(200, await runtime.manageMemoryImports(await body(req)));
       if (url.pathname === "/v1/environment/dream" && req.method === "POST") {
         const input = await body(req);
         return send(200, await runtime.dreamMemory({
@@ -170,6 +191,23 @@ export async function serve(config: Config, options?: RuntimeOptions) {
           confirmed: input.confirmed === true,
         }));
       }
+      if (url.pathname === "/v1/environment/digest" && req.method === "GET") return send(200, await runtime.digestStatus());
+      if (url.pathname === "/v1/environment/digest" && req.method === "POST") return send(200, await runtime.digestAction(await body(req)));
+      if (url.pathname === "/v1/environment/continuity" && req.method === "GET") return send(200, await runtime.continuityStatus());
+      if (url.pathname === "/v1/environment/continuity" && req.method === "POST") return send(200, await runtime.continuityAction(await body(req)));
+      if (url.pathname === "/v1/environment/mcp-status" && req.method === "GET") return send(200, await runtime.mcpMountStatus());
+      if (url.pathname === "/v1/environment/mcp-install" && req.method === "POST") return send(200, await runtime.mcpMountAction(await body(req)));
+      if (url.pathname === "/v1/environment/hooks-status" && req.method === "GET") return send(200, await runtime.hookStatus());
+      if (url.pathname === "/v1/environment/hooks-install" && req.method === "POST") return send(200, await runtime.hookAction(await body(req)));
+      if (url.pathname === "/v1/environment/tools" && req.method === "GET") return send(200, await runtime.toolsStatus());
+      if (url.pathname === "/v1/environment/tools" && req.method === "POST") return send(200, await runtime.toolAction(await body(req)));
+      if (url.pathname === "/v1/environment/live-feed" && req.method === "GET") return send(200, await runtime.liveFeedStatus());
+      if (url.pathname === "/v1/environment/live-feed" && req.method === "POST") return send(200, await runtime.liveFeedAction(await body(req)));
+      if (url.pathname === "/v1/environment/dossiers" && req.method === "GET") return send(200, await runtime.dossiersStatus());
+      if (url.pathname === "/v1/environment/dossier-copy" && req.method === "POST") return send(200, await runtime.copyProjectDossier(await body(req)));
+      if (url.pathname === "/v1/environment/hook-inject" && req.method === "POST") return send(200, await runtime.hookInject(await body(req)));
+      if (url.pathname === "/v1/environment/recall" && req.method === "POST") return send(200, await runtime.recallMemory(await body(req)));
+      if (url.pathname === "/v1/environment/ab-test" && req.method === "POST") return send(200, await runtime.abTestMemory(await body(req)));
       if (url.pathname === "/v1/environment/sync" && req.method === "POST") {
         const input = await body(req);
         if (typeof input.target !== "string") throw new Error("Expected sync target");
@@ -247,7 +285,14 @@ export async function serve(config: Config, options?: RuntimeOptions) {
   });
   try {
     await portrait.initialize();
-    runtime = new LocalRuntime(config, { ...options, models: portrait.models });
+    runtime = new LocalRuntime(config, {
+      ...options,
+      models: portrait.models,
+      digest: options?.digest ?? {
+        aiAvailable: () => portrait.hasConfiguredModel(),
+        complete: (prompt, signal) => portrait.completeText(prompt, signal),
+      },
+    });
     await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(config.port, "127.0.0.1", resolve); });
     await runtime.recover();
     await runtime.localSetup(true);

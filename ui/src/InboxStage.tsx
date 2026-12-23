@@ -61,7 +61,7 @@ export function InboxStage() {
           }, false)}>查看任务<ChevronRight /></button>}
           {item.entryId && <button className="accent" onClick={() => {
             if (item.workspace) changeWorkspace(item.workspace);
-            navigate("profile");
+            navigate("updates");
             requestAnimationFrame(() => document.getElementById("proposal-" + item.entryId)?.scrollIntoView({ block: "center" }));
           }}>查看记忆<ChevronRight /></button>}
         </div>

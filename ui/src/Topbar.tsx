@@ -1,12 +1,84 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Check, ChevronDown, Copy, FolderOpen, FolderSearch, Minus, PanelLeftOpen, Plug, Square, Undo2, X } from "lucide-react";
-import { fileName } from "./api";
-import { native, pickWorkspace, windowAction } from "./native";
-import { useKada } from "./useKada";
+import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
+import { Copy, Minus, PanelLeftOpen, Square, X } from "lucide-react";
+import Kada3DAvatar, { type CompanionMood, type CompanionPointerState } from "./Kada3DAvatar";
+import { native, windowAction } from "./native";
+import { useKada, type Tab } from "./useKada";
+import { supportsWebGL } from "./webgl-support";
 
-export function Mascot({ size = 24 }: { size?: number }) {
-  return <span className="mascot" style={{ width: size, height: size }} aria-hidden="true">
-    <img src="/ui/mascot.jpg" alt="" draggable={false} />
+const viewTitles: Record<Tab, string> = {
+  me: "个人画像",
+  playbooks: "方法论",
+  projects: "项目",
+  updates: "自动更新",
+  connect: "连接工具",
+};
+
+class Mascot3DBoundary extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch() { this.props.onError(); }
+  render() { return this.state.failed ? null : this.props.children; }
+}
+
+export function Mascot({ size = 28, mood = "idle", interactive = true }: { size?: number; mood?: CompanionMood; interactive?: boolean }) {
+  const [threeReady, setThreeReady] = useState(false);
+  const [threeFailed, setThreeFailed] = useState(false);
+  const [pokeHappy, setPokeHappy] = useState(false);
+  const [pokeCount, setPokeCount] = useState(0);
+  const pointerRef = useRef<CompanionPointerState>({ x: 0, y: 0, hovering: false });
+  const moodTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  useEffect(() => () => clearTimeout(moodTimer.current), []);
+
+  const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  const allow3D = !reducedMotion && !threeFailed && supportsWebGL();
+  const effectiveMood: CompanionMood = pokeHappy ? "happy" : mood;
+
+  const onReady = useCallback(() => setThreeReady(true), []);
+  const onError = useCallback(() => {
+    setThreeFailed(true);
+    setThreeReady(false);
+  }, []);
+
+  const onPointerMove = useCallback((event: PointerEvent<HTMLSpanElement>) => {
+    if (!interactive) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    const y = ((event.clientY - rect.top) / rect.height) * 2 - 1;
+    pointerRef.current = {
+      x: Math.max(-1, Math.min(1, x)),
+      y: Math.max(-1, Math.min(1, y)),
+      hovering: true,
+    };
+  }, [interactive]);
+
+  const onPointerLeave = useCallback(() => {
+    pointerRef.current = { x: 0, y: 0, hovering: false };
+  }, []);
+
+  const onClick = useCallback(() => {
+    if (!interactive) return;
+    clearTimeout(moodTimer.current);
+    setPokeHappy(true);
+    setPokeCount(c => c + 1);
+    moodTimer.current = setTimeout(() => setPokeHappy(false), 1600);
+  }, [interactive]);
+
+  return <span
+    className={"mascot" + (interactive ? " interactive" : "")}
+    data-3d-ready={threeReady ? "true" : "false"}
+    data-no-drag={interactive ? "" : undefined}
+    style={{ width: size, height: size }}
+    aria-hidden="true"
+    onPointerMove={onPointerMove}
+    onPointerLeave={onPointerLeave}
+    onClick={onClick}
+  >
+    <img className="mascot-fallback" src="/ui/kada-icon.svg" alt="" draggable={false} />
+    {allow3D && <Mascot3DBoundary onError={onError}>
+      <Kada3DAvatar mood={effectiveMood} pokeCount={pokeCount} pointerRef={pointerRef} onReady={onReady} onError={onError} />
+    </Mascot3DBoundary>}
   </span>;
 }
 
@@ -14,6 +86,7 @@ function observeWindow(change: () => void) {
   window.addEventListener("kada-window-state", change);
   return () => window.removeEventListener("kada-window-state", change);
 }
+
 export function WindowControls() {
   const maximized = useSyncExternalStore(observeWindow, () => document.documentElement.classList.contains("maximized"));
   if (!native) return null;
@@ -27,47 +100,29 @@ export function WindowControls() {
 }
 
 export function Topbar() {
-  const { workspace, changeWorkspace, expanded, toggleRail, copyProfile, showDialog, memoryOn, manageMemory, navigate, busy, selection } = useKada();
-  const [path, edit] = useState<string | null>(null);
-  const editor = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    function picked(event: Event) {
-      changeWorkspace((event as CustomEvent<string>).detail);
-      edit(null);
-    }
-    window.addEventListener("kada-workspace", picked);
-    return () => window.removeEventListener("kada-workspace", picked);
-  }, [changeWorkspace]);
-  useEffect(() => {
-    if (path === null) return;
-    function outside(event: MouseEvent) {
-      if (!editor.current?.contains(event.target as Node)) edit(null);
-    }
-    document.addEventListener("mousedown", outside);
-    return () => document.removeEventListener("mousedown", outside);
-  }, [path]);
+  const { expanded, toggleRail, tab, selectedProject, memoryOn, tools, navigate, copyProfile, busy } = useKada();
+
+  const projectTarget = tab === "projects" && selectedProject ? selectedProject : undefined;
+  const crumb = projectTarget ? `项目 / ${projectTarget}` : viewTitles[tab];
+  const connected = tools?.connectedCount ?? 0;
 
   return <header className="topbar" data-drag-region="">
     {!expanded && <button className="icon" id="expand-rail" title="展开侧栏 (Ctrl+B)" aria-label="展开侧栏" onClick={toggleRail}><PanelLeftOpen /></button>}
-    {path === null ? <>
-      <button id="path" title={workspace} onClick={() => edit(workspace)}>
-        <FolderOpen /><span className="truncate">{fileName(workspace)}</span><ChevronDown size={13} />
+    <span className="topbar-crumb truncate">{crumb}</span>
+    <div className="bar-spacer" />
+    {memoryOn && <div className="topbar-actions" data-no-drag="">
+      <button type="button" className={"topbar-status" + (connected > 0 ? " on" : "")}
+        title="查看或管理已自动接入的本地 AI 工具"
+        onClick={() => navigate("connect")}>
+        <i className={"dot " + (connected > 0 ? "completed" : "idle")} />
+        <span>{connected > 0 ? `已接入 ${connected} 个工具` : "接入本地工具"}</span>
       </button>
-      {native && <button className="picker" title="选择文件夹" aria-label="选择文件夹" onClick={pickWorkspace}><FolderSearch /><span>选择文件夹</span></button>}
-      <div className="bar-spacer" />
-      <div className="bar-actions">
-        <button title="复制画像" aria-label="复制画像" disabled={!!busy} onClick={copyProfile}><Copy /><span>复制画像</span></button>
-        <button title="本机 MCP 接入" aria-label="本机 MCP 接入" onClick={() => memoryOn ? showDialog({ kind: "mcp" }) : navigate("profile")}><Plug /><span>MCP 接入</span></button>
-        <button title={memoryOn ? "撤销上一次记忆操作" : "启用本机记忆后可用"} aria-label="撤销上一次记忆操作" disabled={!!busy || !memoryOn} onClick={() => manageMemory({ action: "undo" })}><Undo2 /><span>Undo</span></button>
-      </div>
-    </> : <form className="path-form" ref={editor} onSubmit={e => { e.preventDefault(); changeWorkspace(path); edit(null); }}>
-      <FolderOpen />
-      <input id="edit-path" aria-label="工作目录" value={path} onChange={e => edit(e.target.value)} autoFocus onFocus={e => e.target.select()}
-        onKeyDown={e => { if (e.key === "Escape") edit(null); }} />
-      {native && <button className="icon" type="button" title="选择文件夹" aria-label="选择文件夹" onClick={pickWorkspace}><FolderSearch /></button>}
-      <button className="icon accent" disabled={!path.trim()} title={selection ? "切换目录并开启新对话" : "应用目录"} aria-label="应用目录"><Check /></button>
-      <button className="icon" type="button" title="取消" aria-label="取消" onClick={() => edit(null)}><X /></button>
-    </form>}
+      <button type="button" className="topbar-copy-subtle" disabled={!!busy}
+        title="给未接入的网页版对话（如 ChatGPT）粘贴一份精简个人介绍"
+        onClick={() => copyProfile()}>
+        <Copy /><span>复制介绍</span>
+      </button>
+    </div>}
     <WindowControls />
   </header>;
 }

@@ -3,10 +3,17 @@ import { z } from "zod";
 import type { UserFact, UserMemory } from "./user-memory.js";
 import { claudeProject, type MemoryDomain } from "./memory-sources.js";
 import { handoffSchema } from "./handoff.js";
+import { expandQueryConcepts } from "./memory-recall.js";
 
 const id = z.string().regex(/^[a-f0-9]{24}$/);
 export const shortText = z.string().trim().min(1).max(640);
 export const ownerAction = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("add"), text: shortText,
+    scope: z.enum(["global", "project"]).default("global"),
+    domain: z.enum(["general", "work", "life"]).default("general"),
+    project: z.string().min(1).optional() }),
+  z.strictObject({ action: z.literal("promote"), id, text: shortText.optional(),
+    domain: z.enum(["general", "work", "life"]).default("general") }),
   z.strictObject({ action: z.literal("edit"), id, text: shortText,
     domain: z.enum(["general", "work", "life", "unknown"]).optional(), project: z.string().min(1).optional() }),
   z.strictObject({ action: z.literal("forget"), id }),
@@ -20,11 +27,11 @@ export const proposal = z.strictObject({
   agent: z.string().regex(/^[a-zA-Z0-9_-]{1,48}$/), text: shortText,
   domain: z.enum(["general", "work", "life", "unknown"]), project: z.string().min(1).optional(),
   target: id.optional(), handoff: z.boolean().optional(), imported: z.literal(true).optional(),
-  forget: z.literal(true).optional(),
+  forget: z.literal(true).optional(), reason: z.string().trim().min(1).max(200).optional(),
 }).refine(p => p.forget === true || p.domain !== "unknown", "Non-forget proposals require an explicit domain");
 export type Proposal = z.infer<typeof proposal>;
 const undoEntry = z.strictObject({
-  action: z.enum(["edit", "forget", "approve"]),
+  action: z.enum(["edit", "forget", "approve", "add", "promote"]),
   at: z.number(),
   previousBlocked: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
   previousStates: z.array(z.strictObject({ id, state: z.enum(["active", "stale", "superseded"]) })).max(200),
@@ -45,7 +52,7 @@ export const controls = z.object({
   archiveOriginals: z.boolean().optional(),
   blocked: z.array(z.string().regex(/^[a-f0-9]{64}$/)).optional(),
   pending: z.array(proposal.extend({ id, at: z.number() })).max(100).optional(),
-  undoStack: z.array(undoEntry).max(10).optional(),
+  undoStack: z.array(undoEntry).max(30).optional(),
   dream: dreamState.optional(),
   handoffs: z.array(z.strictObject({
     id, project: z.string().min(1), text: z.string().min(1).max(4000),
@@ -74,11 +81,15 @@ export function replaceGroup(value: UserMemory, old: UserFact) {
 export function explicit(f: UserFact) {
   return f.evidence.some(e => /^(user:|pi-task:)/.test(e.path));
 }
+const LITERAL_PATH_RE = /(?:^|\s)(?:\/Users\/|\/home\/|[a-z]:[\\/])/i;
 export function projectClue(text: string) {
-  return /项目|仓库|代码库|\b(?:project|repository|repo|workspace|cwd)\b|(?:^|\s)(?:\/Users\/|\/home\/|[a-z]:[\\/])/i.test(text);
+  return /项目|仓库|代码库|\b(?:project|repository|repo|workspace|cwd)\b/i.test(text) || LITERAL_PATH_RE.test(text);
 }
 export function belongs(f: UserFact, project?: string) {
-  if (f.scope === "global") return f.category !== "projects" && !projectClue(f.text);
+  if (f.scope === "global") {
+    if (f.category === "projects") return false;
+    return explicit(f) ? !LITERAL_PATH_RE.test(f.text) : !projectClue(f.text);
+  }
   return !!project && (f.project === project || f.project === claudeProject(project));
 }
 export function distinct(facts: UserFact[]) {
@@ -115,7 +126,7 @@ export function recall(value: UserMemory, options: {
   query: string; project?: string; domain: MemoryDomain; mode: "search" | "context" | "profile"; external?: boolean;
 }) {
   const { query, project, domain, mode, external } = options;
-  const words = terms(query);
+  const { exact: words, expanded } = expandQueryConcepts(query);
   const ranked = [];
   const eligible = value.facts.filter(f => {
     if (f.state !== "active" || !belongs(f, project) || (f.domain !== "general" && f.domain !== domain)) return false;
@@ -141,7 +152,9 @@ export function recall(value: UserMemory, options: {
       return choice !== undefined && preferred && preferred.choice !== choice;
     })) continue;
     const text = f.text.toLowerCase();
-    const score = words.reduce((n, word) => n + Number(text.includes(word)), 0);
+    const exactScore = words.reduce((n, word) => n + Number(text.includes(word)), 0);
+    const conceptScore = expanded.reduce((n, word) => n + Number(text.includes(word)), 0) * 0.45;
+    const score = exactScore + Math.min(2, conceptScore);
     if (!score && (mode === "search" || (mode === "context" && query &&
         !(f.domain === "general" && f.category === "preferences") && !(external && f.scope === "project")))) continue;
     ranked.push({ f, score, priority: Number(explicit(f)) * 2 + Number(f.origin === "organized") });
