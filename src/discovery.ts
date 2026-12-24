@@ -320,7 +320,7 @@ export class LocalDiscovery {
     return { understanding: summary && { text: summary.text, count: summary.ids.length, sections: summary.sections },
       enabled: true, updatedAt: value.updatedAt, profile: this.memory.profile,
       archiveOriginals: value.archiveOriginals === true, pending: value.pending ?? [], handoffs: value.handoffs ?? [],
-      sources, projects,
+      projects,
       // Keep selectable excerpts independent of their summaries and of identical text from another file.
       facts: [...active.filter(f => f.overview), ...distinct(active.filter(f => f.origin === "organized" && !f.overview)), ...active.filter(f => f.origin === "imported")].map(({ id, text, category, domain, scope, project, certainty, evidence, origin, overview, updatedAt }) => ({ id, overview, text, category, domain, scope, project, certainty, evidence, origin, updatedAt, provider: providers.get(evidence[0]!.sourceId) })),
       notices: value.notices };

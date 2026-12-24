@@ -38,7 +38,7 @@ async function run(requested: string, fn: (session: Session) => unknown) {
     const grant = await access();
     if (requested === "life" && !grant.life) throw new Error();
     const effectiveProject = grant.project === "*" ? undefined : grant.project;
-    const value = await discovery.memory.refresh(await discovery.load(), effectiveProject);
+    const value = await discovery.memory.refresh(await discovery.load(true), effectiveProject);
     await access();
     const result = await fn({ value, grant });
     await access();

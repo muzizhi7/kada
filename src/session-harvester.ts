@@ -987,7 +987,7 @@ export async function harvestLocalSessions(home: string, options: { maxSessions?
       }
     } else {
       projectMap.set(key, {
-        path: rawPath.replaceAll("/", "\\").replace(/\\+$/, ""),
+        path: rawPath.replace(/[/\\]+$/, ""),
         name: labelFromPath(rawPath),
         sessions: activeAt ? 1 : 0,
         ...(activeAt ? { lastActiveAt: activeAt } : {}),
