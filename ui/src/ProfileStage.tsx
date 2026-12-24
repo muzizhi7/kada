@@ -1286,7 +1286,7 @@ function ConnectView() {
   }));
   const pendingTargets = items.filter(i => i.action === "create" || i.action === "append" || i.action === "update").map(i => i.target);
   const syncedCount = items.filter(i => i.action === "unchanged").length;
-  const sources = memory?.sources ?? [];
+  const sources = memory?.sourceCatalog ?? [];
 
   function submitImport(e: React.FormEvent) {
     e.preventDefault();

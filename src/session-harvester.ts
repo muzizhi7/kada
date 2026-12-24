@@ -71,16 +71,17 @@ const TASTE_SIGNAL_RE = /不要|别|没必要|太|乱|丑|冗余|第一性|我�
 const META_NOISE_RE = /以我现在为例子|几个很一般|深度重塑|rebuild_profile|有点味道了但是感觉还有优化空间|目前你最终得到的|这个能有效吗\s*感觉还是差点|感觉还是不够细节|没有不可替代的感觉|你这些东西codex.*也能做|桌面端已经开着了，去「连接」|你的直觉是对的/i;
 
 function isNoisePath(p: string, home?: string): boolean {
-  const norm = p.replaceAll("/", "\\").toLowerCase();
-  const homeNorm = home ? home.replaceAll("/", "\\").toLowerCase() : "";
-  const homeInTemp = homeNorm.includes("\\appdata\\local\\temp\\") || homeNorm.startsWith("/tmp/");
-  if (!homeInTemp && norm.includes("\\appdata\\local\\temp\\")) return true;
-  if (norm.includes("\\windows\\system32")) return true;
-  if (norm.includes("\\.codex\\.tmp\\")) return true;
-  if (norm.includes("\\documents\\codex\\")) return true;
-  if (norm.includes("\\.qwenworkcn\\") || norm.includes("\\task-workspaces\\")) return true;
-  if (/^[a-z]:\\?$/.test(norm)) return true;
-  if (/^[a-z]:\\users\\[^\\]+(?:\\desktop)?\\?$/.test(norm)) return true;
+  const norm = p.replaceAll("\\", "/").toLowerCase();
+  const homeNorm = home ? home.replaceAll("\\", "/").toLowerCase() : "";
+  const homeInTemp = homeNorm.includes("/appdata/local/temp/") || homeNorm.startsWith("/tmp/") || homeNorm.startsWith("/private/tmp/") || homeNorm.startsWith("/var/folders/");
+  if (!homeInTemp && norm.includes("/appdata/local/temp/")) return true;
+  if (norm.includes("/windows/system32")) return true;
+  if (norm.includes("/.codex/.tmp/")) return true;
+  if (norm.includes("/documents/codex/")) return true;
+  if (norm.includes("/.qwenworkcn/") || norm.includes("/task-workspaces/")) return true;
+  if (/^[a-z]:\/?$/.test(norm) || norm === "/") return true;
+  if (/^(?:[a-z]:)?\/users\/[^/]+(?:\/desktop)?\/?$/.test(norm)) return true;
+  if (/^\/home\/[^/]+(?:\/desktop)?\/?$/.test(norm)) return true;
   return false;
 }
 
@@ -623,8 +624,10 @@ async function parseAntigravitySession(file: { path: string; mtimeMs: number }):
       } else if (obj.type === "PLANNER_RESPONSE") {
         const text = extractTextFromContent(obj.content);
         if (!projectHint && typeof text === "string") {
-          const m = /file:\/\/\/([A-Za-z]:\/[^\s)#"]+?)\/(?:src|ui|site|test|package\.json)/i.exec(text);
-          if (m?.[1]) projectHint = m[1].replaceAll("/", "\\");
+          const winMatch = /file:\/\/\/([A-Za-z]:\/[^\s)#"]+?)\/(?:src|ui|site|test|package\.json)/i.exec(text);
+          const posixMatch = !winMatch ? /file:\/\/(\/[^\s)#"]+?)\/(?:src|ui|site|test|package\.json)/i.exec(text) : null;
+          if (winMatch?.[1]) projectHint = process.platform === "win32" ? winMatch[1].replaceAll("/", "\\") : winMatch[1];
+          else if (posixMatch?.[1]) projectHint = posixMatch[1];
         }
         if (pendingError) {
           const fix = extractFixSnippet(text);
@@ -978,7 +981,9 @@ export async function harvestLocalSessions(home: string, options: { maxSessions?
   const projectMap = new Map<string, { path: string; name: string; sessions: number; lastActiveAt?: number }>();
   const registerPath = (rawPath: string, activeAt?: number) => {
     if (!rawPath || isNoisePath(rawPath, home)) return;
-    const key = rawPath.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
+    const trimmed = rawPath.replace(/[\\/]+$/, "") || rawPath;
+    const posix = trimmed.replaceAll("\\", "/");
+    const key = /^[a-z]:\//i.test(posix) ? posix.toLowerCase() : posix;
     const existing = projectMap.get(key);
     if (existing) {
       if (activeAt) {
@@ -987,8 +992,8 @@ export async function harvestLocalSessions(home: string, options: { maxSessions?
       }
     } else {
       projectMap.set(key, {
-        path: rawPath.replaceAll("/", "\\").replace(/\\+$/, ""),
-        name: labelFromPath(rawPath),
+        path: trimmed,
+        name: labelFromPath(trimmed),
         sessions: activeAt ? 1 : 0,
         ...(activeAt ? { lastActiveAt: activeAt } : {}),
       });
