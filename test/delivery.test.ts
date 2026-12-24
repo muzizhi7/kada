@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
@@ -37,7 +37,7 @@ try {
 }
 
 test("directory delivery includes nested/hidden/empty files and empty directories with stable byte evidence", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pi-tree-"));
+  const directory = await realpath(await mkdtemp(join(tmpdir(), "pi-tree-")));
   try {
     const workspace = await Workspace.open(directory);
     await mkdir(join(directory, "bundle/empty-dir"), { recursive: true });
