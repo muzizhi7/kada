@@ -1,4 +1,4 @@
-import { lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, opendir, readdir, realpath, rename, unlink } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -13,6 +13,11 @@ export const ReadEvidence = defineDoc<{ files: Record<string, string[]> }>({
 export type FileSnapshot = { path: string; bytes: number; sha256: string };
 export type DirectorySnapshot = FileSnapshot & { kind: "directory"; entries: number };
 export type PathSnapshot = FileSnapshot | DirectorySnapshot;
+export type InspectionBudget = { remainingFiles: number; remainingBytes: number; remainingNodes: number; deadlineAt: number };
+function inspectionLimit(budget?: InspectionBudget) {
+  if (budget && (Date.now() >= budget.deadlineAt || budget.remainingFiles < 0 || budget.remainingBytes < 0 || budget.remainingNodes < 0))
+    throw new Error("Workspace inspection limit reached / 核查上限");
+}
 /** A bounded text view is unavailable; the file can still be a valid binary artifact. */
 export class TextFileError extends Error {}
 
@@ -42,17 +47,24 @@ export class Workspace {
     }
     return target;
   }
-  private async snapshot(input: string, cwd: string | undefined, text: boolean): Promise<{ file: FileSnapshot; text?: string }> {
+  private async snapshot(input: string, cwd: string | undefined, text: boolean, budget?: InspectionBudget): Promise<{ file: FileSnapshot; text?: string }> {
+    inspectionLimit(budget);
     const absolute = await this.path(input, cwd);
     // NONBLOCK lets us reject a FIFO/device rather than hanging while opening it.
     const file = await open(absolute, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const before = await file.stat();
       if (!before.isFile()) throw new Error(`Not a regular workspace file: ${input}`);
+      if (budget) {
+        budget.remainingFiles--;
+        inspectionLimit(budget);
+        if (before.size > budget.remainingBytes) throw new Error("Workspace inspection byte limit reached");
+      }
       if (text && before.size > 1_048_576) throw new TextFileError("Text reads require a regular UTF-8 file of at most 1 MiB; file existence and artifact hashing have no text-size limit");
       const hash = createHash("sha256"), chunks: Buffer[] = [];
       let bytes = 0;
       for await (const chunk of file.createReadStream({ autoClose: false })) {
+        if (budget) { budget.remainingBytes -= chunk.length; inspectionLimit(budget); }
         bytes += chunk.length;
         if (text && bytes > 1_048_576) throw new TextFileError("Text reads are limited to 1 MiB");
         hash.update(chunk);
@@ -74,27 +86,39 @@ export class Workspace {
       catch { throw new TextFileError(`Text reads require valid UTF-8: ${input}`); }
     } finally { await file.close(); }
   }
-  async inspect(input: string, cwd?: string): Promise<FileSnapshot> {
-    return (await this.snapshot(input, cwd, false)).file;
+  async inspect(input: string, cwd?: string, budget?: InspectionBudget): Promise<FileSnapshot> {
+    return (await this.snapshot(input, cwd, false, budget)).file;
   }
   /** A directory digest covers names, original file bytes and empty directories.
    * Links/special files are not followed. This observes a tree, not an OS transaction.
    */
-  async inspectTree(input: string, cwd?: string): Promise<{ root: PathSnapshot; files: FileSnapshot[] }> {
+  async inspectTree(input: string, cwd?: string, budget?: InspectionBudget): Promise<{ root: PathSnapshot; files: FileSnapshot[] }> {
+    inspectionLimit(budget);
     const absolute = await this.path(input, cwd);
     if (!(await lstat(absolute)).isDirectory()) {
-      const file = await this.inspect(absolute);
+      const file = await this.inspect(absolute, undefined, budget);
       return { root: file, files: [file] };
     }
     const scan = async () => {
       const nodes: { path: string; name: string; directory: boolean; stamp: string }[] = [];
       const walk = async (path: string) => {
+        if (budget) { budget.remainingNodes--; inspectionLimit(budget); }
         await this.path(path);
         const stat = await lstat(path);
         if (!stat.isFile() && !stat.isDirectory()) throw new Error(`Not a regular file or directory: ${path}`);
         nodes.push({ path, name: relative(absolute, path).split(sep).join("/"), directory: stat.isDirectory(),
           stamp: JSON.stringify([stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeMs, stat.ctimeMs]) });
-        if (stat.isDirectory()) for (const name of (await readdir(path)).sort()) await walk(resolve(path, name));
+        if (stat.isDirectory()) {
+          const names: string[] = [];
+          if (budget) {
+            for await (const entry of await opendir(path)) {
+              inspectionLimit(budget);
+              if (names.length >= budget.remainingNodes) throw new Error("Workspace inspection node limit reached");
+              names.push(entry.name);
+            }
+          } else names.push(...await readdir(path));
+          for (const name of names.sort()) await walk(resolve(path, name));
+        }
       };
       await walk(absolute);
       return nodes;
@@ -104,7 +128,7 @@ export class Workspace {
     for (const node of before) {
       if (node.directory) members.push([node.name, "directory"]);
       else {
-        const file = await this.inspect(node.path);
+        const file = await this.inspect(node.path, undefined, budget);
         files.push(file); members.push([node.name, "file", file.bytes, file.sha256]);
       }
     }
@@ -112,11 +136,11 @@ export class Workspace {
     return { root: { path: absolute, kind: "directory", entries: before.length - 1,
       bytes: files.reduce((total, file) => total + file.bytes, 0), sha256: createHash("sha256").update(JSON.stringify(members)).digest("hex") }, files };
   }
-  async inspectPath(input: string, cwd?: string): Promise<PathSnapshot> {
-    return (await this.inspectTree(input, cwd)).root;
+  async inspectPath(input: string, cwd?: string, budget?: InspectionBudget): Promise<PathSnapshot> {
+    return (await this.inspectTree(input, cwd, budget)).root;
   }
-  async readSnapshot(input: string, cwd?: string): Promise<{ file: FileSnapshot; text: string }> {
-    const result = await this.snapshot(input, cwd, true);
+  async readSnapshot(input: string, cwd?: string, budget?: InspectionBudget): Promise<{ file: FileSnapshot; text: string }> {
+    const result = await this.snapshot(input, cwd, true, budget);
     return { file: result.file, text: result.text! };
   }
   async read(input: string, cwd?: string): Promise<string> {

@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { privateDirectory } from "./private-files.js";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadSkills, formatSkillsForPrompt, type Skill } from "@earendil-works/pi-coding-agent";
@@ -43,7 +44,7 @@ export class SkillStore {
   private constructor(readonly files: Workspace) {}
   static async open(dataDir: string) {
     const path = join(dataDir, "skills", "managed");
-    await mkdir(path, { recursive: true, mode: 0o700 });
+    await privateDirectory(path);
     return new SkillStore(await Workspace.open(path));
   }
   private async heads(): Promise<Record<string, Head>> {

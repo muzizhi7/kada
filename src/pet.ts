@@ -53,8 +53,6 @@ export async function buildPet(dataDir: string) {
 
 export async function launchPet(config: Config, configFile?: string, skipEnv = false) {
   const built = await buildPet(config.dataDir);
-  // This entry point does not opt into a computer-use driver.
-  if (config.computer) throw new Error("桌面入口当前只连接终端任务，请先关闭 computer 配置；不会安装或启动电脑驱动。");
   await ensureDaemon(config, configFile, skipEnv);
   // A standalone macOS app should not read project files just to connect to localhost.
   const support = join(homedir(), "Library", "Application Support", "Local Pi Pet", built.identity);

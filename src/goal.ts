@@ -4,10 +4,10 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { acceptanceChecks, CheckSchema, type AcceptanceCheck, type MechanicalReport } from "./checks.js";
 import type { Confirmation, TaskBrief } from "./preparation.js";
 import type { CheckReceipt, CriterionResult } from "./verification.js";
-import type { LearningState } from "./learning.js";
 import type { SkillState } from "./skills.js";
+import type { GoalWait, GoalApproval } from "./continuity.js";
 
-export type GoalPhase = "working" | "clarifying" | "awaiting_confirmation" | "submitted" | "verifying" | "completed" | "waiting_user" | "blocked" | "needs_attention" | "failed";
+export type GoalPhase = "working" | "clarifying" | "awaiting_confirmation" | "submitted" | "verifying" | "completed" | "waiting_user" | "blocked" | "needs_attention" | "failed" | "waiting_trigger" | "awaiting_approval" | "scheduled";
 export type ReviewVerdict = { verdict: "pass" | "rework" | "blocked"; reason: string; evidence: string[] };
 export type GoalState = {
   initialized: boolean;
@@ -19,7 +19,8 @@ export type GoalState = {
   brief?: TaskBrief;
   confirmation?: Confirmation;
   proofs?: Record<string, CheckReceipt>;
-  learning?: LearningState;
+  /** Legacy read-only compatibility field for v0.6 tasks. */
+  learning?: { settledRevision?: number; notice?: string };
   skills?: SkillState;
   localSkillReads?: { path: string; sha256: string }[];
   plan: { id: string; title: string; status: "pending" | "running" | "done"; evidence: string }[];
@@ -41,6 +42,10 @@ export type GoalState = {
   question: string | null;
   appliedTools: Record<string, boolean>;
   events: { at: number; type: string; detail: string }[];
+  wait?: GoalWait;
+  approval?: GoalApproval;
+  /** Restores saved execution time after an authorized wait without adding cost or tokens. */
+  continuationDeadlineAt?: number;
 };
 export const GoalDoc = defineDoc<GoalState>({
   scope: "session", kind: "local.goal", version: 1, checkpointWhen: () => true,
@@ -82,6 +87,7 @@ export function goalExtension(options: { advisoryPlan?: boolean; captureSkill?: 
         const goal = await tx.doc(GoalDoc);
         return plain({ objective: goal.objective, revision: goal.revision, userRequirements: goal.userMessages, phase: goal.phase,
           brief: goal.brief ?? null, confirmation: goal.confirmation ?? null,
+          wait: goal.wait ?? null, approval: goal.approval ?? null,
           ...(goal.learning ? { learning: goal.learning } : {}),
           ...(goal.skills ? { skills: goal.skills } : {}),
           proofs: args.proofId ? { [args.proofId]: goal.proofs?.[args.proofId] ?? null } : Object.fromEntries(Object.values(goal.proofs ?? {}).map(p => [p.id, { passed: p.passed, exitCode: p.exitCode, command: p.command.slice(0, 120), inputs: p.inputs.length, outputs: p.outputs.length }])),

@@ -1,0 +1,115 @@
+import { useEffect, useRef } from "react";
+import { BookOpen, CircleUserRound, Clock, FolderGit2, PanelLeftClose, Plug, RefreshCw, Undo2 } from "lucide-react";
+import { request } from "./api";
+import { Mascot } from "./Topbar";
+import { useKada, type Tab } from "./useKada";
+
+const navItems: Array<{ id: Tab; name: string; icon: typeof CircleUserRound }> = [
+  { id: "me", name: "画像", icon: CircleUserRound },
+  { id: "playbooks", name: "方法论", icon: BookOpen },
+  { id: "projects", name: "项目", icon: FolderGit2 },
+  { id: "updates", name: "自动更新", icon: Clock },
+  { id: "connect", name: "连接", icon: Plug },
+];
+
+function projectLabel(project: string): string {
+  if (project.startsWith("claude:")) {
+    const raw = project.slice("claude:".length);
+    return raw.split("--").filter(Boolean).at(-1) || raw;
+  }
+  return project.split(/[\\/]/).filter(Boolean).at(-1) || project;
+}
+
+export function Sidebar() {
+  const {
+    tab, navigate, selectedProject, openProject, portrait, memory, memoryOn,
+    digest, continuity, playbooks, hookMounts, mcpMounts, showDialog, expanded, narrow, toggleRail,
+    manageMemory, run, setNotice, busy,
+  } = useKada();
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (expanded && narrow) close.current?.focus();
+  }, [expanded, narrow]);
+
+  const continuityEntries = continuity?.entries ?? [];
+  const discoveredRepos = digest?.discoveredRepos ?? [];
+  const projectCount = new Set([
+    ...(memory?.facts ?? []).filter(f => f.scope === "project" && f.category !== "environment" && f.project).map(f => projectLabel(f.project!).toLowerCase()),
+    ...continuityEntries.map(e => e.project.toLowerCase()),
+    ...discoveredRepos.map(r => r.name.toLowerCase()),
+  ]).size;
+  const connectedCount = hookMounts.filter(h => h.installed).length + mcpMounts.filter(m => m.mounted).length;
+  const modelLabel = portrait.model?.includes("/") ? portrait.model.split("/").slice(1).join("/") : (portrait.model || "配置模型");
+
+  return <>
+    {narrow && expanded && <div className="backdrop" onClick={toggleRail} />}
+    <aside className="sidebar" inert={!expanded} aria-label="导航" onKeyDown={event => {
+      if (narrow && event.key === "Escape") {
+        toggleRail();
+        requestAnimationFrame(() => document.getElementById("expand-rail")?.focus());
+      }
+    }}>
+      <header className="rail-header" data-drag-region="">
+        <Mascot size={30} mood={busy ? "working" : "idle"} /><strong>Kada</strong>
+        <button className="icon" ref={close} title="收起侧栏 (Ctrl+B)" aria-label="收起侧栏" onClick={toggleRail}><PanelLeftClose /></button>
+      </header>
+
+      <nav className="rail-nav" role="tablist" aria-label="主导航" aria-orientation="vertical">
+        {navItems.map(({ id, name, icon: Icon }, index) => {
+          const badge = id === "playbooks" && playbooks.length > 0 ? String(playbooks.length)
+            : id === "projects" && projectCount > 0 ? String(projectCount)
+            : id === "connect" && connectedCount > 0 ? String(connectedCount)
+            : "";
+          const showAutoDot = id === "updates" && Boolean(digest?.enabled);
+          return <button key={id} id={id + "-tab"} role="tab" aria-selected={id === tab}
+            aria-controls={id === tab ? "stage" : undefined} tabIndex={id === tab ? 0 : -1} onClick={() => navigate(id)}
+            onKeyDown={event => {
+              const delta = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+              if (!delta) return;
+              event.preventDefault();
+              const next = navItems[(index + delta + navItems.length) % navItems.length]!;
+              document.getElementById(next.id + "-tab")?.focus();
+              if (!narrow) navigate(next.id);
+            }}>
+            <Icon /><span>{name}</span>
+            {showAutoDot && <i className="dot completed rail-dot" title="定时更新已开启" />}
+            {badge && <span className={"count" + (id === "connect" ? " live" : "")}>{badge}</span>}
+          </button>;
+        })}
+      </nav>
+
+      {memoryOn && continuityEntries.length > 0 && <>
+        <h2 className="recent-label">近期活跃</h2>
+        <div className="recent">
+          {continuityEntries.slice(0, 6).map(entry => {
+            const active = tab === "projects" && selectedProject.toLowerCase() === entry.project.toLowerCase();
+            return <button key={entry.id} title={`${entry.project} · ${entry.lastAgent}`}
+              aria-current={active ? "true" : undefined}
+              onClick={() => openProject(entry.project)}>
+              <i className="dot completed" />
+              <span className="truncate">{entry.project}</span>
+            </button>;
+          })}
+        </div>
+      </>}
+      {(!memoryOn || !continuityEntries.length) && <div className="recent" />}
+
+      <footer className="rail-footer rail-footer-row">
+        <button id="settings" title={portrait.model ? `当前模型：${portrait.model}（点击切换）` : "配置模型"} onClick={() => showDialog({ kind: "model" })}>
+          <i className={"dot" + (portrait.model ? " completed" : "")} />
+          <span className="truncate">{modelLabel}</span>
+        </button>
+        {memoryOn && <div className="rail-footer-icons">
+          <button type="button" className="icon" title="刷新本地来源" aria-label="刷新本地来源" disabled={!!busy}
+            onClick={() => run("scan", async () => { await request("environment/refresh", {}); setNotice("本地来源已刷新"); })}>
+            <RefreshCw className={busy === "scan" ? "spin" : ""} />
+          </button>
+          <button type="button" className="icon" title="撤销上次改动" aria-label="撤销上次改动" disabled={!!busy}
+            onClick={() => void manageMemory({ action: "undo" })}>
+            <Undo2 />
+          </button>
+        </div>}
+      </footer>
+    </aside>
+  </>;
+}

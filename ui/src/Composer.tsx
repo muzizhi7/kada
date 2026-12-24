@@ -1,0 +1,70 @@
+import { useLayoutEffect, useRef } from "react";
+import { ArrowUp, Check, LoaderCircle, Pause, Play, Plus, Square, X } from "lucide-react";
+import { useKada } from "./useKada";
+
+function Review() {
+  const { memory, manageMemory, busy } = useKada();
+  const pending = memory?.pending ?? [];
+  const first = pending[0];
+  if (!first) return null;
+  return <div id="review">
+    <div>
+      <strong>{first.forget ? "建议忘记" : first.handoff ? "项目交接" : "记忆提议"} · {first.agent} {pending.length > 1 && "（共 " + pending.length + " 条）"}</strong>
+      <p>{first.text}</p>
+    </div>
+    <button disabled={!!busy} onClick={() => manageMemory({ action: "reject", id: first.id })}><X />忽略</button>
+    <button className="accent" disabled={!!busy} onClick={() => manageMemory({ action: "approve", id: first.id })}><Check />确认</button>
+  </div>;
+}
+
+function Controls() {
+  const { task, busy, taskAction, showDialog } = useKada();
+  if (!task || ["completed", "answered", "cancelled"].includes(task.status)) return null;
+  const resume = ["paused", "failed", "needs_attention", "blocked", "waiting_user"].includes(task.status);
+  return <div id="controls">
+    {resume && <button disabled={!!busy} onClick={() => taskAction("resume")}><Play />继续</button>}
+    {(resume || task.status === "budget_limited") ?
+      <button disabled={!!busy} onClick={() => showDialog({ kind: "refill", task })}><Plus />追加预算并继续</button> :
+      <button disabled={!!busy} onClick={() => taskAction("pause")}><Pause />暂停</button>}
+    <button className="danger" disabled={!!busy} onClick={() => showDialog({ kind: "cancel", task })}><Square />取消任务</button>
+  </div>;
+}
+
+export function Composer() {
+  const { draft, setDraft, send, busy, task, selection, demo } = useKada();
+  const input = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const field = input.current!;
+    field.style.height = "auto";
+    field.style.height = field.scrollHeight + "px";
+  }, [draft]);
+  const hints: Record<string, string> = {
+    paused: "继续任务后即可发送消息", cancelled: "任务已取消，请开启新对话",
+    budget_limited: "请先检查任务预算", awaiting_approval: "请先处理上方的授权请求",
+  };
+  const hint = selection && !task ? "正在载入任务…" : task?.automation ? "定时任务请在收件箱中管理" : hints[task?.status ?? ""];
+  const canSend = !hint && !busy && !!draft.trim();
+  return <div className="composer">
+    <div className="composer-inner">
+      <Review />
+      <Controls />
+      <div className="input-bar">
+        <textarea ref={input} id="message" rows={1} aria-label="消息" value={draft} maxLength={32000}
+          disabled={!!hint} placeholder={hint || (demo ? "开始新的对话…" : selection ? "补充说明或继续对话…" : "给 Kada 发消息，或描述想完成的任务…")}
+          onChange={event => setDraft(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              if (canSend) send();
+            }
+          }} />
+        <div className="input-tools">
+          <span>{!hint && "Ctrl + Enter 发送"}</span>
+          <button id="send" title="发送 (Ctrl + Enter)" aria-label="发送" onClick={send} disabled={!canSend}>
+            {busy === "send" ? <LoaderCircle className="spin" /> : <ArrowUp />}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>;
+}

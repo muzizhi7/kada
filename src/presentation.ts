@@ -55,7 +55,6 @@ export function usageText(status: TaskStatus): string {
     `非缓存输入：${budget.inputTokens}；缓存读取：${budget.cachedTokens}；缓存写入：${budget.cacheWriteTokens ?? 0}；输出：${budget.outputTokens}`,
     context ? `主 Agent 当前上下文：约 ${context.estimatedTokens}${context.contextWindow === null ? "" : ` / ${context.contextWindow}`} token（Pi 估算；不是累计用量）` : "主 Agent 当前上下文：暂无估算。",
     `累计压缩：${status.compactions} 次（主 Agent ${status.rootCompactions ?? status.compactions} 次；总数含子 Agent/评审会话）`,
-    ...(status.goal?.learning ? [`试用方法：提供${status.goal.learning.offers.length}个、读取${status.goal.learning.loaded.length}个${status.goal.learning.proposal ? "；已提出1个候选" : ""}。方法读取/提炼费用已含在本任务总额，未独立拆分。${status.goal.learning.notice ? ` ${status.goal.learning.notice}` : ""}`] : []),
     ...(status.goal?.skills ? [`Pi Skills：提供${status.goal.skills.pins.length}个、读取${status.goal.skills.loaded.length}个${status.goal.skills.proposal ? "；保存1个本地试用" : ""}。读取不等于实际应用；全部费用已含在本任务总额，无额外反思调用。${status.goal.skills.notice ?? ""}`] : []),
     ...(status.goal?.localSkillReads?.length ? [`外部 Skills：实际读取 ${status.goal.localSkillReads.length} 份清单版本（含准备阶段）；脚本资产仍使用原目录，读取不等于已执行或完整版本固定。费用已含任务总额。`] : []),
   ].join("\n");

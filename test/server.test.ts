@@ -1,13 +1,41 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { serve } from "../src/server.js";
 import { demoFixture, until } from "./helpers.js";
 import { hasTool, scriptedFixture } from "./helpers.js";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { createClient } from "../src/client.js";
+import { writeConsent } from "../src/memory-consent.js";
+
+test("owner scoped memory API stays authenticated and resolves the nearest project root", async () => {
+  const f = await demoFixture();
+  await writeFile(join(f.workspace, "AGENTS.md"), "发布之前应核查项目入口。");
+  await mkdir(join(f.workspace, ".git"));
+  const subdirectory = join(f.workspace, "src");
+  await mkdir(subdirectory);
+  const socket = createServer();
+  await new Promise<void>(resolve => socket.listen(0, "127.0.0.1", resolve));
+  const port = (socket.address() as { port: number }).port;
+  await new Promise<void>(resolve => socket.close(() => resolve()));
+  const settings = { ...f.config, port, discovery: true };
+  await writeConsent(f.directory, { decision: "allowed", selection: { guidance: true, memory: true } });
+  const server = await serve(settings, { models: f.models, discovery: { home: f.directory } });
+  const client = createClient(settings);
+  try {
+    assert.equal((await fetch(`http://127.0.0.1:${port}/v1/environment/memory`)).status, 401);
+    const inventory = await server.runtime.discovery.load();
+    const value = await server.runtime.discovery.memory.refresh(inventory, f.workspace);
+    const fact = value.facts.find(x => x.project === f.workspace)!;
+    const scoped: any = await client.request("/v1/environment/memory?workspace=" + encodeURIComponent(subdirectory));
+    assert.equal(scoped.project, f.workspace);
+    assert(scoped.facts.some((x: any) => x.id === fact.id));
+    assert(scoped.facts.every((x: any) => x.project === f.workspace));
+    await assert.rejects(client.request("/v1/environment/memory?workspace=" + encodeURIComponent(join(f.workspace, "missing"))), /existing project/i);
+  } finally { await server.close(); await f.close(); }
+});
 
 test("chat API returns a normal reply, rejects ambiguous flags and never creates a Goal", async () => {
   const f = await scriptedFixture(() => fauxAssistantMessage("可以直接聊天。"));
@@ -117,5 +145,46 @@ test("task API validates immutable checks and exposes independently verified sta
     assert.equal(listing[0]?.status, "completed");
     const detail = await (await fetch(`${base}/v1/tasks/${task.id}`, { headers })).json() as { goal: { verification: { result: { verdict: string } } } };
     assert.equal(detail.goal.verification.result.verdict, "pass");
+  } finally { await server.close(); await f.close(); }
+});
+
+test("web UI session uses one-time nonce to issue an HttpOnly SameSite=Strict cookie and blocks cross-site requests", async () => {
+  const f = await demoFixture();
+  const socket = createServer();
+  await new Promise<void>(resolve => socket.listen(0, "127.0.0.1", resolve));
+  const port = (socket.address() as { port: number }).port;
+  await new Promise<void>(resolve => socket.close(() => resolve()));
+  const server = await serve({ ...f.config, port }, { models: f.models });
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    assert.equal((await fetch(`${base}/v1/ui-session`, { method: "POST", body: "{}" })).status, 401);
+    const token = (await readFile(join(f.directory, "token"), "utf8")).trim();
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+    const sessionRes = await fetch(`${base}/v1/ui-session`, { method: "POST", headers, body: "{}" });
+    assert.equal(sessionRes.status, 200);
+    const { url } = await sessionRes.json() as { url: string };
+    assert(url.startsWith(`${base}/?s=`));
+
+    const exchange = await fetch(url, { redirect: "manual" });
+    assert.equal(exchange.status, 302);
+    const cookieHeader = exchange.headers.get("set-cookie") ?? "";
+    assert.match(cookieHeader, /^kada_ui=[a-f0-9]{32}\.[a-f0-9]{64}; HttpOnly; SameSite=Strict; Path=\/; Max-Age=2592000$/);
+    const cookie = cookieHeader.split(";")[0]!;
+
+    // Replaying the one-time nonce does not mint a second cookie.
+    const replay = await fetch(url, { redirect: "manual" });
+    assert.equal(replay.status, 302);
+    assert.equal(replay.headers.get("set-cookie"), null);
+
+    // Cookie unlocks same-origin /v1/ui-meta, but cross-site requests remain blocked.
+    const meta = await fetch(`${base}/v1/ui-meta`, { headers: { Cookie: cookie } });
+    assert.equal(meta.status, 200);
+    const metaJson = await meta.json() as { port: number; defaultWorkspace: string };
+    assert.equal(metaJson.port, port);
+    assert(metaJson.defaultWorkspace.endsWith("workspace"));
+
+    assert.equal((await fetch(`${base}/v1/ui-meta`, { headers: { Cookie: cookie, "Sec-Fetch-Site": "cross-site" } })).status, 403);
+    assert.equal((await fetch(`${base}/v1/ui-meta`, { headers: { Cookie: cookie, Origin: "https://evil.example" } })).status, 403);
+    assert.equal((await fetch(`${base}/ui/../token`)).status, 401);
   } finally { await server.close(); await f.close(); }
 });

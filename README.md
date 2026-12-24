@@ -26,6 +26,8 @@ Kada 会[发现支持的本地文本](docs/local-discovery.md)，包括 Codex、
 
 ## 先试记忆功能
 
+本地记忆库支持分层 `PROFILE.md` 与 Copy Pack 导出、托管标记块写回（`codex`/`claude`/`gemini`/`antigravity`，支持 `--undo` 撤销）、按预算渐进披露的本机 MCP、零模型增量夜间蒸馏（`memory dream` / 定时 `dream`），以及编辑/遗忘/审批一键撤销（`memory undo`）。
+
 只需 **Node.js 24.7+** 和 npm，管理记忆无需模型密钥。在本地可信目录运行以下命令。最后一条会读取支持的记忆文件，在本机保存快照并列出来源路径。
 
 ```sh
@@ -36,11 +38,14 @@ npm run build
 node dist/cli.js memory sources
 ```
 
-查看偏好，或预览可以带给新助手的通用记忆。
+查看偏好、导出 Copy Pack、托管写回其他 Agent、增量整理或一键撤销：
 
 ```sh
 node dist/cli.js memory list "回复"
-node dist/cli.js memory export
+node dist/cli.js memory export --pack --workspace "$PWD" --handoff
+node dist/cli.js memory sync claude --yes           # 仅写入托管标记块，可用 --undo --yes 撤销
+node dist/cli.js memory dream --yes                 # 零模型增量整理，删除只作待确认提案
+node dist/cli.js memory undo                        # 一键撤销最近一次编辑、遗忘或审批
 ```
 
 没有可共享的条目时，先检查来源、确认偏好或导入摘要。[连接第一个 Agent](docs/memory-bridge.md) · [登记目录与导入导出](docs/agent-memory-sources.md)
@@ -49,7 +54,7 @@ node dist/cli.js memory export
 
 ![Kada 的待机、工作和交付状态](docs/images/kada-states.png)
 
-Kada 通过 Pi 在终端或 macOS 桌面继续推进任务，把已有的偏好和项目约定用到实际交付中。
+Kada 通过 Pi 在终端、macOS 桌面或 Windows 原生客户端继续推进任务，把已有的偏好和项目约定用到实际交付中。
 
 - **确认一次，再推进任务**：自然语言整理要求，明确产物、授权范围、验收条件和预算。
 - **后台执行与接回**：退出聊天后已确认任务继续；支持暂停、恢复、取消和费用查看。电脑与服务需保持运行。
@@ -66,7 +71,7 @@ Kada 通过 Pi 在终端或 macOS 桌面继续推进任务，把已有的偏好�
 
 桌面设置会将密钥以明文保存在数据目录的 `desktop-model.json`（权限 `0600`），请避免同步该目录。若要跳过读取项目的 `.env`，运行 `npm run pet -- --no-env-file`。
 
-也可直接在 Kada 目录配置模型。终端入口无需 Swift，桌面伙伴需要 **macOS 13+** 和 Apple Swift 命令行工具。Linux 已配置 CI，Windows 尚未验证。模型费用由你的供应商收取。
+也可直接在 Kada 目录配置模型。终端入口无需 Swift，桌面伙伴需要 **macOS 13+** 和 Apple Swift 命令行工具。Linux 已配置 CI。Windows 本地试用版使用原生 WinForms 客户端和 Node.js 24.24.0，详见[Windows 构建](desktop/windows/README.md)。模型费用由你的供应商收取。
 
 ```sh
 # 首次使用时创建；已有 .env 时保留原文件
@@ -127,13 +132,12 @@ npm run demo
 ## 验证与贡献
 
 ```sh
-python3 -m pip install -r scripts/cases/requirements.txt # 办公案例开发依赖
 npm run check
 npm audit --audit-level=moderate
 npm run test:pet              # macOS 原生窗口联调，不调用线上模型
 ```
 
-最近本机产品回归 **128 项通过**；原生核心 **74 项核对**、中文输入连续性 **12 项**和定制流程 **6 项**通过。远端 CI 的实际结果以仓库 Actions 为准。带线上模型的脚本可能计费，参阅[贡献说明](CONTRIBUTING.md)。
+2026-12-19 本地试用增量的最新测试结果与范围见[能力验证](docs/verification-2026-12-19-alignment.md)。历史原生核心、中文输入和定制检查仅代表各自记录的构建。远端 CI 的实际结果以仓库 Actions 为准。带线上模型的脚本可能计费，参阅[贡献说明](CONTRIBUTING.md)。
 
 欢迎用自己的真实工作副本试用，反馈可用交付、人工纠正、费用，以及是否愿意再次使用。[提交问题](https://github.com/muzizhi7/kada/issues/new/choose) · [安全报告](SECURITY.md) · [支持](SUPPORT.md)
 

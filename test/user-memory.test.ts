@@ -297,7 +297,7 @@ test('large Codex memory keeps all useful excerpts and versioned redacted snapsh
     const original = '# 工作\n\n' + Array.from({ length: 240 }, (_, i) => `工作条目 ${i}：${'长期事实与上下文'.repeat(40)}。`).join('\n\n') + '\n\napi_key=SECRET_SNAPSHOT_SENTINEL\n';
     assert(Buffer.byteLength(original) > 65536);
     await f.put(sourcePath, original); await f.discovery.view();
-    let value = await f.read(); const source = value.sources.find(s => s.path.endsWith(sourcePath))!;
+    let value = await f.read(); const source = value.sources.find(s => s.path === join(f.home, sourcePath))!;
     assert(source); assert(value.facts.some(x => x.text.includes('工作条目 239')));
     assert.equal(source.sha256, createHash('sha256').update(original).digest('hex'));
     const oldSnapshot = source.snapshot!; const snapshot = await readFile(oldSnapshot, 'utf8');
@@ -308,7 +308,7 @@ test('large Codex memory keeps all useful excerpts and versioned redacted snapsh
     assert(value.facts.some(x => x.text.includes('工作条目 239') && x.state === 'stale'));
     assert((await readFile(oldSnapshot, 'utf8')).includes('工作条目 239'));
     assert.equal(await readFile(oldOriginal, 'utf8'), original, 'source updates do not overwrite the original version');
-    assert.notEqual(value.sources.find(s => s.path.endsWith(sourcePath))!.snapshot, oldSnapshot);
+    assert.notEqual(value.sources.find(s => s.path === join(f.home, sourcePath))!.snapshot, oldSnapshot);
     if (process.platform !== 'win32') for (const file of [oldSnapshot, oldOriginal]) assert.equal((await stat(file)).mode & 0o777, 0o600);
   } finally { await f.close(); }
 });
@@ -354,7 +354,7 @@ test('Claude topic files only match the corresponding encoded workspace and proj
     assert(matching.memory!.summary.includes('CLAUDE_ALPHA'));
     const other = await f.discovery.context(true, b, 'CLAUDE_ALPHA 构建');
     assert(!other.memory!.summary.includes('CLAUDE_ALPHA'));
-    const source = (await f.read()).sources.find(s => s.path.endsWith('/topic.md'))!;
+    const source = (await f.read()).sources.find(s => s.path === join(f.home, `.claude/projects/${encoded}/memory/topic.md`))!;
     const ext = f.discovery.memory.extension('task-1', f.home, () => f.discovery.load(), undefined, b);
     const api = { taskId: 'other-project', commit: async (fn: any) => fn({ doc: async () => ({ objective: '', userMessages: [] }) }) };
     await assert.rejects((ext.tools![0]!.execute as any)({ facts: [fact(source.id, 'CLAUDE_ALPHA 特定构建规则。', { scope: 'project', certainty: 'inferred' })] }, api, {}), /different project/);

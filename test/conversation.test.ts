@@ -48,13 +48,13 @@ test("ordinary five-turn conversation and dismissal return answers without creat
 
 test("ordinary chat survives restart and idle time, keeps context and deduplicates follow-ups", async () => {
   let requests = 0;
-  const f = await scriptedFixture(c => { requests++; return fauxAssistantMessage(users(c).join(" / ")); }, { maxDurationMs: 500 });
+  const f = await scriptedFixture(c => { requests++; return fauxAssistantMessage(users(c).join(" / ")); }, { maxDurationMs: 5000 });
   let reopened: LocalRuntime | undefined;
   try {
     const task = await f.runtime.create("记住 CODE_29", f.workspace, [], { chat: true });
     await until(() => f.runtime.status(task.id), s => s.status === "answered");
     await f.runtime.close();
-    await setTimeout(550);
+    await setTimeout(5050);
     reopened = new LocalRuntime(f.settings, { models: f.models });
     await reopened.recover();
     assert.equal(requests, 1);
