@@ -38,7 +38,7 @@ async function run(requested: string, fn: (session: Session) => unknown) {
     const grant = await access();
     if (requested === "life" && !grant.life) throw new Error();
     const effectiveProject = grant.project === "*" ? undefined : grant.project;
-    const value = await discovery.memory.refresh(await discovery.load(), effectiveProject);
+    const value = await discovery.memory.refresh(await discovery.load(true), effectiveProject);
     await access();
     const result = await fn({ value, grant });
     await access();
@@ -79,8 +79,8 @@ for (const mode of ["profile", "search", "context"] as const) {
       return {
         id: f.id, text, certainty: f.certainty, scope: f.scope, domain: f.domain,
         sources: args.detail === "brief"
-          ? f.evidence.slice(0, 2).map(e => ({ provider: value.sources.find(s => s.id === e.sourceId)?.provider ?? "user", observedAt: e.observedAt }))
-          : f.evidence.map(e => ({ provider: value.sources.find(s => s.id === e.sourceId)?.provider ?? "user", observedAt: e.observedAt })),
+          ? f.evidence.slice(0, 2).map(e => ({ provider: value.sources.find(s => s.id === e.sourceId)?.provider ?? "user", observedAt: e.observedAt, sha256: e.sha256 }))
+          : f.evidence.map(e => ({ provider: value.sources.find(s => s.id === e.sourceId)?.provider ?? "user", observedAt: e.observedAt, sha256: e.sha256 })),
       };
     });
     const matches: typeof projected = [];
@@ -103,8 +103,8 @@ for (const mode of ["profile", "search", "context"] as const) {
       matches.push(...projected);
     }
     const partial = budgetTrimmed || all.length > args.limit || value.notices.length > 0;
-    const stable = matches.map(m => [m.id, m.text, m.certainty, m.scope, m.domain, m.sources.map(s => s.provider)]);
-    const resultFingerprint = digest(JSON.stringify({ mode, domain: args.domain, detail: args.detail, stable, partial })).slice(0, 16);
+    const stable = matches.map(m => [m.id, m.text, m.certainty, m.scope, m.domain, m.sources.map(s => [s.provider, s.sha256])]);
+    const resultFingerprint = digest(JSON.stringify({ mode, domain: args.domain, detail: args.detail, stable, partial, facts: fingerprint(value.facts) })).slice(0, 16);
     if (args.ifNoneMatch && args.ifNoneMatch === resultFingerprint) {
       return { unchanged: true, fingerprint: resultFingerprint };
     }
