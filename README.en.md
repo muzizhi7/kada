@@ -1,128 +1,117 @@
+<div align="center">
+
 # Kada
 
-[![checks](https://github.com/muzizhi7/kada/actions/workflows/ci.yml/badge.svg)](https://github.com/muzizhi7/kada/actions/workflows/ci.yml)
+**Shared engineering memory, compiled project wikis, and live working context across your local AI coding agents.**
 
-**Switch agents without introducing yourself all over again.**
+<p align="center">
+  <a href="https://www.npmjs.com/package/@kada-ai/kada"><img src="https://img.shields.io/npm/v/@kada-ai/kada?style=flat-square&color=7040BF&label=npm" alt="npm @kada-ai/kada" /></a>
+  <a href="https://github.com/muzizhi7/kada/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/muzizhi7/kada/ci.yml?style=flat-square&label=checks" alt="CI checks" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-4E5261?style=flat-square" alt="License: MIT" /></a>
+  <a href="./README.md"><img src="https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-3B4050?style=flat-square" alt="Chinese README" /></a>
+</p>
 
-Kada keeps a shared memory for your AI agents on your computer. Bring your preferences, project conventions and selected task updates with you. Inspect where each memory came from, correct it and choose which agents can use it.
+Stop re-explaining project structure, engineering guardrails, and half-finished changes whenever you switch between **Codex, Claude Code, Cursor, Pi, or Antigravity**.  
+Kada compiles local sessions and repository activity into structured **per-repo wikis** and **live hot capsules**, ready to be injected on the next prompt.
 
-[中文](README.md) · [Supported agents](docs/agent-memory-sources.md) · [Connection guide](docs/memory-bridge.md) · [Privacy](docs/PRIVACY.md) · [MIT](LICENSE)
+[中文](./README.md) · [Why Kada?](#why-kada) · [Live Console](#live-console) · [Quick Start](#quick-start) · [Tool Matrix](#supported-tools--security-boundaries) · [Privacy](./docs/PRIVACY.md)
 
-> Use the 0.8.1 source on `main` for cross-agent memory. The [v0.8.0-alpha.1 preview](https://github.com/muzizhi7/kada/releases) predates these features. The detailed setup guides are in Chinese.
+</div>
 
-## What follows you to the next agent?
+---
 
-Say you fixed a bug in Codex and want another assistant to verify it.
+## Why Kada?
 
-| What the next agent needs | What you control |
-| --- | --- |
-| “Lead with the conclusion.” | Confirm a general preference that connected agents can use across projects. |
-| “Run these checks before committing.” | Bind the convention to this project. Connections for other projects cannot retrieve that project memory. |
-| “What is left to verify?” | Review and share a task summary with clients authorized for handoffs in this project. |
+- **Switch tools without starting from zero**: Fixed an auth issue in Codex and moving to Claude Code for tests? Live capsules carry your active branch, `git diff` symbols, and latest verified outcomes straight into the next session.
+- **Per-repo engineering wikis instead of bloated rules files**: Instead of overloading a global `AGENTS.md` or `CLAUDE.md`, Kada distills architecture modules, hotspot files, run commands, and pitfalls scoped cleanly per repository.
+- **Deterministic recall & reversible memory consolidation**: Combines Okapi BM25, 1-hop entity graphs, and `SKILL.md` intent routing with periodic consolidation (`memory dream`), secret redaction before disk writes, and one-step rollback (`memory undo`).
 
-Kada reads supported local files from tools such as Codex, Claude Code and WorkBuddy, along with rules from Antigravity. You can register a ZCode memory folder for a project or import a summary from Kimi, Doubao, Muse or Grok Bot. You choose what to bring back from cloud services. Kada does not sign in to those accounts or scrape chats.
+| Pain Point | Manual Copy / Static Rules | **With Kada** |
+| :--- | :--- | :--- |
+| **Cross-tool handoff** | Re-paste stack traces, branches, and modified paths | Hooks automatically inject recent hot context — just say *"continue from there"* |
+| **Repo conventions** | Global rules leak across unrelated repositories | **Per-project Wiki & hotspots** retrieved for the active workspace |
+| **Stale memory drift** | Old notes linger and pollute new sessions | Scheduled `memory dream` merges duplicates, supersedes conflicts, and supports `undo` |
 
-Local MCP clients can request relevant context for their authorized project. You review proposed changes. For other assistants, preview and copy a text export. Revoking a connection cannot recall copies already shared.
+---
 
-The local trial also provides versioned project knowledge, selected-input consolidation, durable waits, recurring rules, grouped notifications and single-writer project snapshots. Collection starts disabled. These mechanisms have local tests, while live model effectiveness and cost remain unverified.
+## Live Console
 
-## Try memory first
+Run code as usual while Kada updates in the background; open the local Web Hub anytime to inspect per-repo wikis, recent commits, executable commands, and live hook injections.
 
-You need **Node.js 24.7+** and npm. Memory management requires no model key. Run these commands in a trusted local folder. The last command reads supported files, saves local snapshots and lists source paths.
+![Kada Local Web Hub console showing per-project wiki, hot context, architecture modules, and commands](./assets/readme/showcase.png)
 
-```sh
-git clone https://github.com/muzizhi7/kada.git
-cd kada
-npm ci --ignore-scripts
-npm run build
-node dist/cli.js memory sources
+---
+
+## Quick Start
+
+Requires **Node.js `>= 24.7.0`**. Start the local Web Hub (`127.0.0.1`) directly via `npx` or install globally:
+
+```bash
+# Run directly with npx
+npx @kada-ai/kada ui
+
+# Or install globally and use the `kada` CLI anywhere
+npm install -g @kada-ai/kada
+kada ui
 ```
 
-Find a preference and preview the general context available to share.
-
-```sh
-node dist/cli.js memory list "reply"
-node dist/cli.js memory export
-```
-
-If there is nothing to export, check your sources, confirm a preference or import a summary. [Connect an agent](docs/memory-bridge.md) · [Register folders and transfer summaries](docs/agent-memory-sources.md)
-
-## Continue a task with Kada
-
-![Kada idle, working and delivering results](docs/images/kada-states.png)
-
-Kada can also use your preferences and project context to run and verify tasks through Pi in the terminal or the macOS companion.
-
-- Natural-language task preparation and one explicit confirmation.
-- Background execution, pause/resume/cancel, budget tracking and reconnecting.
-- File/version-bound command evidence and bounded repair after concrete failures.
-- Native Pi Skills and optional discovery of existing local Agent/Skill/plugin metadata; discovered plugins are not automatically executed.
-- A native macOS pixel companion with attachments, budget confirmation, customizable appearance and deliverable opening.
-- Native handoff UI (main branch): ordinary chat, inline source-bound memory, revised task briefs and quiet delivery in a collapsed status strip. [Implementation and verification](docs/verification-2026-11-03-handoff.md)
-
-Pi **1.4.0** provides model access, the agent loop, tools, sessions, compaction, persistence, recovery and child sessions. Kada adds task-specific goal continuity, budget boundaries, delivery checks and local clients.
-
-### Start the task assistant
-
-On macOS, run `npm run pet` and opt in to browse, search and export local excerpts without a model. Choosing “开始了解我” sends all eligible memories and rules, including personal and project material, to the configured model in batches. If needed, connect a model on the same screen to start. Charges may apply. Kada saves progress and results locally and reuses unchanged batches with the same model. You can skip onboarding. Desktop keys are saved in plaintext in the data directory as `desktop-model.json` (0600). Keep this directory out of sync services. Use `npm run pet -- --no-env-file` to skip loading the project’s `.env`.
-
-You can also configure your model in the Kada directory. The optional desktop client requires **macOS 13+** and Apple Swift command-line tools. Linux has a CI job. A local Windows trial now includes a native WinForms companion. See [Windows build instructions](desktop/windows/README.md) and [verification scope](docs/verification-2026-12-19-alignment.md). Your model provider may charge for usage.
-
-```sh
-cp -n .env.example .env
-npm run harness -- models deepseek
-```
-
-Edit `.env` with a provider, model ID and its key. Example:
-
-```dotenv
-MODEL_PROVIDER=deepseek
-MODEL_ID=deepseek-flash
-DEEPSEEK_API_KEY=replace_with_your_own_key
-```
-
-```sh
-npm run chat
-# Optional macOS client:
-npm run pet
-```
-
-On the main branch: terminal and desktop sessions start as ordinary Pi conversations. Questions, memory discussions and closing remarks return direct answers without a Goal. Substantive work can propose a task brief in the same session; execution still requires confirmation. Restart the daemon and desktop client, then start a new conversation. Existing tasks keep their original behavior.
-
-Try a task on a work copy: “Organize incoming files into a handover folder and manifest. Preserve originals, hidden files and empty files. Propose checks for omissions, collisions and failures before starting. Maximum total model cost: USD0.25.”
-
-Review the proposed scope and budget, then confirm with `/confirm`. Use `/tasks`, `/attach`, `/status`, `/pause`, `/resume`, `/cancel` and `/quit`. Resume explicitly grants another task budget. The service and computer must stay running for background execution.
-
-For a model-free mechanism demo, run `npm run demo`. It uses a scripted model with real Pi/file/process/SQLite behavior; it is not evidence of real-model task quality.
+Once open, switch to **Connections (连接)** to toggle Hooks, `stdio MCP`, and rule-file sync per tool. Existing user config files are preserved, and any managed block can be cleanly reverted.
 
 <details>
-<summary>Native desktop preview (scripted test data)</summary>
+<summary>CLI commands, source setup, and optional Pi 1.4.0 execution</summary>
 
-<img src="docs/images/kada-desktop.png" width="410" alt="Kada native desktop window" />
+```bash
+# Read-only environment discovery and memory inspection
+kada discover
+kada memory list
+
+# Sync tool rules, run memory consolidation, or undo recent changes
+kada memory sync codex --yes
+kada memory dream --yes
+kada memory undo
+
+# Daemon-only mode or scripted offline demo
+kada serve
+kada demo
+
+# Optional: interactive Pi 1.4.0 task execution (requires model API key in .env)
+kada chat
+kada run "task description" --workspace /path/to/repo --yes
+
+# From source (also enables the 3D desktop companion via `npm run pet`)
+git clone https://github.com/muzizhi7/kada.git
+cd kada && npm ci && npm run harness -- ui
+```
 
 </details>
 
-## Boundaries
+---
 
-- Local execution uses cloud models. Read material may be sent to your configured provider. See [privacy and data flow](docs/PRIVACY.md).
-- Shell tools run with your OS-user permissions: **there is no OS sandbox**. A workspace path is not a security boundary.
-- Passing checks only establishes the facts covered by those checks, not complete semantic correctness.
-- Costs are estimates; requests already in flight can exceed a configured limit.
-- Automatic learning is off by default. Real computer-use is off by default. The desktop companion is a client, not a computer-use driver.
-- Hour-scale reliability and repeatable quality/cost gains over Pi remain unproven. See [recorded experiments](docs/experiments/2026-11-01-office-code-results.md).
+## Supported Tools & Security Boundaries
 
-## Development
+| Tool | Auto-Inject Hook | `stdio MCP` | Lossless Rule Sync |
+| :--- | :---: | :---: | :---: |
+| **Claude Code** | `settings.json` | `.claude.json` | `CLAUDE.md` |
+| **Codex** | `hooks.json` | `config.toml` | `AGENTS.md` |
+| **Antigravity** | — | `mcp_config.json` | `AGENTS.md` |
+| **Cursor** | — | `mcp.json` | `kada-profile.mdc` |
+| **Gemini CLI** | — | `settings.json` | `GEMINI.md` |
+| **Qwen Code / Qoder** | — | `settings.json` | `QWEN.md` / `AGENTS.md` |
+| **Pi / Copilot / OpenCode** | — | Supported protocols | `AGENTS.md` / `copilot-instructions.md` |
 
-```sh
-npm run check
-npm audit --audit-level=moderate
-npm run test:pet # macOS interactive smoke, no cloud-model requests
-```
+- **Strict localhost & read-only discovery**: The daemon binds exclusively to `127.0.0.1`, guarded by a local random `token` (`~/.kada/token` or `HARNESS_DATA_DIR/token`). Environment discovery never executes third-party plugin hooks, and API keys/tokens are redacted before persistence ([Privacy Details](./docs/PRIVACY.md)).
+- **Controllable Pi 1.4.0 execution layer**: Optional autonomous tasks run on [Pi 1.4.0](https://github.com/earendil-works/pi); unconfirmed runs prepare a brief first unless `--yes` is explicitly supplied, with cost caps, pause/resume, and artifact checks.
 
-Local verification: 128 product tests; 74 native-core checks, 12 input-continuity checks and 6 customization checks. Consult Actions for the actual remote CI results. Paid model scripts require separate care and explicit execution; see [contributing](CONTRIBUTING.md).
+---
 
-[Usage (中文)](docs/USAGE.md) · [Desktop (中文)](docs/desktop-pet.md) · [Tryout (中文)](docs/TRYOUT.md) · [Changelog](CHANGELOG.md) · [Support](SUPPORT.md) · [Security](SECURITY.md)
+## Documentation & License
 
-## License
+| Document | Topic |
+| :--- | :--- |
+| [Usage Guide (中文)](./docs/USAGE.md) | Web Hub panels, CLI options, hooks, and sync workflows |
+| [Memory Bridge Architecture (中文)](./docs/memory-bridge.md) | Hot capsules, compiled wiki, BM25 entity graph, and consolidation |
+| [Privacy & Data Flow](./docs/PRIVACY.md) | Redaction policy, read-only discovery, and token auth |
+| [Desktop Companion (中文)](./docs/desktop-pet.md) · [Windows Build](./desktop/windows/README.md) · [Architecture Spec](./SPEC.md) | 3D companion UI, desktop packaging, and state machine spec |
+| [Contributing](./CONTRIBUTING.md) · [Security](./SECURITY.md) · [Third-Party Notices](./THIRD_PARTY_NOTICES.md) | Development checks, vulnerability reporting, and notices |
 
-[MIT](LICENSE) for Kada's own source and repository-owned character assets. Dependencies, services and external experiment inputs retain their own terms; see [third-party notices](THIRD_PARTY_NOTICES.md). Built on [Pi](https://github.com/earendil-works/pi); this is an independent community project.
+Open-source under the [MIT License](./LICENSE) for Kada's source code and `docs/brand` / `assets/readme` brand assets. Built on [Pi](https://github.com/earendil-works/pi).

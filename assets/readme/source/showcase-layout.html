@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Kada Desktop App Showcase</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1200px;
+    height: 750px;
+    overflow: hidden;
+    background: transparent;
+    font-family: "Inter", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .canvas {
+    width: 1200px;
+    height: 750px;
+    background:
+      radial-gradient(640px 420px at 15% 15%, rgba(220, 204, 241, 0.45) 0%, transparent 72%),
+      radial-gradient(520px 360px at 88% 88%, rgba(185, 247, 205, 0.30) 0%, transparent 72%),
+      #F5F3FA;
+    border: 1px solid #E2DDF0;
+    border-radius: 20px;
+    padding: 26px 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .app-frame {
+    width: 100%;
+    height: 100%;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #FFFFFF;
+    border: 1px solid #DCD6EC;
+    box-shadow:
+      0 26px 56px rgba(34, 37, 45, 0.11),
+      0 4px 14px rgba(112, 64, 191, 0.08);
+    display: flex;
+    flex-direction: column;
+  }
+  .mac-bar {
+    height: 32px;
+    padding: 0 14px;
+    background: #F9F8FC;
+    border-bottom: 1px solid #ECE8F6;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .dots { display: flex; gap: 6.5px; }
+  .dots i { width: 9.5px; height: 9.5px; border-radius: 50%; display: block; }
+  .dots i:nth-child(1) { background: #F4837D; }
+  .dots i:nth-child(2) { background: #F5C361; }
+  .dots i:nth-child(3) { background: #64CD7B; }
+  .bar-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #555966;
+    letter-spacing: 0.02em;
+  }
+  .bar-spacer { width: 42px; }
+  .screen {
+    flex: 1;
+    overflow: hidden;
+    background: #FFFFFF;
+  }
+  .screen img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="app-frame">
+      <header class="mac-bar">
+        <div class="dots"><i></i><i></i><i></i></div>
+        <span class="bar-title">Kada · Local Memory &amp; Project Wiki Hub</span>
+        <span class="bar-spacer"></span>
+      </header>
+      <div class="screen">
+        <img src="./raw/ui-full-projects.png" alt="Kada Web Hub full application window" />
+      </div>
+    </div>
+  </div>
+</body>
+</html>

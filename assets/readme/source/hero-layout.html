@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Kada Hero Banner</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1200px;
+    height: 420px;
+    overflow: hidden;
+    background: #F8F7FC;
+    font-family: "Inter", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    color: #22252D;
+    -webkit-font-smoothing: antialiased;
+  }
+  .canvas {
+    position: relative;
+    width: 1200px;
+    height: 420px;
+    background:
+      radial-gradient(620px 360px at 84% 48%, rgba(220, 204, 241, 0.58) 0%, rgba(220, 204, 241, 0) 72%),
+      radial-gradient(420px 280px at 14% 92%, rgba(185, 247, 205, 0.34) 0%, rgba(185, 247, 205, 0) 72%),
+      linear-gradient(135deg, #FBFAFE 0%, #F4F1FA 62%, #EFEBF8 100%);
+    border: 1px solid #E2E0EC;
+    border-radius: 20px;
+    padding: 46px 56px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 32px;
+  }
+  .grid-lines {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(112, 64, 191, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(112, 64, 191, 0.045) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.85) 10%, rgba(0, 0, 0, 0.12) 85%);
+    pointer-events: none;
+  }
+  .left {
+    position: relative;
+    z-index: 2;
+    max-width: 675px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    align-self: flex-start;
+    padding: 6px 13px;
+    border-radius: 999px;
+    background: #FFFFFF;
+    border: 1px solid #E2E0EC;
+    box-shadow: 0 2px 8px rgba(34, 37, 45, 0.04);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #53299A;
+  }
+  .mint-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #2EB86A;
+    box-shadow: 0 0 0 4px rgba(185, 247, 205, 0.9);
+  }
+  .title-row {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    font-size: 56px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+    color: #1D1F27;
+  }
+  .headline-zh {
+    font-size: 27px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: #22252D;
+  }
+  .headline-zh span {
+    color: #7040BF;
+  }
+  .subtitle {
+    font-size: 16.5px;
+    line-height: 1.65;
+    color: #4E5261;
+    max-width: 635px;
+  }
+  .chips {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 6px;
+    flex-wrap: wrap;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid #DDD8EB;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #2B2E38;
+  }
+  .chip-tag {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: #7040BF;
+  }
+  .chip-tag.mint {
+    background: #2EB86A;
+  }
+  .right {
+    position: relative;
+    z-index: 2;
+    width: 390px;
+    height: 330px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .halo {
+    position: absolute;
+    width: 280px;
+    height: 280px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,255,255,0.95) 0%, rgba(220,204,241,0.52) 56%, rgba(220,204,241,0) 74%);
+    border: 1px dashed rgba(112, 64, 191, 0.22);
+  }
+  .pet {
+    position: relative;
+    width: 244px;
+    height: 244px;
+    object-fit: contain;
+    filter: drop-shadow(0 18px 28px rgba(83, 41, 154, 0.16));
+  }
+  .badge-float {
+    position: absolute;
+    padding: 7px 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.96);
+    border: 1px solid #E2E0EC;
+    box-shadow: 0 8px 20px rgba(34, 37, 45, 0.07);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #22252D;
+    white-space: nowrap;
+  }
+  .badge-float b {
+    color: #7040BF;
+    font-weight: 700;
+  }
+  .b1 { top: 18px; left: 4px; }
+  .b2 { top: 54px; right: -4px; }
+  .b3 {
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    border-color: #BAE8CA;
+    background: #F4FDF7;
+    color: #1B5E38;
+  }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="grid-lines"></div>
+    <section class="left">
+      <div class="eyebrow">
+        <span class="mint-dot"></span>
+        CROSS-TOOL AI WORKSPACE MEMORY HUB
+      </div>
+      <div class="title-row">
+        <h1 class="brand">Kada</h1>
+        <p class="headline-zh">让每个 AI 工具，<span>一开场就懂你和项目</span></p>
+      </div>
+      <p class="subtitle">
+        不再把项目背景、工程规范和刚改到一半的代码在工具之间复制来复制去。Kada 自动把日常对话与 Git
+        动态整理成单仓工程 Wiki 与实时「热现场」，切到任何工具说一句「接着做」就能续写。
+      </p>
+      <div class="chips">
+        <span class="chip"><i class="chip-tag"></i>单仓工程 Wiki 自动长出来</span>
+        <span class="chip"><i class="chip-tag mint"></i>切工具「接着做」无缝续写</span>
+        <span class="chip"><i class="chip-tag"></i>个人手癖越用越默契</span>
+      </div>
+    </section>
+
+    <section class="right" aria-hidden="true">
+      <div class="halo"></div>
+      <img class="pet" src="../../../site/assets/kada-cube-3d.png" alt="" />
+      <div class="badge-float b1"><b>30s</b> 自动追踪热现场</div>
+      <div class="badge-float b2"><b>Wiki</b> + BM25 精准召回</div>
+      <div class="badge-float b3">打通 Codex · Claude · Cursor · Pi · Antigravity</div>
+    </section>
+  </div>
+</body>
+</html>

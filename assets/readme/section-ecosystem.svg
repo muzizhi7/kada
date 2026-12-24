@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 104" width="1200" height="104" role="img" aria-labelledby="se-title se-desc">
+  <title id="se-title">02 · 已支持的 AI 工具、安全边界与任务执行</title>
+  <desc id="se-desc">章节标题：支持 10 个主流本地 AI 编程工具的 Hooks、MCP 与规则同步矩阵，以及数据隐私与权限边界。</desc>
+  <rect width="1200" height="104" rx="16" fill="#F8F7FC" stroke="#E4DFF0" stroke-width="1.5"/>
+  <rect x="26" y="28" width="22" height="22" rx="4" fill="#149B68"/>
+  <rect x="40" y="42" width="22" height="22" rx="4" fill="#9AE7C9"/>
+  <text x="82" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="34" font-weight="700" fill="#161824">02 · 工具接入矩阵与安全边界</text>
+  <text x="82" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" fill="#5B5F74">通过 Hook 自动注入、stdio MCP 检索与无损规则同步打通 10 大本地 AI 工具</text>
+</svg>
