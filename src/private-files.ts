@@ -27,7 +27,9 @@ export async function privateDirectory(path: string): Promise<void> {
     // Static script with an environment argument. No user data is interpolated into shell code.
     // Windows PowerShell's .NET API also works when PSModulePath came from PowerShell 7.
     const script = `$ErrorActionPreference='Stop'; $p=$env:KADA_PRIVATE_DIRECTORY; $user=[System.Security.Principal.WindowsIdentity]::GetCurrent().User; $acl=[System.Security.AccessControl.DirectorySecurity]::new(); $acl.SetOwner($user); $acl.SetAccessRuleProtection($true,$false); foreach($sid in @($user,[System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'),[System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))){$rule=[System.Security.AccessControl.FileSystemAccessRule]::new($sid,[System.Security.AccessControl.FileSystemRights]::FullControl,[System.Security.AccessControl.InheritanceFlags]3,[System.Security.AccessControl.PropagationFlags]0,[System.Security.AccessControl.AccessControlType]0); $acl.AddAccessRule($rule)}; [System.IO.Directory]::SetAccessControl($p,$acl)`;
-    await promisify(execFile)(join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", script], {
+    const rawSystemRoot = process.env.SystemRoot ?? "";
+    const systemRoot = /^[A-Za-z]:\\Windows$/i.test(rawSystemRoot) ? rawSystemRoot : "C:\\Windows";
+    await promisify(execFile)(join(systemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", script], {
       windowsHide: true, timeout: 15000, env: { ...process.env, KADA_PRIVATE_DIRECTORY: path },
     });
     return lstat(path);

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DeepIndexStore, type DeepIndexData } from "./deep-index.js";
-import { formatHotCapsuleForHook, HotCapsuleStore, matchHotCapsule, type HotCapsule } from "./hot-context.js";
+import { formatHotCapsuleForHook, HotCapsuleStore, matchHotCapsule, normalizePathKey, type HotCapsule } from "./hot-context.js";
 import { ContinuityStore, type ContinuityEntry } from "./memory-continuity.js";
 import { buildProfilePack } from "./memory-export.js";
 import { detectPlaybookTopics, formatPlaybookMarkdown, PlaybookStore, type PlaybookItem } from "./memory-playbooks.js";
@@ -23,7 +23,7 @@ export type HookInput = {
 
 export type HookOutput = {
   hookSpecificOutput?: {
-    hookEventName: "SessionStart" | "UserPromptSubmit";
+    hookEventName: "SessionStart" | "UserPromptSubmit" | "BeforeAgent";
     additionalContext: string;
   };
 };
@@ -45,8 +45,8 @@ const TRIVIAL_PROMPT = /^(?:ok|yes|no|1|2|好的|可以|是的|shi的|嗯|嗯嗯
 
 function matchRepoAnatomy(repos: RepoAnatomy[] | undefined, cwd?: string, query?: string): RepoAnatomy | undefined {
   if (!repos?.length) return undefined;
-  const cwdNorm = cwd?.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
-  const cwdLabel = cwdNorm?.split("\\").filter(Boolean).at(-1);
+  const cwdNorm = cwd ? normalizePathKey(cwd) : undefined;
+  const cwdLabel = cwdNorm?.split("/").filter(Boolean).at(-1)?.toLowerCase();
   const qLower = (query ?? "").toLowerCase();
   if (qLower.length >= 3) {
     const byQuery = repos.find(r => r.project.length >= 3 && qLower.includes(r.project.toLowerCase()));
@@ -54,7 +54,7 @@ function matchRepoAnatomy(repos: RepoAnatomy[] | undefined, cwd?: string, query?
   }
   if (cwdNorm) {
     return repos.find(r =>
-      r.path.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase() === cwdNorm
+      normalizePathKey(r.path) === cwdNorm
       || (cwdLabel && r.project.toLowerCase() === cwdLabel),
     );
   }
@@ -234,10 +234,14 @@ export function buildHookInjection(
     }
     let out = sections.join("\n");
     if (Buffer.byteLength(out, "utf8") > 2800) out = out.slice(0, 1200) + "…";
+    const promptEventName: "UserPromptSubmit" | "BeforeAgent" =
+      input.hook_event_name === "BeforeAgent" || input.source_agent?.toLowerCase() === "gemini"
+        ? "BeforeAgent"
+        : "UserPromptSubmit";
     return {
       output: {
         hookSpecificOutput: {
-          hookEventName: "UserPromptSubmit",
+          hookEventName: promptEventName,
           additionalContext: out,
         },
       },
@@ -351,12 +355,13 @@ async function readStdin(timeoutMs = 400): Promise<string> {
 
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (invokedDirectly) {
-  const [, , mode = "", dataDir = ""] = process.argv;
+  const [, , mode = "", dataDir = "", agentHint = ""] = process.argv;
   let input: HookInput = {};
   try {
     const raw = (await readStdin()).trim();
     if (raw) input = JSON.parse(raw) as HookInput;
   } catch { /* ignore malformed stdin */ }
+  if (agentHint && !input.source_agent) input.source_agent = agentHint;
   const result = await runHookCommand(mode, dataDir, input).catch(() => ({}));
   process.stdout.write(JSON.stringify(result) + "\n");
 }

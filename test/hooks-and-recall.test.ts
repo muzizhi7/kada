@@ -13,6 +13,10 @@ import { hybridRecall } from "../src/memory-recall.js";
 import { MemoryWikiStore } from "../src/memory-wiki.js";
 import { runHookCommand } from "../src/memory-hook.js";
 import { inspectHooks, installHooks, uninstallHooks } from "../src/hook-installer.js";
+import { matchHotCapsule } from "../src/hot-context.js";
+import { installMcpMount, uninstallMcpMount } from "../src/mcp-installer.js";
+import { connect } from "../src/memory-access.js";
+import { loadConfig } from "../src/config.js";
 import { formatProjectDeepBriefing, RepoAnatomyStore } from "../src/repo-anatomy.js";
 import { harvestLocalSessions } from "../src/session-harvester.js";
 
@@ -433,6 +437,75 @@ test("RepoAnatomy + verified session commands + experiment ledger + Hook dedupli
     assert.match(promptCtx, /跨工具热现场 · microgrid-lab/);
     const occurrences = promptCtx.split("3-6天滞后特征").length - 1;
     assert.equal(occurrences, 1, "finding already in Hot Capsule should not be duplicated in Wiki section");
+  } finally {
+    await f.close();
+  }
+});
+
+test("PR review hardening: wildcard MCP read-only, corrupt uninstall, POSIX matchHotCapsule, Gemini BeforeAgent, computer deprecation", async () => {
+  const f = await fixture();
+  try {
+    // 1. Wildcard "*" MCP grant MUST reject write: true or life: true
+    const cfgPath = await f.put("harness.config.json", JSON.stringify({ dataDir: f.data, discovery: true, computer: { command: "echo", tools: ["a"] } }));
+    await assert.rejects(
+      () => connect(f.data, "bad-agent", "*", cfgPath, { write: true, life: false, handoff: false }, f.root),
+      /只读/,
+    );
+    await assert.rejects(
+      () => connect(f.data, "bad-life", "*", cfgPath, { write: false, life: true, handoff: false }, f.root),
+      /只读/,
+    );
+
+    // 2. Global MCP mount defaults to read-only and corrupt JSON uninstall never crashes
+    await installMcpMount({ target: "claude", home: f.root, dataDir: f.data, configPath: cfgPath });
+    await f.put(".claude.json", "{ corrupted json");
+    const removed = await uninstallMcpMount({ target: "claude", home: f.root, dataDir: f.data });
+    assert.equal(removed.mounted, false);
+
+    // 3. Cross-platform matchHotCapsule works on macOS/Linux POSIX paths
+    const posixCapsule = {
+      id: "0123456789abcdef",
+      project: "my-service",
+      projectPath: "/Users/alice/dev/my-service",
+      lastAgent: "Claude Code",
+      updatedAt: Date.now(),
+      dirtyCount: 1,
+      dirtyFiles: ["M src/app.ts"],
+      editedSymbols: [],
+      recentCommits: [],
+      recentRequests: [],
+      recentFixes: [],
+      verifiedFindings: [],
+    };
+    const matchedPosix = matchHotCapsule([posixCapsule], "/Users/alice/dev/my-service/");
+    assert.equal(matchedPosix?.project, "my-service");
+
+    // 4. Gemini CLI registers BeforeAgent and returns hookEventName === "BeforeAgent"
+    await installHooks({ target: "gemini", home: f.root, dataDir: f.data });
+    const geminiSettings = JSON.parse(await readFile(join(f.root, ".gemini", "settings.json"), "utf8"));
+    assert(Array.isArray(geminiSettings.hooks?.BeforeAgent), "Gemini CLI must register BeforeAgent");
+    assert.equal(geminiSettings.hooks?.UserPromptSubmit, undefined, "Gemini CLI must not register UserPromptSubmit");
+    await f.local.memory.refresh(await f.local.load());
+    const geminiOut = await runHookCommand("prompt", f.data, {
+      cwd: "/Users/alice/dev/my-service",
+      prompt: "接着刚才做",
+      source_agent: "gemini",
+      hook_event_name: "BeforeAgent",
+    }, { skipDaemon: true });
+    if (geminiOut.hookSpecificOutput) {
+      assert.equal(geminiOut.hookSpecificOutput.hookEventName, "BeforeAgent");
+    }
+
+    // 5. loadConfig warns explicitly when legacy `computer` field is present
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.map(String).join(" "));
+    try {
+      await loadConfig(cfgPath);
+    } finally {
+      console.warn = origWarn;
+    }
+    assert(warnings.some(w => w.includes("Deprecated config key `computer`")), "loadConfig must emit deprecation warning for computer");
   } finally {
     await f.close();
   }

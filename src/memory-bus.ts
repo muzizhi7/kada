@@ -78,7 +78,7 @@ const feedSchema = z.strictObject({
   watchedAgents: z.array(z.string().max(40)).max(12),
   events: z.array(eventSchema).max(60),
   receipts: z.array(receiptSchema).max(40).default([]),
-  seenHashes: z.array(z.string().max(32)).max(600),
+  seenHashes: z.array(z.string().max(32)).max(5000),
 });
 
 const PROVIDER_LABELS: Record<HarvestedSession["provider"], string> = {
@@ -122,7 +122,7 @@ export class LiveMemoryBus {
   readonly file: string;
   readonly capsules: HotCapsuleStore;
   private timer?: ReturnType<typeof setInterval>;
-  private scanning = false;
+  private inFlight?: Promise<{ captured: number; capsules: HotCapsule[]; data: LiveFeedData }>;
 
   constructor(
     readonly dataDir: string,
@@ -180,154 +180,163 @@ export class LiveMemoryBus {
     home: string,
     options: { now?: number; autoSaveToWiki?: boolean; lookbackMs?: number } = {},
   ): Promise<{ captured: number; capsules: HotCapsule[]; data: LiveFeedData }> {
-    if (this.scanning) {
-      const [data, cap] = await Promise.all([this.read(), this.capsules.read()]);
-      return { captured: 0, capsules: cap.capsules, data };
-    }
-    this.scanning = true;
+    if (this.inFlight) return this.inFlight;
+    const task = this.runScanOnce(home, options);
+    this.inFlight = task;
     try {
-      const now = options.now ?? Date.now();
-      const lookbackMs = options.lookbackMs ?? 30 * 86_400_000;
-      const autoSave = options.autoSaveToWiki !== false;
-      const current = await this.read();
-      const seen = new Set(current.seenHashes);
-      const harvested = await harvestLocalSessions(home, { maxSessions: 32, now });
-
-      // 1. Refresh real-time Cross-Agent Hot Capsules (git dirty files + active session handoff)
-      const capsuleData = await this.capsules.refreshFromSessions(harvested.sessions, { now, maxCapsules: 6 });
-
-      const newEvents: LiveMemoryEvent[] = [];
-      const perProjectCount = new Map<string, number>();
-      const pushEvent = (ev: LiveMemoryEvent) => {
-        const pk = ev.project.toLowerCase();
-        const cnt = perProjectCount.get(pk) ?? 0;
-        if (cnt >= 5 || newEvents.length >= 24) return false;
-        perProjectCount.set(pk, cnt + 1);
-        newEvents.push(ev);
-        return true;
-      };
-
-      for (const session of harvested.sessions) {
-        if (now - session.updatedAt > lookbackMs) continue;
-        if (/^[a-f0-9]{8,}$/i.test(session.projectLabel) || /^[a-z0-9]{12,}$/i.test(session.projectLabel)) continue;
-        const sourceAgent = PROVIDER_LABELS[session.provider] ?? session.provider;
-
-        // 2a. Harvest concrete Error -> Fix trajectories
-        for (const ef of session.errorFixes ?? []) {
-          const text = redact(`报错：${ef.symptom} → 修法：${ef.fix}`).replace(/\s+/g, " ").trim().slice(0, 400);
-          if (text.length < 24 || text.includes("[凭据内容已省略]")) continue;
-          const h = hashTurn(session.projectLabel, `ef|${ef.symptom}`);
-          if (seen.has(h)) continue;
-          seen.add(h);
-          const shortSymptom = ef.symptom.length > 30 ? ef.symptom.slice(0, 29) + "…" : ef.symptom;
-          pushEvent({
-            id: h,
-            at: session.updatedAt || now,
-            sourceAgent,
-            project: session.projectLabel,
-            ...(session.project ? { projectPath: session.project } : {}),
-            kind: "error_fix",
-            title: `排障：${shortSymptom}`,
-            text,
-            entities: extractEntities(text, session.projectLabel),
-            autoSaved: autoSave,
-            status: "active",
-          });
-        }
-
-        // 2b. Harvest verified experimental / debugging findings & ruled-out approaches
-        for (const finding of session.findings ?? []) {
-          const text = redact(finding).replace(/\s+/g, " ").trim().slice(0, 360);
-          if (text.length < 20 || text.includes("[凭据内容已省略]") || ONE_OFF_CHATTER_RE.test(text)) continue;
-          const h = hashTurn(session.projectLabel, `find|${text}`);
-          if (seen.has(h)) continue;
-          seen.add(h);
-          const firstClause = text.split(/[。！？!?\n；;]/)[0]?.trim() || text;
-          const title = `结论：${firstClause.length > 26 ? firstClause.slice(0, 25) + "…" : firstClause}`;
-          pushEvent({
-            id: h,
-            at: session.updatedAt || now,
-            sourceAgent,
-            project: session.projectLabel,
-            ...(session.project ? { projectPath: session.project } : {}),
-            kind: "finding",
-            title,
-            text,
-            entities: extractEntities(text, session.projectLabel),
-            autoSaved: autoSave,
-            status: "active",
-          });
-        }
-
-        // 2c. Harvest reusable user engineering corrections & red lines (strict noise filter)
-        for (const rawTurn of session.userTurns) {
-          const text = redact(rawTurn).replace(/\s+/g, " ").trim();
-          if (text.length < 12 || text.length > 260 || text.includes("[凭据内容已省略]")) continue;
-          if (NOISE_TURN_RE.test(text) || ONE_OFF_CHATTER_RE.test(text)) continue;
-          if (!CORRECTION_RE.test(text) || !TECHNICAL_ANCHOR_RE.test(text)) continue;
-
-          const h = hashTurn(session.projectLabel, text);
-          if (seen.has(h)) continue;
-          seen.add(h);
-
-          const { kind, title } = classifyTurn(text);
-          const entities = extractEntities(text, session.projectLabel);
-          pushEvent({
-            id: h,
-            at: session.updatedAt || now,
-            sourceAgent,
-            project: session.projectLabel,
-            ...(session.project ? { projectPath: session.project } : {}),
-            kind,
-            title,
-            text,
-            entities,
-            autoSaved: autoSave,
-            status: "active",
-          });
-        }
-        if (newEvents.length >= 24) break;
-      }
-
-      if (newEvents.length && autoSave) {
-        await this.wiki.upsertAtoms(
-          newEvents.map(ev => ({
-            kind: ev.kind === "decision" || ev.kind === "finding" ? "decision" : "pitfall",
-            project: ev.project,
-            ...(ev.projectPath ? { projectPath: ev.projectPath } : {}),
-            title: ev.title,
-            content: ev.text,
-            entities: ev.entities,
-            sources: [
-              ev.sourceAgent,
-              ev.kind === "error_fix" ? "报错修法" : ev.kind === "finding" ? "验证结论" : "实时捕获",
-            ],
-            confidence: "high",
-          })),
-          { now },
-        );
-      }
-
-      const activeProviders = Object.keys(harvested.providers)
-        .map(p => PROVIDER_LABELS[p as HarvestedSession["provider"]] ?? p);
-      const watchedAgents = [...new Set(["Codex", "Claude Code", "Antigravity", "Pi", "Qoder", "QwenWork", ...activeProviders])];
-
-      // Auto-prune previously saved casual chatter events on scan
-      const cleanedExisting = current.events.filter(e => !ONE_OFF_CHATTER_RE.test(e.text));
-
-      const next: LiveFeedData = {
-        version: 1,
-        updatedAt: now,
-        watchedAgents,
-        events: [...newEvents, ...cleanedExisting].slice(0, 48),
-        receipts: current.receipts.slice(0, 30),
-        seenHashes: [...seen].slice(-500),
-      };
-      await this.save(next);
-      return { captured: newEvents.length, capsules: capsuleData.capsules, data: next };
+      return await task;
     } finally {
-      this.scanning = false;
+      if (this.inFlight === task) this.inFlight = undefined;
     }
+  }
+
+  private async runScanOnce(
+    home: string,
+    options: { now?: number; autoSaveToWiki?: boolean; lookbackMs?: number } = {},
+  ): Promise<{ captured: number; capsules: HotCapsule[]; data: LiveFeedData }> {
+    const now = options.now ?? Date.now();
+    const lookbackMs = options.lookbackMs ?? 30 * 86_400_000;
+    const autoSave = options.autoSaveToWiki !== false;
+    const current = await this.read();
+    const seen = new Set<string>([...current.seenHashes, ...current.events.map(e => e.id)]);
+    const harvested = await harvestLocalSessions(home, { maxSessions: 32, now });
+
+    // 1. Refresh real-time Cross-Agent Hot Capsules (git dirty files + active session handoff)
+    const capsuleData = await this.capsules.refreshFromSessions(harvested.sessions, { now, maxCapsules: 6 });
+
+    const newEvents: LiveMemoryEvent[] = [];
+    const perProjectCount = new Map<string, number>();
+    const pushEvent = (ev: LiveMemoryEvent): boolean => {
+      const pk = ev.project.toLowerCase();
+      const cnt = perProjectCount.get(pk) ?? 0;
+      if (cnt >= 5 || newEvents.length >= 24) return false;
+      perProjectCount.set(pk, cnt + 1);
+      newEvents.push(ev);
+      seen.add(ev.id);
+      return true;
+    };
+
+    for (const session of harvested.sessions) {
+      if (now - session.updatedAt > lookbackMs) continue;
+      if (/^[a-f0-9]{8,}$/i.test(session.projectLabel) || /^[a-z0-9]{12,}$/i.test(session.projectLabel)) continue;
+      const sourceAgent = PROVIDER_LABELS[session.provider] ?? session.provider;
+
+      // 2a. Harvest concrete Error -> Fix trajectories (mark seen only when accepted)
+      for (const ef of session.errorFixes ?? []) {
+        const text = redact(`报错：${ef.symptom} → 修法：${ef.fix}`).replace(/\s+/g, " ").trim().slice(0, 400);
+        if (text.length < 24 || text.includes("[凭据内容已省略]")) continue;
+        const h = hashTurn(session.projectLabel, `ef|${ef.symptom}`);
+        if (seen.has(h)) continue;
+        const shortSymptom = ef.symptom.length > 30 ? ef.symptom.slice(0, 29) + "…" : ef.symptom;
+        pushEvent({
+          id: h,
+          at: session.updatedAt || now,
+          sourceAgent,
+          project: session.projectLabel,
+          ...(session.project ? { projectPath: session.project } : {}),
+          kind: "error_fix",
+          title: `排障：${shortSymptom}`,
+          text,
+          entities: extractEntities(text, session.projectLabel),
+          autoSaved: autoSave,
+          status: "active",
+        });
+      }
+
+      // 2b. Harvest verified experimental / debugging findings & ruled-out approaches
+      for (const finding of session.findings ?? []) {
+        const text = redact(finding).replace(/\s+/g, " ").trim().slice(0, 360);
+        if (text.length < 20 || text.includes("[凭据内容已省略]") || ONE_OFF_CHATTER_RE.test(text)) continue;
+        const h = hashTurn(session.projectLabel, `find|${text}`);
+        if (seen.has(h)) continue;
+        const firstClause = text.split(/[。！？!?\n；;]/)[0]?.trim() || text;
+        const title = `结论：${firstClause.length > 26 ? firstClause.slice(0, 25) + "…" : firstClause}`;
+        pushEvent({
+          id: h,
+          at: session.updatedAt || now,
+          sourceAgent,
+          project: session.projectLabel,
+          ...(session.project ? { projectPath: session.project } : {}),
+          kind: "finding",
+          title,
+          text,
+          entities: extractEntities(text, session.projectLabel),
+          autoSaved: autoSave,
+          status: "active",
+        });
+      }
+
+      // 2c. Harvest reusable user engineering corrections & red lines (strict noise filter)
+      for (const rawTurn of session.userTurns) {
+        const text = redact(rawTurn).replace(/\s+/g, " ").trim();
+        if (text.length < 12 || text.length > 260 || text.includes("[凭据内容已省略]")) continue;
+        if (NOISE_TURN_RE.test(text) || ONE_OFF_CHATTER_RE.test(text)) continue;
+        if (!CORRECTION_RE.test(text) || !TECHNICAL_ANCHOR_RE.test(text)) continue;
+
+        const h = hashTurn(session.projectLabel, text);
+        if (seen.has(h)) continue;
+
+        const { kind, title } = classifyTurn(text);
+        const entities = extractEntities(text, session.projectLabel);
+        pushEvent({
+          id: h,
+          at: session.updatedAt || now,
+          sourceAgent,
+          project: session.projectLabel,
+          ...(session.project ? { projectPath: session.project } : {}),
+          kind,
+          title,
+          text,
+          entities,
+          autoSaved: autoSave,
+          status: "active",
+        });
+      }
+      if (newEvents.length >= 24) break;
+    }
+
+    if (newEvents.length && autoSave) {
+      await this.wiki.upsertAtoms(
+        newEvents.map(ev => ({
+          kind: ev.kind === "decision" || ev.kind === "finding" ? "decision" : "pitfall",
+          project: ev.project,
+          ...(ev.projectPath ? { projectPath: ev.projectPath } : {}),
+          title: ev.title,
+          content: ev.text,
+          entities: ev.entities,
+          sources: [
+            ev.sourceAgent,
+            ev.kind === "error_fix" ? "报错修法" : ev.kind === "finding" ? "验证结论" : "实时捕获",
+          ],
+          confidence: "high",
+        })),
+        { now },
+      );
+    }
+
+    const activeProviders = Object.keys(harvested.providers)
+      .map(p => PROVIDER_LABELS[p as HarvestedSession["provider"]] ?? p);
+    const watchedAgents = [...new Set(["Codex", "Claude Code", "Antigravity", "Pi", "Qoder", "QwenWork", ...activeProviders])];
+
+    // Auto-prune previously saved casual chatter events on scan & always preserve active event hashes
+    const cleanedExisting = current.events.filter(e => !ONE_OFF_CHATTER_RE.test(e.text));
+    const mergedEvents = [...newEvents, ...cleanedExisting].slice(0, 48);
+    const pinnedIds = new Set(mergedEvents.map(e => e.id));
+    const retainedHashes = [
+      ...pinnedIds,
+      ...[...seen].filter(id => !pinnedIds.has(id)).slice(-3900),
+    ].slice(0, 4000);
+
+    const next: LiveFeedData = {
+      version: 1,
+      updatedAt: now,
+      watchedAgents,
+      events: mergedEvents,
+      receipts: current.receipts.slice(0, 30),
+      seenHashes: retainedHashes,
+    };
+    await this.save(next);
+    return { captured: newEvents.length, capsules: capsuleData.capsules, data: next };
   }
 
   async dismiss(id: string): Promise<LiveFeedData> {

@@ -47,17 +47,18 @@ function isKadaGroup(group: unknown): boolean {
   );
 }
 
-function buildHookCommand(mode: "session-start" | "prompt" | "stop", dataDir: string): string {
+function buildHookCommand(mode: "session-start" | "prompt" | "stop", dataDir: string, target: HookTarget): string {
   const source = import.meta.url.endsWith(".ts");
   const entry = fileURLToPath(new URL(source ? "./memory-hook.ts" : "./memory-hook.js", import.meta.url));
   const node = JSON.stringify(process.execPath);
   const script = JSON.stringify(entry);
   const data = JSON.stringify(resolve(dataDir));
+  const agentArg = target === "gemini" ? " gemini" : "";
   if (source) {
     const tsx = JSON.stringify(import.meta.resolve("tsx"));
-    return `${node} --import ${tsx} ${script} ${mode} ${data}`;
+    return `${node} --import ${tsx} ${script} ${mode} ${data}${agentArg}`;
   }
-  return `${node} ${script} ${mode} ${data}`;
+  return `${node} ${script} ${mode} ${data}${agentArg}`;
 }
 
 async function atomicWrite(file: string, content: string): Promise<void> {
@@ -91,7 +92,7 @@ function hasKadaHooks(doc: Record<string, unknown>): boolean {
   const hooks = doc.hooks;
   if (!hooks || typeof hooks !== "object" || Array.isArray(hooks)) return false;
   const h = hooks as Record<string, unknown>;
-  return ["SessionStart", "UserPromptSubmit", "Stop"].some(event =>
+  return ["SessionStart", "UserPromptSubmit", "BeforeAgent", "Stop"].some(event =>
     Array.isArray(h[event]) && (h[event] as unknown[]).some(isKadaGroup),
   );
 }
@@ -124,7 +125,7 @@ export async function installHooks(options: { target: HookTarget; home: string; 
       ...(matcher ? { matcher } : {}),
       hooks: [{
         type: "command",
-        command: buildHookCommand(mode, options.dataDir),
+        command: buildHookCommand(mode, options.dataDir, options.target),
         timeout,
         statusMessage: KADA_MARKER,
       }],
@@ -132,8 +133,15 @@ export async function installHooks(options: { target: HookTarget; home: string; 
     existingHooks[event] = [...prev, entry];
   };
 
+  // Gemini CLI uses BeforeAgent for prompt-time injection instead of UserPromptSubmit.
+  const promptEvent = options.target === "gemini" ? "BeforeAgent" : "UserPromptSubmit";
+  if (options.target === "gemini" && Array.isArray(existingHooks.UserPromptSubmit)) {
+    const cleaned = (existingHooks.UserPromptSubmit as unknown[]).filter(g => !isKadaGroup(g));
+    if (cleaned.length) existingHooks.UserPromptSubmit = cleaned;
+    else delete existingHooks.UserPromptSubmit;
+  }
   upsertEvent("SessionStart", "startup|resume", "session-start", 5);
-  upsertEvent("UserPromptSubmit", undefined, "prompt", 3);
+  upsertEvent(promptEvent, undefined, "prompt", 3);
   upsertEvent("Stop", undefined, "stop", 3);
 
   doc.hooks = existingHooks;
@@ -156,7 +164,7 @@ export async function uninstallHooks(options: { target: HookTarget; home: string
   if (doc.hooks && typeof doc.hooks === "object" && !Array.isArray(doc.hooks)) {
     const nextHooks = { ...(doc.hooks as Record<string, unknown>) };
     let changed = false;
-    for (const event of ["SessionStart", "UserPromptSubmit", "Stop"]) {
+    for (const event of ["SessionStart", "UserPromptSubmit", "BeforeAgent", "Stop"]) {
       if (!Array.isArray(nextHooks[event])) continue;
       const filtered = (nextHooks[event] as unknown[]).filter(g => !isKadaGroup(g));
       if (filtered.length !== (nextHooks[event] as unknown[]).length) {

@@ -670,7 +670,7 @@
       <header id="home" class="hero">
         <div class="opening">
           <div class="hero-pet" id="hero-pet" role="button" tabindex="0" aria-label="点击与 3D Kada 互动">
-            <img class="hero-pet-fallback" src="./assets/kada-cube-3d.png" alt="" draggable="false">
+            <img class="hero-pet-fallback" src="./assets/kada-cube-3d.png" alt="Kada C6 3D 伴侣" decoding="async" draggable="false">
             <div class="hero-pet-stage" id="hero-3d-stage" aria-hidden="true"></div>
             <span class="pet-tip">点我戳一下</span>
           </div>
@@ -725,12 +725,12 @@
 
         <section class="sky" id="companion">
           <div class="lens">
-            <img class="sky-backdrop" width="1344" height="756" src="./assets/dawn-sky-plate.jpg" alt="晨曦云层">
+            <img class="sky-backdrop" width="1344" height="756" src="./assets/dawn-sky-plate.jpg" alt="晨曦云层" loading="lazy" decoding="async">
             <canvas class="sky-canvas" aria-hidden="true"></canvas>
-            <div class="cube-stage" aria-hidden="true">
+            <div class="cube-stage">
               <div class="cube-shadow"></div>
-              <div class="cube-rig" id="sky-pet" role="button" aria-label="点击与 3D Kada 伴侣互动">
-                <img src="./assets/kada-cube-3d.png" width="840" height="840" alt="">
+              <div class="cube-rig" id="sky-pet" role="button" tabindex="0" aria-label="点击与 3D Kada 伴侣互动">
+                <img src="./assets/kada-cube-3d.png" width="840" height="840" alt="Kada C6 3D 伴侣" loading="lazy" decoding="async">
                 <div class="sky-3d-stage" id="sky-3d-stage" aria-hidden="true"></div>
                 <span class="eye-glow"></span>
               </div>
@@ -842,7 +842,7 @@
               <span>Kada · 个人记忆中枢</span>
               <span class="app-live-pill">3D 伴侣 · 实时监听</span>
             </div>
-            <img width="1160" height="800" src="./assets/kada-app-preview.png" alt="Kada 新版桌面端个人画像、跨工具吸收记录与 3D Kada 伴侣">
+            <img width="1160" height="800" src="./assets/kada-app-preview.png" alt="Kada 新版桌面端个人画像、跨工具吸收记录与 3D Kada 伴侣" loading="lazy" decoding="async">
           </div>
         </figure>
       </div>
@@ -855,7 +855,7 @@
   </main>
 
   <dialog id="guide" aria-labelledby="guide-title">
-    <button class="close" aria-label="关闭" autofocus><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    <button class="close" aria-label="关闭"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     <h2 id="guide-title"></h2>
     <p class="guide-text"></p>
     <code class="code"></code>
@@ -867,7 +867,7 @@
   </dialog>
   <div class="notice" role="status" aria-live="polite"></div>
 
-  <script src="./assets/kada-3d-widget.js"></script>
+  <script src="./assets/kada-3d-widget.js" defer></script>
   <script>
     'use strict';
     const $ = selector => document.querySelector(selector);
@@ -883,9 +883,10 @@
       return t*t*(3 - 2*t);
     }
 
-    // Mount Real 3D WebGL Kada C6 Pets (Hero + Act 3 Companion Sky)
+    // Mount Real 3D WebGL Kada C6 Pets after deferred 3D widget script loads (non-blocking first paint)
     let hero3d = null, sky3d = null;
-    if (typeof window.mountKada3D === 'function' && !reduced.matches) {
+    function initKada3DPets() {
+      if (typeof window.mountKada3D !== 'function' || reduced.matches) return;
       const heroPet = $('#hero-pet');
       const heroStage = $('#hero-3d-stage');
       hero3d = window.mountKada3D(heroStage, {
@@ -915,9 +916,13 @@
       });
       if (sky3d) {
         sky3d.setActive(false);
-        skyPet.addEventListener('click', () => sky3d.poke());
+        const pokeSky = () => sky3d.poke();
+        skyPet.addEventListener('click', pokeSky);
+        skyPet.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pokeSky(); } });
       }
     }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initKada3DPets, { once: true });
+    else initKada3DPets();
 
     // 9x9 crisp pixel badges for Manifesto stickers
     const colors = { k:'#161824', i:'#7c4bc8', m:'#22C98A', p:'#D8C4F3', w:'#F5F3FA' };
@@ -976,45 +981,78 @@
       { name:'定时自我消化', file:'可回滚 Undo', note:'越用越懂你', slot:11, kind:'digest',
         bg:'linear-gradient(155deg,#fbf6f2,#f1e5dc)', glow:'rgba(217,119,87,.2)', dot:'#d97757' }
     ];
-    function renderCardHero(item) {
+    function makeEl(tag, cls, text) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+    function makeMiniRow(texts, accent, tagText) {
+      const row = makeEl('div', 'mini-row' + (accent ? ' accent' : ''));
+      row.append(makeEl('span', '', texts));
+      if (tagText) row.append(makeEl('span', 'mini-tag', tagText));
+      return row;
+    }
+    function buildCardHero(item) {
       if (item.kind === 'agent') {
-        return '<div class="medallion"><svg class="emblem'+(item.filled?' brand-fill':'')+'" aria-hidden="true"><use href="#'+item.emblem+'"></use></svg></div>';
+        const med = makeEl('div', 'medallion');
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('class', 'emblem' + (item.filled ? ' brand-fill' : ''));
+        svg.setAttribute('aria-hidden', 'true');
+        const use = document.createElementNS(ns, 'use');
+        use.setAttribute('href', '#' + item.emblem);
+        svg.append(use);
+        med.append(svg);
+        return med;
       }
+      const art = makeEl('div', 'mini-art');
       if (item.kind === 'bus') {
-        return '<div class="mini-art"><div class="mini-bridge"><span>Qoder</span><i class="mini-pipe"></i><span>Codex</span></div><div class="mini-row accent"><span>✓ 实时捕获纠偏</span></div></div>';
+        const bridge = makeEl('div', 'mini-bridge');
+        bridge.append(makeEl('span', '', 'Qoder'), makeEl('i', 'mini-pipe'), makeEl('span', '', 'Codex'));
+        art.append(bridge, makeMiniRow('✓ 实时捕获纠偏', true));
+        return art;
       }
       if (item.kind === 'wiki') {
-        return '<div class="mini-art"><div class="mini-row accent"><span>Okapi BM25</span><span class="mini-tag">1-hop</span></div><div class="mini-row"><span>0 向量库 · 纯明文</span></div></div>';
+        art.append(makeMiniRow('Okapi BM25', true, '1-hop'), makeMiniRow('0 向量库 · 纯明文', false));
+        return art;
       }
       if (item.kind === 'chunks') {
-        return '<div class="mini-art"><div class="mini-row"><span>README · 3301 端口</span></div><div class="mini-row accent"><span>111 段无损原文</span></div></div>';
+        art.append(makeMiniRow('README · 3301 端口', false), makeMiniRow('111 段无损原文', true));
+        return art;
       }
       if (item.kind === 'skills') {
-        return '<div class="mini-art"><div class="mini-row accent"><span>oil-ui-pro/SKILL.md</span></div><div class="mini-row"><span>empirical-engineering</span></div></div>';
+        art.append(makeMiniRow('oil-ui-pro/SKILL.md', true), makeMiniRow('empirical-engineering', false));
+        return art;
       }
       if (item.kind === 'switch') {
-        return '<div class="mini-art"><div class="mini-row"><span>Hooks + MCP + 规则</span></div><div class="mini-row accent"><span>1 键总开关生效</span></div></div>';
+        art.append(makeMiniRow('Hooks + MCP + 规则', false), makeMiniRow('1 键总开关生效', true));
+        return art;
       }
-      return '<div class="mini-art"><div class="mini-row"><span>增量消化 · 6h 周期</span></div><div class="mini-gauge"><i></i></div><div class="mini-row accent"><span>↩ 随时一键 Undo</span></div></div>';
+      const gauge = makeEl('div', 'mini-gauge');
+      gauge.append(makeEl('i'));
+      art.append(makeMiniRow('增量消化 · 6h 周期', false), gauge, makeMiniRow('↩ 随时一键 Undo', true));
+      return art;
     }
     const cards = memories.map((item,i) => {
-      const el = document.createElement('div');
-      el.className = 'tile';
+      const el = makeEl('div', 'tile');
       el.style.setProperty('--order',[3,1,0,2,4,5][i] || 0);
-      const vars = [
-        '--card-bg:'+item.bg,
-        '--card-glow:'+item.glow,
-        '--card-dot-color:'+item.dot,
-        item.medBg ? '--med-bg:'+item.medBg : '',
-        item.medInk ? '--med-ink:'+item.medInk : '',
-        item.medShadow ? '--med-shadow:'+item.medShadow : ''
-      ].filter(Boolean).join(';');
-      el.innerHTML = '<div class="painting'+(item.dark?' dark':'')+'" style="'+vars+'">'
-        + '<div class="card-top"><span class="card-file">'+item.file+'</span><span class="card-dot"></span></div>'
-        + '<div class="card-hero">'+renderCardHero(item)+'</div>'
-        + '<div class="card-foot"><span class="card-title">'+item.name+'</span><span class="card-note">'+item.note+'</span></div>'
-        + '</div>';
-      const painting = el.querySelector('.painting');
+      const painting = makeEl('div', 'painting' + (item.dark ? ' dark' : ''));
+      painting.style.setProperty('--card-bg', item.bg);
+      painting.style.setProperty('--card-glow', item.glow);
+      painting.style.setProperty('--card-dot-color', item.dot);
+      if (item.medBg) painting.style.setProperty('--med-bg', item.medBg);
+      if (item.medInk) painting.style.setProperty('--med-ink', item.medInk);
+      if (item.medShadow) painting.style.setProperty('--med-shadow', item.medShadow);
+
+      const top = makeEl('div', 'card-top');
+      top.append(makeEl('span', 'card-file', item.file), makeEl('span', 'card-dot'));
+      const heroWrap = makeEl('div', 'card-hero');
+      heroWrap.append(buildCardHero(item));
+      const foot = makeEl('div', 'card-foot');
+      foot.append(makeEl('span', 'card-title', item.name), makeEl('span', 'card-note', item.note));
+      painting.append(top, heroWrap, foot);
+      el.append(painting);
       const fine = matchMedia('(hover:hover) and (pointer:fine)');
       el.addEventListener('pointermove', (ev) => {
         if (!fine.matches || reduced.matches) return;
@@ -1048,7 +1086,7 @@
       return {el, slot:item.slot, pose:null};
     });
 
-    // Interactive Live Handoff Lab (real scenarios verified on local machine)
+    // Interactive Live Handoff Lab (structured DOM rendering, zero innerHTML)
     const labScenes = {
       ui: {
         from: '刚刚捕获自 Qoder · kada',
@@ -1057,9 +1095,9 @@
         prompt: '帮我给 kada 页面加个刷新按钮，重新设计前端 UI',
         meta: '命中：2 个本地 Skill · 1 条跨工具红线 · 1 段无损文档',
         blocks: [
-          { cls: 'hit-skill', head: '[Kada 命中本地 Skill · 可按路径直接读取]', tag: 'score 5.8', body: '<code>oil-ui-pro → ~/.claude/skills/oil-ui-pro/SKILL.md</code><br><code>frontend-coding-guidelines → ~/.codex/skills/frontend-coding-guidelines/SKILL.md</code>' },
-          { cls: 'hit-pitfall', head: '[跨工具实时红线 · 来自 Qoder → 自动拦截 Codex]', tag: 'score 26.4', body: '(踩坑·kada) 不要添加刷新按钮，类似冗余刷新控件全部删除；界面追求平静、结构化、一步可执行。' },
-          { cls: 'hit-doc', head: '[无损项目文档块 · kada/README.md]', tag: '原文直注', body: 'Web 工作台使用 React + Vite 构建，桌面壳由 Windows WebView2 承载，修改 UI 后同步 dist 并验证渲染。' }
+          { cls: 'hit-skill', head: '[Kada 命中本地 Skill · 可按路径直接读取]', tag: 'score 5.8', parts: [{ code: 'oil-ui-pro → ~/.claude/skills/oil-ui-pro/SKILL.md' }, { br: true }, { code: 'frontend-coding-guidelines → ~/.codex/skills/frontend-coding-guidelines/SKILL.md' }] },
+          { cls: 'hit-pitfall', head: '[跨工具实时红线 · 来自 Qoder → 自动拦截 Codex]', tag: 'score 26.4', parts: [{ text: '(踩坑·kada) 不要添加刷新按钮，类似冗余刷新控件全部删除；界面追求平静、结构化、一步可执行。' }] },
+          { cls: 'hit-doc', head: '[无损项目文档块 · kada/README.md]', tag: '原文直注', parts: [{ text: 'Web 工作台使用 React + Vite 构建，桌面壳由 Windows WebView2 承载，修改 UI 后同步 dist 并验证渲染。' }] }
         ]
       },
       port: {
@@ -1069,9 +1107,9 @@
         prompt: 'dataops-agent-pi 跑一下 3301 端口隔离测试',
         meta: '命中：2 个本地 Skill · 1 条运行规范 · 2 段无损文档',
         blocks: [
-          { cls: 'hit-skill', head: '[Kada 命中本地 Skill · 工程实验与评审]', tag: 'score 4.8', body: '<code>empirical-engineering → ~/.codex/skills/empirical-engineering/SKILL.md</code><br><code>review-agent → ~/.codex/skills/.system/review-agent/SKILL.md</code>' },
-          { cls: 'hit-pitfall', head: '[Wiki 运行规范 · 实体 1-hop 命中 dataops-agent-pi]', tag: 'score 37.8', body: 'http://127.0.0.1:3301 是正在运行的真实数据 next dev 实例，严禁直接杀进程或污染数据，验证请使用隔离端口。' },
-          { cls: 'hit-doc', head: '[无损项目文档块 · README.md · 开发与测试]', tag: '原文直注', body: '开发用 <code>node scripts/dev.mjs</code>，构建用 <code>node scripts/build.mjs</code>，启动 <code>next start</code>，Node 22.19+ / pnpm 11.7。' }
+          { cls: 'hit-skill', head: '[Kada 命中本地 Skill · 工程实验与评审]', tag: 'score 4.8', parts: [{ code: 'empirical-engineering → ~/.codex/skills/empirical-engineering/SKILL.md' }, { br: true }, { code: 'review-agent → ~/.codex/skills/.system/review-agent/SKILL.md' }] },
+          { cls: 'hit-pitfall', head: '[Wiki 运行规范 · 实体 1-hop 命中 dataops-agent-pi]', tag: 'score 37.8', parts: [{ text: 'http://127.0.0.1:3301 是正在运行的真实数据 next dev 实例，严禁直接杀进程或污染数据，验证请使用隔离端口。' }] },
+          { cls: 'hit-doc', head: '[无损项目文档块 · README.md · 开发与测试]', tag: '原文直注', parts: [{ text: '开发用 ' }, { code: 'node scripts/dev.mjs' }, { text: '，构建用 ' }, { code: 'node scripts/build.mjs' }, { text: '，启动 ' }, { code: 'next start' }, { text: '，Node 22.19+ / pnpm 11.7。' }] }
         ]
       },
       code: {
@@ -1081,9 +1119,9 @@
         prompt: '给模型配置加个默认兜底值，防止 settings 为空报错',
         meta: '命中：2 个规范 Skill · 2 条全局工程底线',
         blocks: [
-          { cls: 'hit-skill', head: '[Kada 命中本地 Skill · 代码规范直达]', tag: 'score 5.2', body: '<code>python-coding-guidelines → ~/.codex/skills/python-coding-guidelines/SKILL.md</code><br><code>vercel-react-best-practices → ~/.agents/skills/vercel-react-best-practices/SKILL.md</code>' },
-          { cls: 'hit-pitfall', head: '[工程底线 · 自动阻断静默兜底]', tag: '高置信度', body: '严禁添加无契约依据的 <code>settings.X or 硬编码默认值</code> 掩盖真实配置错误；写新逻辑前先查找仓库已有函数复用。' },
-          { cls: 'hit-doc', head: '[协作边界 · 改动范围约束]', tag: '高置信度', body: '只改点名模式内的代码，顺手处理同类处后即停；常规小改动直接落地汇报，不做冗余全量检查。' }
+          { cls: 'hit-skill', head: '[Kada 命中本地 Skill · 代码规范直达]', tag: 'score 5.2', parts: [{ code: 'python-coding-guidelines → ~/.codex/skills/python-coding-guidelines/SKILL.md' }, { br: true }, { code: 'vercel-react-best-practices → ~/.agents/skills/vercel-react-best-practices/SKILL.md' }] },
+          { cls: 'hit-pitfall', head: '[工程底线 · 自动阻断静默兜底]', tag: '高置信度', parts: [{ text: '严禁添加无契约依据的 ' }, { code: 'settings.X or 硬编码默认值' }, { text: ' 掩盖真实配置错误；写新逻辑前先查找仓库已有函数复用。' }] },
+          { cls: 'hit-doc', head: '[协作边界 · 改动范围约束]', tag: '高置信度', parts: [{ text: '只改点名模式内的代码，顺手处理同类处后即停；常规小改动直接落地汇报，不做冗余全量检查。' }] }
         ]
       }
     };
@@ -1096,9 +1134,19 @@
       $('#lab-prompt-text').textContent = s.prompt;
       $('#lab-score-meta').textContent = s.meta;
       const out = $('#lab-output');
-      out.innerHTML = s.blocks.map(b =>
-        '<div class="lab-block '+b.cls+'"><header><span>'+b.head+'</span><span>'+b.tag+'</span></header><div>'+b.body+'</div></div>'
-      ).join('');
+      out.replaceChildren(...s.blocks.map(b => {
+        const block = makeEl('div', 'lab-block ' + b.cls);
+        const header = makeEl('header');
+        header.append(makeEl('span', '', b.head), makeEl('span', '', b.tag));
+        const content = makeEl('div');
+        for (const p of b.parts) {
+          if (p.br) content.append(document.createElement('br'));
+          else if (p.code) content.append(makeEl('code', '', p.code));
+          else if (p.text) content.append(document.createTextNode(p.text));
+        }
+        block.append(header, content);
+        return block;
+      }));
       out.style.animation = 'none';
       void out.offsetWidth;
       out.style.animation = '';

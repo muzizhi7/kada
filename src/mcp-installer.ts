@@ -111,17 +111,22 @@ export async function installMcpMount(options: {
   home: string;
   dataDir: string;
   configPath: string;
+  workspace?: string;
   write?: boolean;
 }): Promise<McpMountStatus> {
   const spec = targetSpec(options.target);
   const file = join(options.home, spec.rel);
   const agent = `mount-${spec.target}`;
+  const scopedWorkspace = options.workspace?.trim() || undefined;
+  // Least privilege: global user-level MCP mounts are strictly read-only;
+  // write access requires an explicit verified workspace path.
+  const allowWrite = Boolean(scopedWorkspace && options.write === true);
   const launch = await connect(
     options.dataDir,
     agent,
-    "*",
+    scopedWorkspace ?? "*",
     options.configPath,
-    { write: options.write !== false, life: false, handoff: true },
+    { write: allowWrite, life: false, handoff: Boolean(scopedWorkspace) },
     options.home,
   );
 
@@ -195,15 +200,22 @@ export async function uninstallMcpMount(options: {
     try { raw = await readFile(file, "utf8"); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     if (raw !== undefined && raw.trim()) {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      const bucketKey = spec.format === "opencode" ? "mcp" : "mcpServers";
-      if (parsed[bucketKey] && typeof parsed[bucketKey] === "object" && !Array.isArray(parsed[bucketKey])) {
-        const servers = { ...(parsed[bucketKey] as Record<string, unknown>) };
-        if (SERVER_KEY in servers) {
-          delete servers[SERVER_KEY];
-          parsed[bucketKey] = servers;
-          await atomicWrite(file, JSON.stringify(parsed, null, 2) + "\n");
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const doc = parsed as Record<string, unknown>;
+          const bucketKey = spec.format === "opencode" ? "mcp" : "mcpServers";
+          if (doc[bucketKey] && typeof doc[bucketKey] === "object" && !Array.isArray(doc[bucketKey])) {
+            const servers = { ...(doc[bucketKey] as Record<string, unknown>) };
+            if (SERVER_KEY in servers) {
+              delete servers[SERVER_KEY];
+              doc[bucketKey] = servers;
+              await atomicWrite(file, JSON.stringify(doc, null, 2) + "\n");
+            }
+          }
         }
+      } catch {
+        // Malformed third-party JSON config: leave user file untouched and still revoke Kada's grant below.
       }
     }
   }

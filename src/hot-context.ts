@@ -244,10 +244,16 @@ export class HotCapsuleStore {
   }
 }
 
+/** Cross-platform canonical path key (POSIX forward slashes; lowercased for Windows drive paths). */
+export function normalizePathKey(p: string): string {
+  const posix = p.replaceAll("\\", "/").replace(/\/+$/, "");
+  return /^[a-z]:\//i.test(posix) ? posix.toLowerCase() : posix;
+}
+
 export function matchHotCapsule(capsules: HotCapsule[], cwd?: string, query?: string): HotCapsule | undefined {
   if (!capsules.length) return undefined;
-  const cwdNorm = cwd?.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
-  const cwdLabel = cwdNorm?.split("\\").filter(Boolean).at(-1);
+  const cwdNorm = cwd ? normalizePathKey(cwd) : undefined;
+  const cwdLabel = cwdNorm?.split("/").filter(Boolean).at(-1)?.toLowerCase();
   const queryLower = (query ?? "").toLowerCase();
 
   // If the user explicitly names a project in their prompt, prefer that project over cwd!
@@ -257,7 +263,7 @@ export function matchHotCapsule(capsules: HotCapsule[], cwd?: string, query?: st
   }
   if (cwdNorm) {
     const exact = capsules.find(c =>
-      c.projectPath?.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase() === cwdNorm
+      (c.projectPath && normalizePathKey(c.projectPath) === cwdNorm)
       || (cwdLabel && c.project.toLowerCase() === cwdLabel),
     );
     if (exact) return exact;

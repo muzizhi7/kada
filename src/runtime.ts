@@ -367,12 +367,13 @@ export class LocalRuntime {
     if (input.action === "uninstall") {
       return uninstallMcpMount({ target: target as McpMountTarget, home: inventory.home, dataDir: this.config.dataDir });
     }
+    const workspace = typeof input.workspace === "string" && input.workspace.trim() ? input.workspace.trim() : undefined;
     return installMcpMount({
       target: target as McpMountTarget,
       home: inventory.home,
       dataDir: this.config.dataDir,
       configPath,
-      write: input.write !== false,
+      ...(workspace ? { workspace, write: input.write === true } : { write: false }),
     });
   }
   async hookStatus() {
@@ -451,7 +452,7 @@ export class LocalRuntime {
         if (HOOK_TARGETS.includes(target as HookTarget)) {
           await installHooks({ target: target as HookTarget, home: inventory.home, dataDir: this.config.dataDir }).catch(e => errors.push(errorText(e)));
         }
-        await installMcpMount({ target, home: inventory.home, dataDir: this.config.dataDir, configPath, write: true }).catch(e => errors.push(errorText(e)));
+        await installMcpMount({ target, home: inventory.home, dataDir: this.config.dataDir, configPath, write: false }).catch(e => errors.push(errorText(e)));
         if (SYNC_TARGET_LIST.includes(target as SyncTargetName)) {
           await this.syncProfile({ target, confirmed: true }).catch(() => { /* Skip if profile empty */ });
         }
@@ -660,7 +661,8 @@ export class LocalRuntime {
       this.hookCache = { at: now, memory, continuity, playbooks, wiki, deepIndex, capsules, repoAnatomy };
     }
     const project = cwd ? await memoryProject(cwd).catch(() => undefined) : undefined;
-    const res = buildHookInjection(mode, { cwd, prompt }, {
+    const hookEventName = typeof input.hook_event_name === "string" ? input.hook_event_name : undefined;
+    const res = buildHookInjection(mode, { cwd, prompt, source_agent: targetAgent, ...(hookEventName ? { hook_event_name: hookEventName } : {}) }, {
       memory: this.hookCache.memory,
       project,
       continuity: this.hookCache.continuity.entries,

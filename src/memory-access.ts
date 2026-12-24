@@ -18,7 +18,11 @@ const dir = (data: string) => join(data, "local-context", "connections");
 const path = (data: string, agent: string) => join(dir(data), name.parse(agent) + ".json");
 
 export async function connect(data: string, agent: string, workspace: string, config: string, options: Pick<Grant, "write" | "life" | "handoff">, home = homedir()) {
-  const project = workspace === "*" ? "*" : await memoryProject(workspace);
+  const isGlobalReadOnly = workspace === "*";
+  if (isGlobalReadOnly && (options.write || options.life)) {
+    throw new Error("全局跨项目 MCP 挂载仅允许只读工作记忆权限；如需写入或访问个人生活记忆，请绑定具体项目目录");
+  }
+  const project = isGlobalReadOnly ? "*" : await memoryProject(workspace);
   if (!project) throw new Error("请选择已存在的项目目录");
   const token = randomBytes(32).toString("hex");
   const record = grant.parse({ agent, home, project, config: resolve(config), hash: digest(token), ...options });
@@ -31,8 +35,8 @@ export async function connect(data: string, agent: string, workspace: string, co
 }
 export async function authorize(data: string, agent: string, token: string) {
   const g = grant.parse(await readJson(path(data, agent)));
-  const projectOk = g.project === "*" || await memoryProject(g.project) === g.project;
-  if (!token || g.hash !== digest(token) || g.agent !== agent || !projectOk)
+  const scopeSafe = g.project === "*" ? (!g.write && !g.life) : await memoryProject(g.project) === g.project;
+  if (!token || g.hash !== digest(token) || g.agent !== agent || !scopeSafe)
     throw new Error("Invalid memory access");
   const config = await readJson<{ discovery?: boolean }>(g.config).catch(error => {
     if (error.code !== "ENOENT") throw error;

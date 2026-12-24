@@ -3,7 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import type { HotCapsule } from "./hot-context.js";
+import { normalizePathKey, type HotCapsule } from "./hot-context.js";
 import { ATOM_KINDS, type MemoryAtom } from "./memory-wiki.js";
 import { redact } from "./redact.js";
 import type { HarvestedSession, ProjectSummary } from "./session-harvester.js";
@@ -368,11 +368,11 @@ export async function inspectRepoAnatomy(
   ]);
 
   const projKey = proj.name.toLowerCase();
-  const pathKey = dirPath.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
+  const pathKey = normalizePathKey(dirPath);
   const matchedSessions = sessions
     .filter(s =>
       s.projectLabel.toLowerCase() === projKey
-      || (s.project && s.project.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase() === pathKey),
+      || (s.project && normalizePathKey(s.project) === pathKey),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt);
 

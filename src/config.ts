@@ -54,6 +54,12 @@ export async function loadConfig(filename = "harness.config.json"): Promise<Conf
   const model = process.env.MODEL_PROVIDER && process.env.MODEL_ID
     ? { provider: process.env.MODEL_PROVIDER, modelId: process.env.MODEL_ID }
     : modelRef(raw.model, "model");
+  if (raw.computer !== undefined) {
+    console.warn(
+      "[kada] Deprecated config key `computer` detected in %s: ComputerBridge has been removed in favor of native Pi tools and MCP servers. This field is no longer executed.",
+      filename,
+    );
+  }
   if (raw.dataDir !== undefined && typeof raw.dataDir !== "string") throw new Error("dataDir must be a string");
   const maxEstimatedCostUsd = raw.maxEstimatedCostUsd ?? 1;
   if (typeof maxEstimatedCostUsd !== "number" || !Number.isFinite(maxEstimatedCostUsd) || maxEstimatedCostUsd <= 0) throw new Error("maxEstimatedCostUsd must be a positive number");
