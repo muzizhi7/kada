@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 
 export interface ModelRef { provider: string; modelId: string }
 export interface Config {
@@ -63,8 +65,11 @@ export async function loadConfig(filename = "harness.config.json"): Promise<Conf
   if (raw.dataDir !== undefined && typeof raw.dataDir !== "string") throw new Error("dataDir must be a string");
   const maxEstimatedCostUsd = raw.maxEstimatedCostUsd ?? 1;
   if (typeof maxEstimatedCostUsd !== "number" || !Number.isFinite(maxEstimatedCostUsd) || maxEstimatedCostUsd <= 0) throw new Error("maxEstimatedCostUsd must be a positive number");
+  const defaultDataDir = (!import.meta.url.endsWith(".ts") && !existsSync(filename) && !existsSync(".harness"))
+    ? join(homedir(), ".kada")
+    : ".harness";
   return {
-    dataDir: resolve(process.env.HARNESS_DATA_DIR ?? raw.dataDir as string ?? ".harness"),
+    dataDir: resolve(process.env.HARNESS_DATA_DIR ?? raw.dataDir as string ?? defaultDataDir),
     port: positiveInt(process.env.HARNESS_PORT ? Number(process.env.HARNESS_PORT) : raw.port, "port", 4317, 65535),
     model, subagentModel: modelRef(raw.subagentModel, "subagentModel"),
     maxSubagents: positiveInt(raw.maxSubagents, "maxSubagents", 3, 16),

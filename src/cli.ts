@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -10,13 +11,18 @@ import { loadEnvFile } from "node:process";
 import { readFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { briefText, usageText, verificationText } from "./presentation.js";
+import { VERSION } from "./version.js";
 
 const args = parseArgs({ allowPositionals: true, options: {
   "no-env-file": { type: "boolean" }, write: { type: "boolean" }, life: { type: "boolean" }, handoff: { type: "boolean" }, structured: { type: "boolean" }, domain: { type: "string" },
   pack: { type: "boolean" }, undo: { type: "boolean" }, force: { type: "boolean" },
-  config: { type: "string" }, workspace: { type: "string" }, acceptance: { type: "string" }, detach: { type: "boolean", default: false }, yes: { type: "boolean", default: false }, refresh: { type: "boolean", default: false }, help: { type: "boolean" },
+  config: { type: "string" }, workspace: { type: "string" }, acceptance: { type: "string" }, detach: { type: "boolean", default: false }, yes: { type: "boolean", default: false }, refresh: { type: "boolean", default: false }, help: { type: "boolean" }, version: { type: "boolean", short: "v" },
 } });
 const [command = "chat", id, ...rest] = args.positionals;
+if (args.values.version) {
+  console.log(VERSION);
+  process.exit(0);
+}
 if (args.values["no-env-file"] && !["memory", "serve", "discover"].includes(command)) throw new Error("--no-env-file is available for memory, discover and serve");
 if (!args.values["no-env-file"]) {
   try { loadEnvFile(".env"); }

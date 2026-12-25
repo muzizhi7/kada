@@ -1,8 +1,19 @@
 {
-  "name": "kada",
+  "name": "@kada-ai/kada",
   "version": "0.8.1",
-  "private": true,
   "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "kada": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
   "description": "Local memory and project handoffs across AI agents, with task execution powered by Pi.",
   "engines": {
     "node": ">=24.7.0"
@@ -14,6 +25,7 @@
     "pet": "tsx src/pet.ts",
     "harness": "tsx src/cli.ts",
     "build": "tsx scripts/build.ts",
+    "prepack": "npm run build",
     "prestart": "npm run build",
     "start": "node dist/cli.js serve",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p ui/tsconfig.json",
@@ -49,7 +61,7 @@
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "three": "^0.188.0",
+    "three": "0.188.0",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
     "vite": "^8.4.5"

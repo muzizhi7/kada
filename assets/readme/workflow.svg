@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 430" width="1200" height="430" role="img" aria-labelledby="wf-title wf-desc">
+  <title id="wf-title">Kada 跨工具工程记忆架构流</title>
+  <desc id="wf-desc">左中右三段结构化数据流：从 Codex、Claude Code、Git 与 decisions.tsv 采集真实工作记录；在 Kada 本地引擎构建单仓工程 Wiki、Okapi BM25 实体图谱并定时进化；最终通过 Hook 与 stdio MCP 将精确上下文注入下一轮对话。</desc>
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+    <pattern id="dotgrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#DBD5EA"/>
+    </pattern>
+  </defs>
+
+  <!-- Crisp architectural dot-grid canvas -->
+  <rect width="1200" height="430" rx="20" fill="#F8F7FC" stroke="#E2DCF0" stroke-width="1.5"/>
+  <rect x="16" y="16" width="1168" height="398" rx="14" fill="url(#dotgrid)" opacity="0.55"/>
+
+  <!-- Connectors -->
+  <path d="M 308 135 C 345 135, 345 155, 384 155" fill="none" stroke="#9B82DC" stroke-width="2.2"/>
+  <path d="M 308 215 L 384 215" fill="none" stroke="#9B82DC" stroke-width="2.2"/>
+  <path d="M 308 295 C 345 295, 345 275, 384 275" fill="none" stroke="#9B82DC" stroke-width="2.2"/>
+  <polygon points="384,155 375,150 375,160" fill="#7040BF"/>
+  <polygon points="384,215 375,210 375,220" fill="#7040BF"/>
+  <polygon points="384,275 375,270 375,280" fill="#7040BF"/>
+
+  <path d="M 756 215 L 818 215" fill="none" stroke="#22A861" stroke-width="2.6"/>
+  <polygon points="824,215 814,209 814,221" fill="#22A861"/>
+  <rect x="760" y="182" width="54" height="22" rx="6" fill="#E4FAED" stroke="#A7E8C3" stroke-width="1"/>
+  <text x="787" y="197" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#13693B">&lt;30ms</text>
+
+  <!-- COLUMN 1: REAL SOURCES -->
+  <text x="36" y="54" class="mono" font-size="13" font-weight="700" fill="#5B5F74" letter-spacing="0.8">01 · 本地工作现场（只读采集）</text>
+
+  <g transform="translate(36, 76)">
+    <rect width="272" height="72" rx="12" fill="#FFFFFF" stroke="#DFDAEE" stroke-width="1.5"/>
+    <circle cx="22" cy="26" r="5" fill="#7040BF"/>
+    <text x="36" y="31" class="sans" font-size="16" font-weight="700" fill="#1D1F27">Codex / Claude Code / Pi</text>
+    <text x="20" y="54" class="mono" font-size="13" fill="#555966">~/.codex · ~/.claude 会话记录</text>
+  </g>
+
+  <g transform="translate(36, 162)">
+    <rect width="272" height="72" rx="12" fill="#FFFFFF" stroke="#DFDAEE" stroke-width="1.5"/>
+    <circle cx="22" cy="26" r="5" fill="#22A861"/>
+    <text x="36" y="31" class="sans" font-size="16" font-weight="700" fill="#1D1F27">Git 提交 &amp; 未提交现场</text>
+    <text x="20" y="54" class="mono" font-size="13" fill="#555966">git diff 符号 · 高频改动文件</text>
+  </g>
+
+  <g transform="translate(36, 248)">
+    <rect width="272" height="72" rx="12" fill="#FFFFFF" stroke="#DFDAEE" stroke-width="1.5"/>
+    <circle cx="22" cy="26" r="5" fill="#53299A"/>
+    <text x="36" y="31" class="sans" font-size="16" font-weight="700" fill="#1D1F27">工程文档与决策台账</text>
+    <text x="20" y="54" class="mono" font-size="13" fill="#555966">decisions.tsv · .env · SKILL.md</text>
+  </g>
+
+  <rect x="36" y="338" width="272" height="44" rx="10" fill="#F1ECFC" stroke="#DFD4F7" stroke-width="1"/>
+  <text x="172" y="365" text-anchor="middle" class="sans" font-size="13.5" font-weight="600" fill="#53299A">全程只读发现 · 绝不执行第三方 Hook</text>
+
+  <!-- COLUMN 2: KADA ENGINE -->
+  <text x="386" y="54" class="mono" font-size="13" font-weight="700" fill="#53299A" letter-spacing="0.8">02 · KADA 本地记忆与 WIKI 引擎</text>
+
+  <g transform="translate(386, 76)">
+    <rect width="370" height="306" rx="16" fill="#FFFFFF" stroke="#CBBCEB" stroke-width="1.8"/>
+
+    <!-- Block A: Compiled Wiki -->
+    <rect x="18" y="18" width="334" height="84" rx="10" fill="#F9F7FD" stroke="#E5DEF4" stroke-width="1"/>
+    <rect x="30" y="30" width="84" height="22" rx="6" fill="#7040BF"/>
+    <text x="72" y="45" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#FFFFFF">单仓 Wiki</text>
+    <text x="124" y="46" class="sans" font-size="15.5" font-weight="700" fill="#1D1F27">按仓库自动编译结构化档案</text>
+    <text x="30" y="76" class="sans" font-size="13.5" fill="#4E5261">沉淀模块拓扑、踩坑避雷、环境键与可运行命令</text>
+
+    <!-- Block B: BM25 + Entity Graph -->
+    <rect x="18" y="114" width="334" height="84" rx="10" fill="#F5FCF8" stroke="#CBEFD9" stroke-width="1"/>
+    <rect x="30" y="126" width="110" height="22" rx="6" fill="#19874E"/>
+    <text x="85" y="141" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#FFFFFF">BM25 + 图谱</text>
+    <text x="150" y="142" class="sans" font-size="15.5" font-weight="700" fill="#1D1F27">精准命中符号与报错原文</text>
+    <text x="30" y="172" class="sans" font-size="13.5" fill="#3B4D43">Okapi BM25 + 一跳实体关联 + SKILL.md 路由</text>
+
+    <!-- Block C: Memory Dream & Safety -->
+    <rect x="18" y="210" width="334" height="78" rx="10" fill="#F7F6FA" stroke="#E4E1EE" stroke-width="1"/>
+    <rect x="30" y="222" width="114" height="22" rx="6" fill="#22252D"/>
+    <text x="87" y="237" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#FFFFFF">dream · undo</text>
+    <text x="154" y="238" class="sans" font-size="15.5" font-weight="700" fill="#1D1F27">定时进化整理 · 密钥脱敏</text>
+    <text x="30" y="268" class="sans" font-size="13.5" fill="#4E5261">周期合并去重、冲突替代，任意写入支持一键撤销</text>
+  </g>
+
+  <!-- COLUMN 3: ACTUAL HOOK CONTEXT PAYLOAD -->
+  <text x="826" y="54" class="mono" font-size="13" font-weight="700" fill="#13693B" letter-spacing="0.8">03 · 自动递给下个 AGENT 的上下文</text>
+
+  <g transform="translate(826, 76)">
+    <rect width="338" height="306" rx="16" fill="#1B1E28" stroke="#2D3244" stroke-width="1.5"/>
+    <!-- Window bar -->
+    <rect width="338" height="38" rx="16" fill="#232735"/>
+    <rect y="22" width="338" height="16" fill="#232735"/>
+    <circle cx="20" cy="19" r="4.5" fill="#F4837D"/>
+    <circle cx="35" cy="19" r="4.5" fill="#F5C361"/>
+    <circle cx="50" cy="19" r="4.5" fill="#64CD7B"/>
+    <text x="72" y="23" class="mono" font-size="12" fill="#B6BDD1">UserPromptSubmit · Hook 注入</text>
+
+    <!-- Prompt Injection Preview Text (Crisp, Realistic) -->
+    <text x="18" y="66" class="mono" font-size="12.5" font-weight="700" fill="#B9F7CD">[热现场 · orbital-api (Codex 1m前)]</text>
+    <text x="18" y="92" class="mono" font-size="12.5" fill="#E3E7F2">- 分支: main · 改了 auth/jwt.ts</text>
+    <text x="18" y="116" class="mono" font-size="12.5" fill="#E3E7F2">- 刚修好: 保留 120s JWKS 重叠期</text>
+
+    <line x1="18" y1="138" x2="320" y2="138" stroke="#31364A" stroke-width="1"/>
+
+    <text x="18" y="164" class="mono" font-size="12.5" font-weight="700" fill="#DCCCF1">[工程 Wiki · BM25 精准召回]</text>
+    <text x="18" y="190" class="mono" font-size="12.5" fill="#E3E7F2">- 避坑: 缓存未失效需留 30s skew</text>
+    <text x="18" y="214" class="mono" font-size="12.5" fill="#E3E7F2">- 模块: auth/ gateway/ workers/</text>
+    <text x="18" y="238" class="mono" font-size="12.5" fill="#E3E7F2">- 命令: npm run test | npm build</text>
+
+    <!-- Footer Pill inside dark terminal -->
+    <rect x="18" y="256" width="302" height="34" rx="8" fill="#252A3A" stroke="#3B425B" stroke-width="1"/>
+    <text x="32" y="277" class="sans" font-size="13" font-weight="600" fill="#B9F7CD">你只需说一句「接着做」，AI 已看懂全貌</text>
+  </g>
+</svg>

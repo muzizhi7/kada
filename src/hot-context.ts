@@ -176,7 +176,7 @@ export class HotCapsuleStore {
       if (!s.projectLabel || s.projectLabel === "通用会话") continue;
       // Skip random-hash demo/scratch folders (e.g. QwenWork templates or Qoder hex temp dirs)
       if (/^[a-f0-9]{8,}$/i.test(s.projectLabel) || /^[a-z0-9]{12,}$/i.test(s.projectLabel)) continue;
-      if (s.project && /\\\.qwenworkcn\\|\\task-workspaces\\/i.test(s.project.replaceAll("/", "\\"))) continue;
+      if (s.project && /\/\.qwenworkcn\/|\/task-workspaces\//i.test(normalizePathKey(s.project) + "/")) continue;
       if (!s.project && now - s.updatedAt > 2 * 86_400_000) continue;
       const key = s.projectLabel.toLowerCase();
       const list = byProject.get(key) ?? [];

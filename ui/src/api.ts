@@ -404,7 +404,7 @@ export type Memory = {
   pending?: Proposal[];
   notices: string[];
   connections?: McpConnection[];
-  sources?: MemorySourceItem[];
+  sourceCatalog?: MemorySourceItem[];
   projects?: MemoryProjectItem[];
   understanding?: {
     text: string;
