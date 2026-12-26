@@ -467,7 +467,39 @@
     .launch .pill { font-size:15px; padding:0 21px; gap:10px }
     .launch .ghost { color:var(--white); border-color:rgba(216,196,243,.28); background:rgba(255,255,255,.04); box-shadow:none }
     .launch .copy .terminal { color:var(--mint-glow) }
-    .windows { width:1em; height:1em; fill:currentColor }
+    .release { grid-template-columns:minmax(0,1fr) minmax(0,1.04fr); text-align:left }
+    .release h2 { font-size:clamp(36px,4vw,62px); display:flex; align-items:baseline; gap:6px 16px; flex-wrap:wrap; margin-bottom:12px }
+    .release h2 small { color:var(--lilac); font-size:16px; font-weight:500; letter-spacing:0 }
+    .release p { font-size:14px; color:#bcc0d6; line-height:1.65; text-wrap:pretty }
+    .release code { font-family:var(--mono); color:var(--white); font-size:.96em; white-space:nowrap }
+    .packages { margin:22px 0 14px }
+    .package { padding:14px 0; border-top:1px solid var(--dark-line); display:grid; grid-template-columns:auto 1fr; gap:8px 15px; align-items:center }
+    .package:last-child { border-bottom:1px solid var(--dark-line) }
+    .package h3 { font-size:20px; line-height:1.3; letter-spacing:-.02em }
+    .package h3 small { display:block; font-size:13px; color:var(--grey); font-weight:500; letter-spacing:0 }
+    .package p { grid-column:1/-1; font-size:13.5px }
+    .variants,.extras { display:flex; flex-wrap:wrap; align-items:center }
+    .variants { gap:8px; justify-content:flex-end }
+    .variants a { display:grid; grid-template-columns:auto 1fr; gap:1px 11px; align-items:center; flex:1; min-width:max-content; max-width:158px; padding:8px 14px; border-radius:12px; background:#d8c4f312; border:1px solid #d8c4f33d; font-size:15px; font-weight:600 }
+    .variants .ico { grid-row:1/3; color:var(--mint-glow); width:18px }
+    .variants small { grid-column:2; color:#bbc0d7; font-weight:400; font-size:12px; font-variant-numeric:tabular-nums }
+    .variants a:hover { background:#d8c4f324; border-color:var(--lilac) }
+    .extras { gap:0 22px; position:relative; font-size:14px }
+    .extras a,.extras button { display:inline-flex; align-items:center; min-height:42px; gap:6px; color:var(--lilac) }
+    .extras :is(a,button):hover { color:var(--mint-glow); text-decoration:underline; text-underline-offset:4px }
+    .extras .ico { width:1.08em }
+    .release :is(a,button) { scroll-margin-top:calc(var(--nav) + 12px) }
+    .release :focus-visible { outline-color:var(--mint-glow) }
+    #developer-files { margin-top:30px }
+    #developer-files h3 { font-size:18px; margin-bottom:6px }
+    #developer-files .extras { gap:0 20px }
+    #developer-files button { text-decoration:underline; text-underline-offset:4px }
+    @media (max-width:1120px) and (min-width:1021px), (max-width:490px) {
+      .package { grid-template-columns:1fr }
+      .package h3 small { display:inline; margin-left:9px }
+      .variants { justify-content:flex-start }
+      .variants a { max-width:none; gap:0 7px; padding:8px 10px; font-size:14px }
+    }
     .github { display:inline-flex; gap:8px; align-items:center; padding:11px 4px; font-size:15.5px; color:var(--lilac) }
     .github .ico { width:15px; transform:rotate(-45deg) }
 
@@ -585,6 +617,12 @@
       footer { min-height:84px; font-size:13px; gap:12px }
       footer .brand { font-size:19px }
     }
+    @media (max-width:1020px) {
+      .release { max-width:630px; text-align:left; padding-top:3svh }
+      .release h2 { font-size:38px }
+      .release .app-frame-bar { gap:12px; flex-wrap:wrap }
+      .release .app-live-pill { display:none }
+    }
     @media (max-width:1024px) and (orientation:portrait), (max-width:620px) and (min-height:560px) {
       :root { --headline:min(16.5vw,8.8svh); --card:min(36vw,18.5svh) }
       .opening { top:11.5% }
@@ -661,7 +699,7 @@
       <a href="#lab">检索示例</a>
       <a href="#download">下载</a>
     </div>
-    <a href="#download" class="pill get">安装指南<svg class="ico arrow" aria-hidden="true"><use href="#right"/></svg></a>
+    <a href="#download" class="pill get"><span>安装指南</span><svg class="ico arrow" aria-hidden="true"><use href="#right"/></svg></a>
     <button class="menu" aria-label="展开导航" aria-controls="links" aria-expanded="false"></button>
   </nav>
 
@@ -678,7 +716,7 @@
           <p class="lead">允许本机读取后，在同一个项目里从 Codex 接到 Claude Code。</p>
           <p class="sources">Codex<i class="dot-sep">·</i>Claude Code<i class="dot-sep">·</i>Antigravity<i class="dot-sep">·</i>Pi<i class="dot-sep">·</i>Qoder<i class="dot-sep">·</i>Qwen Code</p>
           <div class="actions">
-            <a class="pill primary" href="#download">立即体验<svg class="ico arrow" aria-hidden="true"><use href="#down"/></svg></a>
+            <a class="pill primary" href="#download"><span>立即体验</span><svg class="ico arrow" aria-hidden="true"><use href="#down"/></svg></a>
             <button class="pill ghost copy" data-copy="npx @kada-ai/kada ui" aria-label="复制临时预览命令，需要 Node.js 24.7 或更高版本">
               <svg class="ico terminal" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 7 7-7 7m9 0h9"/></svg><code>npx @kada-ai/kada ui</code>
               <svg class="ico copies" aria-hidden="true"><use href="#sheets"/></svg>
@@ -819,6 +857,37 @@
       <div class="launch">
         <div class="pitch">
           <h2 id="launch-title"><span>换个 Agent，</span><br>不用重新介绍。</h2>
+          <div id="release-files" hidden>
+            <p id="runtime-note">按芯片选择下载包。内含 Node.js，建议安装 Git。</p>
+            <div class="packages">
+              <section class="package">
+                <h3>macOS <small>13.5+ · DMG</small></h3>
+                <div class="variants">
+                  <a data-file="mac-arm64" download>Apple 芯片</a>
+                  <a data-file="mac-x64" download>Intel</a>
+                </div>
+                <p>将 Kada 拖入「应用程序」，双击启动本地控制台。使用临时签名，未经 Apple 公证，系统可能阻止启动。<span data-needs="mac-x64">Intel 版已用 Rosetta 测试。</span></p>
+              </section>
+              <section class="package">
+                <h3>Windows <small>ZIP</small></h3>
+                <div class="variants">
+                  <a data-file="win-x64" download>x64</a>
+                  <a data-file="win-arm64" download>ARM64</a>
+                </div>
+                <p>解压到固定目录，运行 <code>KadaPet.exe</code>。<span data-needs="win-x64">x64 需 .NET Framework 4.8。</span><span data-needs="win-arm64">ARM64 需 Windows 11 和 .NET Framework 4.8.1。</span>未签名，待实机验证。</p>
+              </section>
+              <section class="package">
+                <h3>Linux <small>glibc · tar.gz</small></h3>
+                <div class="variants">
+                  <a data-file="linux-x64" download>x64</a>
+                  <a data-file="linux-arm64" download>ARM64</a>
+                </div>
+                <p>解压后进入 Kada 目录，运行 <code>./kada ui</code>。需要图形桌面、浏览器和 <code>xdg-open</code>。已在 Debian 容器测试。</p>
+              </section>
+            </div>
+            <div class="extras"><a data-file="checksums" download>SHA-256 校验清单</a></div>
+            <p>本机采集需要授权。云模型与接入的工具可能收到相关内容。</p>
+          </div>
           <ul class="proof">
             <li><svg class="ico" aria-hidden="true"><use href="#tick"/></svg>Node.js ≥ 24.7.0 · Git · 允许后本机采集</li>
             <li><svg class="ico" aria-hidden="true"><use href="#tick"/></svg>预览配置再接入 · 通道因客户端而异</li>
@@ -835,16 +904,29 @@
             <button class="github" data-guide="github" aria-haspopup="dialog">GitHub<svg class="ico" aria-hidden="true"><use href="#right"/></svg></button>
           </div>
         </div>
-        <figure class="preview">
-          <div class="app-frame">
-            <div class="app-frame-bar">
-              <span class="app-dots"><i></i><i></i><i></i></span>
-              <span>Kada · 个人记忆中枢</span>
-              <span class="app-live-pill">3D 伴侣 · 实时监听</span>
+        <div>
+          <figure class="preview">
+            <div class="app-frame">
+              <div class="app-frame-bar">
+                <span class="app-dots"><i></i><i></i><i></i></span>
+                <span>Kada · 个人记忆中枢</span>
+                <span class="app-live-pill">3D 伴侣 · 实时监听</span>
+              </div>
+              <img width="1160" height="800" src="./assets/kada-app-preview.png" alt="Kada 新版桌面端个人画像、跨工具吸收记录与 3D Kada 伴侣" loading="lazy" decoding="async">
             </div>
-            <img width="1160" height="800" src="./assets/kada-app-preview.png" alt="Kada 新版桌面端个人画像、跨工具吸收记录与 3D Kada 伴侣" loading="lazy" decoding="async">
+          </figure>
+          <div id="developer-files" hidden>
+            <h3>命令行与源码</h3>
+            <div class="extras">
+              <a data-file="npm" download>npm 包</a>
+              <button data-guide="install" data-needs="npm" aria-haspopup="dialog">安装说明</button>
+              <a data-file="source-zip" download>源码 ZIP</a>
+              <a data-file="source-tar" download>源码 tar.gz</a>
+              <button data-guide="github" aria-haspopup="dialog">GitHub 构建指南</button>
+            </div>
+            <p>需另备 Node.js ≥ 24.7.0 和 Git。npm 公共版和 GitHub 主分支可能与下载版本不同。</p>
           </div>
-        </figure>
+        </div>
       </div>
       <footer>
         <a class="brand" href="#home" aria-label="返回 Kada 首页"><svg class="logo" aria-hidden="true"><use href="#cube"/></svg>Kada</a>
@@ -867,6 +949,7 @@
   </dialog>
   <div class="notice" role="status" aria-live="polite"></div>
 
+  <script type="application/json" id="kada-downloads">null</script>
   <script src="./assets/kada-3d-widget.js" defer></script>
   <script>
     'use strict';
@@ -886,7 +969,7 @@
     // Mount Real 3D WebGL Kada C6 Pets after deferred 3D widget script loads (non-blocking first paint)
     let hero3d = null, sky3d = null;
     function initKada3DPets() {
-      if (typeof window.mountKada3D !== 'function' || reduced.matches) return;
+      if (typeof window.mountKada3D !== 'function' || reduced.matches || location.protocol==='file:') return;
       const heroPet = $('#hero-pet');
       const heroStage = $('#hero-3d-stage');
       hero3d = window.mountKada3D(heroStage, {
@@ -1097,7 +1180,7 @@
         blocks: [
           { cls: 'hit-skill', head: '[Kada 命中本地 Skill · 可按路径直接读取]', tag: 'score 5.8', parts: [{ code: 'oil-ui-pro → ~/.claude/skills/oil-ui-pro/SKILL.md' }, { br: true }, { code: 'frontend-coding-guidelines → ~/.codex/skills/frontend-coding-guidelines/SKILL.md' }] },
           { cls: 'hit-pitfall', head: '[跨工具实时红线 · 来自 Qoder → 自动拦截 Codex]', tag: 'score 26.4', parts: [{ text: '(踩坑·kada) 不要添加刷新按钮，类似冗余刷新控件全部删除；界面追求平静、结构化、一步可执行。' }] },
-          { cls: 'hit-doc', head: '[无损项目文档块 · kada/README.md]', tag: '原文直注', parts: [{ text: 'Web 工作台使用 React + Vite 构建，桌面壳由 Windows WebView2 承载，修改 UI 后同步 dist 并验证渲染。' }] }
+          { cls: 'hit-doc', head: '[无损项目文档块 · kada/README.md]', tag: '原文直注', parts: [{ text: 'Kada 的本地控制台使用 React 和 Vite。修改界面后运行 npm run build 重新构建 dist，再验证页面。' }] }
         ]
       },
       port: {
@@ -1109,7 +1192,7 @@
         blocks: [
           { cls: 'hit-skill', head: '[Kada 命中本地 Skill · 工程实验与评审]', tag: 'score 4.8', parts: [{ code: 'empirical-engineering → ~/.codex/skills/empirical-engineering/SKILL.md' }, { br: true }, { code: 'review-agent → ~/.codex/skills/.system/review-agent/SKILL.md' }] },
           { cls: 'hit-pitfall', head: '[Wiki 运行规范 · 实体 1-hop 命中 dataops-agent-pi]', tag: 'score 37.8', parts: [{ text: 'http://127.0.0.1:3301 是正在运行的真实数据 next dev 实例，严禁直接杀进程或污染数据，验证请使用隔离端口。' }] },
-          { cls: 'hit-doc', head: '[无损项目文档块 · README.md · 开发与测试]', tag: '原文直注', parts: [{ text: '开发用 ' }, { code: 'node scripts/dev.mjs' }, { text: '，构建用 ' }, { code: 'node scripts/build.mjs' }, { text: '，启动 ' }, { code: 'next start' }, { text: '，Node 22.19+ / pnpm 11.7。' }] }
+          { cls: 'hit-doc', head: '[无损项目文档块 · README.md · 开发与测试]', tag: '原文直注', parts: [{ text: '测试前先确认端口是否已占用。独立测试使用单独的工作目录和端口，结束后只停止这次测试启动的服务。' }] }
         ]
       },
       code: {
@@ -1476,6 +1559,53 @@
     document.addEventListener('visibilitychange',()=>{ schedule(); if(document.hidden){ ambientActive=false; if(ambientFrame) cancelAnimationFrame(ambientFrame); ambientFrame=0; sky3d?.setActive(false); hero3d?.setActive(false); } });
     reduced.addEventListener('change',()=>{ body.classList.remove('arrive'); measure(); jump(current,false); });
 
+    // The release build embeds only files that it actually staged for download.
+    function showPackages() {
+      const downloads = $('#release-files'), developer = $('#developer-files');
+      let release;
+      try { release=JSON.parse($('#kada-downloads').textContent); } catch { /* Use the source checkout guides. */ }
+      const entries=Array.isArray(release?.files) && typeof release.version==='string' ? release.files : [];
+      const files=new Map(entries.filter(file =>
+        /^\.\/downloads\/[A-Za-z0-9][A-Za-z0-9._-]+$/.test(file?.url) && Number.isSafeInteger(file.bytes) && file.bytes>0
+      ).map(file=>[file.id,file]));
+      for (const a of all('a[data-file]')) {
+        const file=files.get(a.dataset.file);
+        if (!file) { a.remove(); continue; }
+        const platform=a.closest('.package')?.querySelector('h3').textContent;
+        const size=file.bytes<1000000 ? Math.ceil(file.bytes/1000)+' KB' : (file.bytes/1000000).toFixed(1)+' MB';
+        a.href=file.url;
+        a.setAttribute('aria-label',['下载',platform,a.textContent,size].filter(Boolean).join(' '));
+        a.insertAdjacentHTML('afterbegin','<svg class="ico" aria-hidden="true"><use href="#down"/></svg>');
+        if (platform) {
+          const note=document.createElement('small');
+          note.textContent=size;
+          a.append(note);
+        }
+      }
+      if (!$('a[data-file]')) {
+        downloads.remove();
+        developer.remove();
+        return;
+      }
+      all('[data-needs]').forEach(el=>{ if (!files.has(el.dataset.needs)) el.remove(); });
+      all('.package').forEach(group=>{ if (!group.querySelector('a')) group.remove(); });
+      if (!$('.package')) { $('.packages').remove(); $('#runtime-note').remove(); }
+      $('.launch').classList.add('release');
+      $('.pitch .proof').remove();
+      $('.pitch .actions').remove();
+      $('.get span').textContent='下载 Kada';
+      $('.hero .primary span').textContent='下载 Kada';
+      // A registry preview may use an older version than this build.
+      $('.hero .copy').remove();
+      $('#launch-title').textContent='下载 Kada';
+      const version=document.createElement('small');
+      version.textContent=(release.version.includes('-')?'候选版 ':'版本 ')+release.version;
+      $('#launch-title').append(version);
+      downloads.hidden=developer.hidden=false;
+      return files.get('npm')?.url;
+    }
+    const localPackage=showPackages();
+
     measure();
     if (location.hash) {
       jump(location.hash.slice(1),false);
@@ -1506,6 +1636,16 @@
         '打开仓库'
       ]
     };
+    if (localPackage) {
+      guides.install=[
+        '安装下载的 npm 包',
+        '先下载本页的 npm 包。准备 Node.js ≥ 24.7.0 和 Git，在下载目录打开终端，联网安装依赖。',
+        'npm install -g ./'+localPackage.split('/').pop()+'\nkada ui',
+        '复制安装命令',
+        '升级前请先保存任务并停止旧服务。打开控制台后，在「连接」中选择允许读取的来源，检查配置后再接入工具。',
+        guides.install[5],guides.install[6]
+      ];
+    }
     let trigger=null, notification=0;
     function present(data,button) {
       trigger=button;

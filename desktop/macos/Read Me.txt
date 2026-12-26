@@ -1,0 +1,12 @@
+Kada for macOS  ·  测试版
+
+1. 将 Kada 拖到 Applications（应用程序），再从那里打开。应用自带 Node.js，在默认浏览器里打开本机控制台。部分功能需要 Git。
+2. 首次连接前核对数据来源和接入范围。本机读取和模型整理须分别允许。工具可能把上下文发送给其模型。
+3. 保持安装路径稳定。关闭浏览器不会停止后台。数据默认保留在 ~/.kada，与默认 npm 安装共享。
+4. 升级或卸载前，先保存任务，在控制台断开工具，备份需要的数据并停止后台。将应用移到废纸篓不会清除已有数据。
+
+在终端中停止后台，可使用以下命令（按实际安装位置调整）。
+/Applications/Kada.app/Contents/Resources/kada/bin/kada stop --yes --no-env-file
+
+本构建仅作本机临时签名，未通过 Apple 开发者签名与公证。若系统阻止启动，请改用 npm 入口。
+项目与使用说明  https://github.com/muzizhi7/kada

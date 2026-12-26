@@ -12,3 +12,5 @@ __pycache__/
 *.pyc
 desktop-model.json
 memory-consent.json
+/release-files/
+/release-site/

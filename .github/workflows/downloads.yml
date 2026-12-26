@@ -1,0 +1,95 @@
+name: Build and verify website downloads
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: ./desktop/windows/build.ps1 -OutputDirectory "$env:RUNNER_TEMP\windows-host"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-host
+          path: ${{ runner.temp }}/windows-host
+          if-no-files-found: error
+          retention-days: 1
+
+  site:
+    needs: host
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-host
+          path: ${{ runner.temp }}/windows-host
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: |
+          mkdir release-files
+          npm pack --ignore-scripts --pack-destination release-files
+          node scripts/package-desktop.mjs --windows "$RUNNER_TEMP/windows-host"
+          bash desktop/macos/smoke.sh release-files/*-mac-"$(node -p process.arch)".dmg
+          node scripts/package-site.mjs
+          cd release-site/downloads
+          shasum -a 256 -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kada-website
+          path: release-site/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  verify-linux:
+    needs: site
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: kada-website
+          path: release-site
+      - run: sh scripts/smoke-linux.sh release-site/downloads/*-linux-${{ matrix.arch }}.tar.gz
+
+  verify-windows:
+    needs: site
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: kada-website
+          path: release-site
+      - shell: pwsh
+        run: |
+          $file = Get-Item release-site/downloads/*-win-x64.zip
+          $dir = Join-Path $env:RUNNER_TEMP 'test'
+          Expand-Archive -LiteralPath $file.FullName -DestinationPath $dir
+          $env:KADA_WINDOWS_DATA_DIR = Join-Path $env:RUNNER_TEMP 'isolated-data'
+          $env:KADA_WINDOWS_PORT = '24317'
+          $test = Start-Process -FilePath "$dir\Kada\KadaPet.exe" -ArgumentList '--self-test' -PassThru -Wait
+          Get-Content "$env:KADA_WINDOWS_DATA_DIR\windows-pet-selftest.log"
+          if ($test.ExitCode -ne 0) { throw "Kada self-test failed ($($test.ExitCode))" }

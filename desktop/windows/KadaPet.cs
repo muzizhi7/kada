@@ -43,9 +43,16 @@ static class Program {
     }
     static string MutexName() { if(String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KADA_WINDOWS_DATA_DIR")))return "Local\\KadaWindowsPet-Luke-v1"; using (var sha = SHA256.Create()) return "Local\\KadaWindowsPet-" + BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(Data.ToUpperInvariant()))).Replace("-", "").Substring(0,24); }
     [STAThread] public static void Main(string[] args) {
+        bool selfTest = args.Contains("--self-test");
+        // Reject before creating files or contacting the daemon in a real profile.
+        if (selfTest && (String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KADA_WINDOWS_DATA_DIR")) ||
+                         (Directory.Exists(Data) && Directory.EnumerateFileSystemEntries(Data).Any()))) {
+            Environment.ExitCode = 2;
+            return;
+        }
         bool owner;
         using (var mutex = new Mutex(true, MutexName(), out owner)) {
-            if (!owner) return;
+            if (!owner) { if (selfTest) Environment.ExitCode = 2; return; }
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (sender, e) => MessageBox.Show(e.Exception.Message, "Kada");
             EnableHighDpi();
@@ -53,7 +60,11 @@ static class Program {
             Application.SetCompatibleTextRenderingDefault(false);
             Directory.CreateDirectory(Data);
             if (!File.Exists(ConfigFile)) File.WriteAllText(ConfigFile, Json.Write(new { dataDir = Data, port = Convert.ToInt32(Environment.GetEnvironmentVariable("KADA_WINDOWS_PORT") ?? "14317"), maxSubagents = 3, maxDurationMs = 3600000, maxEstimatedCostUsd = 0.25, discovery = true, web = false, learning = false, review = false }), new UTF8Encoding(false));
-            if (args.Contains("--self-test")) { SelfTest.Run(); return; }
+            if (selfTest) {
+                try { SelfTest.Run(); }
+                catch (Exception) { Environment.ExitCode = 1; } // Details in windows-pet-selftest.log
+                return;
+            }
             var pet = new PetForm();
             if (args.Contains("--open-chat")) pet.Shown += (sender, e) => pet.BeginInvoke(new Action(pet.OpenChat));
             Application.Run(pet);
@@ -179,6 +190,14 @@ sealed class PetForm : Form {
         menu.Items.Add("隐藏宠物", null, (s,e) => Hide());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出宠物（后台任务保留）", null, (s,e) => Close());
+        menu.Items.Add("停止后台并退出", null, async (s,e) => {
+            if (MessageBox.Show("停止后台会中断当前运行。请先保存工作，再确认退出。", "Kada",
+                MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+            try {
+                await backend.Call("/v1/shutdown", new { confirmed = true });
+                Close();
+            } catch (Exception ex) { MessageBox.Show("未能停止后台，请检查数据目录中的 daemon.log。\n" + ex.Message, "Kada"); }
+        });
         ContextMenuStrip = menu;
         tray = new NotifyIcon { Text = "Kada · Windows 桌面伙伴", Icon = Mascot.Icon(), Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += async (s,e) => { Show(); await OpenModernUi(); };
@@ -338,7 +357,6 @@ static class SelfTest {
         result.Add("PASS structured inbox settings retain values and reject empty or excessive groups");
     }
     public static void Run() {
-        if(String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KADA_WINDOWS_DATA_DIR")))throw new Exception("Self-test requires isolated KADA_WINDOWS_DATA_DIR");
         var result=new List<string>();
         using(var backend=new Backend()) {
             try {
@@ -350,7 +368,20 @@ static class SelfTest {
                 result.Add("PASS backend starts and returns supported models");
                 var environment=backend.Call("/v1/environment").GetAwaiter().GetResult();
                 if(!Object.Equals(Json.Get(environment,"enabled"),false))throw new Exception("Unexpected memory scan enabled");
-                result.Add("PASS discovery stays disabled");
+                var selection = Json.Get(portrait, "selection");
+                var live = backend.Call("/v1/environment/live-feed").GetAwaiter().GetResult();
+                if (!Object.Equals(Json.Get(selection,"sessions"),false) || !Object.Equals(Json.Get(selection,"modelSessions"),false)
+                    || !Object.Equals(Json.Get(live,"watching"),false)) throw new Exception("New profiles must not read or send session data");
+                result.Add("PASS discovery, session watch and session sharing stay disabled");
+                var ui = backend.Call("/v1/ui-session", new {}).GetAwaiter().GetResult();
+                var config = Json.Read(File.ReadAllText(Program.ConfigFile));
+                var expected = "http://127.0.0.1:" + Json.Text(config,"port") + "/?s=";
+                if (!Json.Text(ui,"url").StartsWith(expected, StringComparison.Ordinal)) throw new Exception("Unexpected UI port");
+                using (var browser = new HttpClient(new HttpClientHandler { UseProxy = false })) {
+                    var html = browser.GetStringAsync(Json.Text(ui,"url")).GetAwaiter().GetResult();
+                    if (!html.Contains("id=\"root\"")) throw new Exception("UI is missing");
+                }
+                result.Add("PASS one-time login and packaged UI on the configured port");
                 backend.Call("/v1/tasks").GetAwaiter().GetResult();result.Add("PASS authenticated task list");
                 var inbox=backend.Call("/v1/inbox").GetAwaiter().GetResult();
                 if(Json.Get(inbox,"settings")==null)throw new Exception("Missing inbox settings");
