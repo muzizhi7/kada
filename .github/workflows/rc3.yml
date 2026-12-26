@@ -1,0 +1,158 @@
+name: Verify RC3 and prepare the private release draft
+on:
+  push:
+    branches: [qa/rc3-acceptance]
+    paths: [.github/workflows/rc3.yml]
+permissions:
+  contents: read
+  actions: read
+env:
+  CANDIDATE: 4bf0de57e2ac7557724980085bbe7c6d89efb89e
+jobs:
+  provider:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Export only the synthetic handoffs
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          node scripts/check-model-handoff.mjs --json > "$RUNNER_TEMP/fixtures.json"
+      - name: Run a separate OpenAI-compatible Qwen endpoint on an isolated network
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 --max-time 150 -o llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b13718/llama-b13718-bin-ubuntu-x64.tar.gz
+          curl -fsSL --retry 2 --max-time 240 -o model.gguf https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf
+          echo "0aeb71e7a2227da4e52ce64b9af50a5eb7d232730f846cd3d586392cbd50e0ff  llama.tar.gz" | sha256sum -c -
+          echo "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e  model.gguf" | sha256sum -c -
+          tar xzf llama.tar.gz
+          docker pull node:24-bookworm-slim
+          docker network create --internal kada
+          addr=$(docker network inspect kada -f '{{(index .IPAM.Config 0).Gateway}}')
+          LD_LIBRARY_PATH="$PWD/llama-b13718" llama-b13718/llama-server -m model.gguf -a qwen --host "$addr" --port 18210 --offline --no-ui -np 1 -t 3 -c 4096 --temp 0 --seed 14 > server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for i in {1..60}; do curl --noproxy '*' -fs "http://$addr:18210/health" && break; sleep 1; done
+          curl --noproxy '*' -fs "http://$addr:18210/health" || { tail -20 server.log; exit 1; }
+          docker run -i --rm --network kada --read-only --cap-drop ALL -v "$PWD/fixtures.json:/cases.json:ro" -e "ENDPOINT=http://$addr:18210/v1/chat/completions" node:24-bookworm-slim node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import assert from 'node:assert/strict'
+          const input=JSON.parse(fs.readFileSync('/cases.json'))
+          assert.equal(input.length,2)
+          for(const {system,messages,expected} of input) {
+            const started=Date.now()
+            const res=await fetch(process.env.ENDPOINT,{
+              method:'POST',headers:{'Content-Type':'application/json'},redirect:'error',signal:AbortSignal.timeout(60000),
+              body:JSON.stringify({model:'qwen',messages:[{role:'system',content:system},...messages],temperature:0,max_tokens:100,response_format:{type:'json_object'}})
+            })
+            assert(res.ok)
+            const {choices}=await res.json()
+            const answer=JSON.parse(choices[0].message.content)
+            console.log('Qwen 1.5B served via HTTP',JSON.stringify(answer),Date.now()-started,'ms')
+            assert.deepEqual(answer,expected)
+          }
+          NODE
+  silicon:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51934641184
+          name: portable
+          path: release-files
+      - run: |
+          test "$(node -p process.arch)" = arm64
+          npm ci --ignore-scripts
+          npm run build
+          node scripts/package-desktop.mjs --targets mac-arm64
+          bash desktop/macos/smoke.sh release-files/*-mac-arm64.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-arm64
+          path: release-files/*-mac-arm64.dmg
+          compression-level: 0
+          retention-days: 4
+  bundle:
+    needs: silicon
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - name: Check source build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(gh api repos/muzizhi7/kada/actions/runs/51934641184 --jq .head_sha)" = "$CANDIDATE"
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51934641184
+          name: portable
+          path: release-files
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51934641184
+          name: mac-x64
+          path: release-files
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-arm64
+          path: release-files
+      - run: |
+          node scripts/package-site.mjs --github-release
+          cd release-site/downloads
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: draft-site
+          path: release-site/
+          include-hidden-files: true
+          compression-level: 0
+          retention-days: 5
+  draft:
+    needs: bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: draft-site
+          path: staging
+      - name: Add files only to the existing unpublished RC3 draft
+        working-directory: staging/downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: muzizhi7/kada
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          test "$(find . -type f | wc -l)" = 10
+          gh api repos/muzizhi7/kada/releases/498294233 | jq -e --arg sha "$CANDIDATE" '.draft and .prerelease and .tag_name=="v0.8.2-rc.3" and .target_commitish==$sha and (.assets|length)==0'
+          gh release upload v0.8.2-rc.3 ./*
+          gh api repos/muzizhi7/kada/releases/498294233 | jq -e '.draft and (.assets|length)==10'
+          gh api repos/muzizhi7/kada/releases/498294233/assets --jq '.[] | [.digest[7:], .name] | join("  ")' | sha256sum -c -
