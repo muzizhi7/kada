@@ -19,16 +19,16 @@ export async function ensureDaemon(config: Config, configFile?: string, skipEnv 
     return { started: false };
   }
   try {
-    const response = await fetch(`http://127.0.0.1:${config.port}/health`, { signal: AbortSignal.timeout(1000) });
+    const response = await fetch(`http://127.0.0.1:${config.port}/health`, { redirect: "error", signal: AbortSignal.timeout(1000) });
     const health = await response.json() as { status?: string; version?: string; buildId?: string; capabilities?: string[] };
     if (response.ok && health.status === "ok" && health.version && health.version !== VERSION) {
-      throw new Error(`后台服务版本为 ${health.version}，当前客户端需要 ${VERSION}。请先重启原来的后台服务（npm run dev），再运行聊天。`);
+      throw new Error(`后台服务版本为 ${health.version}，当前客户端需要 ${VERSION}。请运行 kada stop --yes，再用 kada ui 或 kada chat 重启服务。`);
     }
     if (response.ok && health.status === "ok" && health.version === VERSION && !health.capabilities?.includes("ordinary-chat")) {
-      throw new Error("后台服务尚未加载普通会话功能，请重启原来的后台服务（npm run dev），再运行聊天。已有会话和任务会保留。");
+      throw new Error("后台服务尚未加载普通会话功能，请运行 kada stop --yes 后重启。已有会话和任务会保留。");
     }
     if (response.ok && health.status === "ok" && health.version === VERSION && (BUILD_ID === "unbuilt" || health.buildId !== BUILD_ID)) {
-      throw new Error("后台服务与当前代码构建不一致，请先重启原来的后台服务并重新构建。已有会话和任务会保留。");
+      throw new Error("后台服务与当前代码构建不一致，请运行 kada stop --yes 后重启。已有会话和任务会保留。");
     }
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("后台服务")) throw error;
@@ -49,7 +49,9 @@ export async function ensureDaemon(config: Config, configFile?: string, skipEnv 
   child.once("exit", () => { ended = true; });
   child.unref();
   await log.close();
-  const deadline = Date.now() + 15_000;
+  // A cold start competes with builds on the same machine. Return as soon as
+  // the authenticated endpoint is ready, even when the startup ceiling is high.
+  const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     if (failure) throw new Error(`无法启动后台服务：${failure}`);
     if (await client.healthy()) {
@@ -59,5 +61,6 @@ export async function ensureDaemon(config: Config, configFile?: string, skipEnv 
     if (ended) break;
     await setTimeout(150);
   }
-  throw new Error(`后台服务未能就绪。请查看 ${logfile}`);
+  if (ended) throw new Error(`后台服务已退出。请查看 ${logfile}`);
+  throw new Error(`已等待 30 秒，后台服务可能仍在启动。请稍后重试或查看 ${logfile}`);
 }

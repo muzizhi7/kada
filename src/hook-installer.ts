@@ -1,7 +1,9 @@
-import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+import { stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isObject, readExternal, settingsJson, writeExternal } from "./external-config.js";
+import { errorText } from "./util.js";
+import { assertPersistentInstall } from "./install-path.js";
 
 export type HookTarget = "claude" | "codex" | "qwen" | "qoder" | "gemini";
 
@@ -13,6 +15,7 @@ export type HookMountStatus = {
   file: string;
   detected: boolean;
   installed: boolean;
+  warning?: string;
 };
 
 const KADA_MARKER = "Kada Shared Brain";
@@ -32,19 +35,45 @@ async function detectAny(home: string, rels: readonly string[]): Promise<boolean
   return false;
 }
 
-type HookCommandEntry = { type: string; command: string; timeout?: number; statusMessage?: string };
-type HookGroupEntry = { matcher?: string; hooks?: HookCommandEntry[] };
+const events = ["SessionStart", "UserPromptSubmit", "BeforeAgent", "Stop"];
 
-function isKadaGroup(group: unknown): boolean {
-  if (!group || typeof group !== "object") return false;
-  const hooks = (group as HookGroupEntry).hooks;
-  if (!Array.isArray(hooks)) return false;
-  return hooks.some(h =>
-    h && typeof h === "object" && (
-      h.statusMessage?.includes(KADA_MARKER) ||
-      (typeof h.command === "string" && /memory-hook\.(?:js|ts)\b/.test(h.command))
-    ),
-  );
+// Legacy installations already include both the exact marker and this command
+// shape. Neither a basename nor a human-readable status by itself proves ownership.
+function owned(entry: unknown, dataDir?: string): boolean {
+  if (!isObject(entry) || entry.type !== "command" || entry.statusMessage !== KADA_MARKER || typeof entry.command !== "string") return false;
+  const match = /^"(?:[^"\\]|\\.)+" (?:--import "(?:[^"\\]|\\.)+" )?("(?:[^"\\]|\\.)+") (?:session-start|prompt|stop) ("(?:[^"\\]|\\.)+")(?: (?:gemini|codex|claude|qwen|qoder))?$/.exec(entry.command);
+  if (!match) return false;
+  try {
+    return /[/\\](?:dist[/\\]memory-hook\.js|src[/\\]memory-hook\.ts)$/.test(JSON.parse(match[1]!))
+      && (!dataDir || resolve(JSON.parse(match[2]!)) === resolve(dataDir));
+  } catch { return false; }
+}
+
+function removeOwned(doc: Record<string, unknown>, dataDir?: string) {
+  if (doc.hooks === undefined) return false;
+  if (!isObject(doc.hooks)) throw new Error("hooks 字段不是对象，已保留原配置");
+  let changed = false;
+  for (const event of events) {
+    const groups = doc.hooks[event];
+    if (groups === undefined) continue;
+    if (!Array.isArray(groups)) throw new Error(event + " 不是 Hook 数组，已保留原配置");
+    const next: unknown[] = [];
+    for (const group of groups) {
+      if (!isObject(group) || !Array.isArray(group.hooks)) throw new Error(event + " 分组格式异常，已保留原配置");
+      const keep = group.hooks.filter(h => !owned(h, dataDir));
+      if (keep.length === group.hooks.length) next.push(group);
+      else {
+        changed = true;
+        if (keep.length || Object.keys(group).some(key => key !== "matcher" && key !== "hooks")) {
+          next.push({ ...group, hooks: keep });
+        }
+      }
+    }
+    if (next.length || !groups.length) doc.hooks[event] = next;
+    else delete doc.hooks[event];
+  }
+  if (changed && !Object.keys(doc.hooks).length) delete doc.hooks;
+  return changed;
 }
 
 function buildHookCommand(mode: "session-start" | "prompt" | "stop", dataDir: string, target: HookTarget): string {
@@ -53,7 +82,7 @@ function buildHookCommand(mode: "session-start" | "prompt" | "stop", dataDir: st
   const node = JSON.stringify(process.execPath);
   const script = JSON.stringify(entry);
   const data = JSON.stringify(resolve(dataDir));
-  const agentArg = target === "gemini" ? " gemini" : "";
+  const agentArg = " " + target;
   if (source) {
     const tsx = JSON.stringify(import.meta.resolve("tsx"));
     return `${node} --import ${tsx} ${script} ${mode} ${data}${agentArg}`;
@@ -61,51 +90,16 @@ function buildHookCommand(mode: "session-start" | "prompt" | "stop", dataDir: st
   return `${node} ${script} ${mode} ${data}${agentArg}`;
 }
 
-async function atomicWrite(file: string, content: string): Promise<void> {
-  await mkdir(dirname(file), { recursive: true });
-  const temp = `${file}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temp, content, "utf8");
-    await rename(temp, file);
-  } catch (error) {
-    await unlink(temp).catch(() => {});
-    throw error;
-  }
-}
-
-async function readSettingsJson(file: string): Promise<Record<string, unknown>> {
-  try {
-    const raw = await readFile(file, "utf8");
-    if (!raw.trim()) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("目标配置文件不是合法的 JSON 对象，已停止修改以保护原文件");
-    }
-    return parsed as Record<string, unknown>;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw error instanceof SyntaxError ? new Error("目标配置文件 JSON 格式有误，已停止修改") : error;
-  }
-}
-
-function hasKadaHooks(doc: Record<string, unknown>): boolean {
-  const hooks = doc.hooks;
-  if (!hooks || typeof hooks !== "object" || Array.isArray(hooks)) return false;
-  const h = hooks as Record<string, unknown>;
-  return ["SessionStart", "UserPromptSubmit", "BeforeAgent", "Stop"].some(event =>
-    Array.isArray(h[event]) && (h[event] as unknown[]).some(isKadaGroup),
-  );
-}
-
-export async function inspectHooks(home: string): Promise<HookMountStatus[]> {
+export async function inspectHooks(home: string, dataDir?: string): Promise<HookMountStatus[]> {
   const items = await Promise.all(TARGETS.map(async spec => {
     const file = join(home, spec.rel);
     const detected = await detectAny(home, spec.detectRels);
-    let installed = false;
+    const common = { target: spec.target, name: spec.name, file, detected };
     try {
-      installed = hasKadaHooks(await readSettingsJson(file));
-    } catch { /* ignore */ }
-    return { target: spec.target, name: spec.name, file, detected, installed };
+      return { ...common, installed: removeOwned(settingsJson(await readExternal(file)), dataDir) };
+    } catch (error) {
+      return { ...common, installed: false, warning: errorText(error) };
+    }
   }));
   return items.sort((a, b) => Number(b.installed) - Number(a.installed) || Number(b.detected) - Number(a.detected));
 }
@@ -114,14 +108,16 @@ export async function installHooks(options: { target: HookTarget; home: string; 
   const spec = TARGETS.find(t => t.target === options.target);
   if (!spec) throw new Error(`不支持的 Hook 目标：${String(options.target)}`);
   const file = join(options.home, spec.rel);
-  const doc = await readSettingsJson(file);
-  const existingHooks = doc.hooks && typeof doc.hooks === "object" && !Array.isArray(doc.hooks)
-    ? { ...(doc.hooks as Record<string, unknown>) }
-    : {};
+  assertPersistentInstall();
+  const raw = await readExternal(file);
+  const doc = settingsJson(raw);
+  const before = JSON.stringify(doc);
+  removeOwned(doc, options.dataDir);
+  const existingHooks = (doc.hooks ?? {}) as Record<string, unknown[]>;
 
   const upsertEvent = (event: string, matcher: string | undefined, mode: "session-start" | "prompt" | "stop", timeout: number) => {
-    const prev = Array.isArray(existingHooks[event]) ? (existingHooks[event] as unknown[]).filter(g => !isKadaGroup(g)) : [];
-    const entry: HookGroupEntry = {
+    const prev = existingHooks[event] ?? [];
+    const entry = {
       ...(matcher ? { matcher } : {}),
       hooks: [{
         type: "command",
@@ -135,51 +131,24 @@ export async function installHooks(options: { target: HookTarget; home: string; 
 
   // Gemini CLI uses BeforeAgent for prompt-time injection instead of UserPromptSubmit.
   const promptEvent = options.target === "gemini" ? "BeforeAgent" : "UserPromptSubmit";
-  if (options.target === "gemini" && Array.isArray(existingHooks.UserPromptSubmit)) {
-    const cleaned = (existingHooks.UserPromptSubmit as unknown[]).filter(g => !isKadaGroup(g));
-    if (cleaned.length) existingHooks.UserPromptSubmit = cleaned;
-    else delete existingHooks.UserPromptSubmit;
-  }
   upsertEvent("SessionStart", "startup|resume", "session-start", 5);
   upsertEvent(promptEvent, undefined, "prompt", 3);
   upsertEvent("Stop", undefined, "stop", 3);
 
   doc.hooks = existingHooks;
-  await atomicWrite(file, JSON.stringify(doc, null, 2) + "\n");
+  if (before !== JSON.stringify(doc)) await writeExternal(options.home, file, raw, JSON.stringify(doc, null, 2) + "\n");
   return { target: spec.target, name: spec.name, file, detected: true, installed: true };
 }
 
-export async function uninstallHooks(options: { target: HookTarget; home: string }): Promise<HookMountStatus> {
+export async function uninstallHooks(options: { target: HookTarget; home: string; dataDir?: string }): Promise<HookMountStatus> {
   const spec = TARGETS.find(t => t.target === options.target);
   if (!spec) throw new Error(`不支持的 Hook 目标：${String(options.target)}`);
   const file = join(options.home, spec.rel);
-  let doc: Record<string, unknown>;
-  try {
-    doc = await readSettingsJson(file);
-  } catch {
-    const detected = await detectAny(options.home, spec.detectRels);
-    return { target: spec.target, name: spec.name, file, detected, installed: false };
+  const raw = await readExternal(file);
+  const doc = settingsJson(raw);
+  if (removeOwned(doc, options.dataDir)) {
+    await writeExternal(options.home, file, raw, JSON.stringify(doc, null, 2) + "\n");
   }
-
-  if (doc.hooks && typeof doc.hooks === "object" && !Array.isArray(doc.hooks)) {
-    const nextHooks = { ...(doc.hooks as Record<string, unknown>) };
-    let changed = false;
-    for (const event of ["SessionStart", "UserPromptSubmit", "BeforeAgent", "Stop"]) {
-      if (!Array.isArray(nextHooks[event])) continue;
-      const filtered = (nextHooks[event] as unknown[]).filter(g => !isKadaGroup(g));
-      if (filtered.length !== (nextHooks[event] as unknown[]).length) {
-        changed = true;
-        if (filtered.length) nextHooks[event] = filtered;
-        else delete nextHooks[event];
-      }
-    }
-    if (changed) {
-      if (Object.keys(nextHooks).length) doc.hooks = nextHooks;
-      else delete doc.hooks;
-      await atomicWrite(file, JSON.stringify(doc, null, 2) + "\n");
-    }
-  }
-
   const detected = await detectAny(options.home, spec.detectRels);
   return { target: spec.target, name: spec.name, file, detected, installed: false };
 }

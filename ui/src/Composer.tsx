@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
-import { ArrowUp, Check, LoaderCircle, Pause, Play, Plus, Square, X } from "lucide-react";
+import { ArrowUp, Box, Check, ChevronDown, Folder, LoaderCircle, Pause, Play, Plus, Square, X } from "lucide-react";
+import { fileName } from "./api";
 import { useKada } from "./useKada";
 
 function Review() {
@@ -31,7 +32,7 @@ function Controls() {
 }
 
 export function Composer() {
-  const { draft, setDraft, send, busy, task, selection, demo } = useKada();
+  const { draft, setDraft, send, busy, task, selection, demo, workspace, meta, showDialog, portrait, activeHandoff, discardHandoff } = useKada();
   const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const field = input.current!;
@@ -42,29 +43,46 @@ export function Composer() {
     paused: "继续任务后即可发送消息", cancelled: "任务已取消，请开启新对话",
     budget_limited: "请先检查任务预算", awaiting_approval: "请先处理上方的授权请求",
   };
-  const hint = selection && !task ? "正在载入任务…" : task?.automation ? "定时任务请在收件箱中管理" : hints[task?.status ?? ""];
+  const summarizing = task?.handoffSummary && ["running", "pending"].includes(task.status);
+  const hint = selection && !task ? "正在载入任务…" : summarizing ? "正在整理交接摘要…" :
+    task?.automation ? "定时任务请在收件箱中管理" : hints[task?.status ?? ""];
+  const modelLabel = portrait.model?.split("/").slice(1).join("/") || portrait.model || "选择模型";
+  const key = navigator.platform.includes("Mac") ? "⌘" : "Ctrl";
   const canSend = !hint && !busy && !!draft.trim();
   return <div className="composer">
     <div className="composer-inner">
       <Review />
       <Controls />
+      {activeHandoff && <div className="draft-source">
+        <div><strong>{activeHandoff.project}</strong><code>{activeHandoff.path}</code></div>
+        <button disabled={!!busy} title="移除交接草稿，回到之前的工作区" onClick={discardHandoff}><X />移除</button>
+      </div>}
       <div className="input-bar">
         <textarea ref={input} id="message" rows={1} aria-label="消息" value={draft} maxLength={32000}
-          disabled={!!hint} placeholder={hint || (demo ? "开始新的对话…" : selection ? "补充说明或继续对话…" : "给 Kada 发消息，或描述想完成的任务…")}
+          disabled={!!hint} readOnly={busy === "send"} placeholder={hint || (demo ? "开始新的对话…" : selection ? "补充说明或继续对话…" : "给 Kada 发消息，或描述你想完成的任务…")}
           onChange={event => setDraft(event.target.value)}
           onKeyDown={event => {
-            if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+            if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && event.keyCode !== 229) {
               event.preventDefault();
               if (canSend) send();
             }
           }} />
         <div className="input-tools">
-          <span>{!hint && "Ctrl + Enter 发送"}</span>
-          <button id="send" title="发送 (Ctrl + Enter)" aria-label="发送" onClick={send} disabled={!canSend}>
+          <button className="compose-option" disabled={!!busy || !!selection || !!activeHandoff} title={workspace}
+            onClick={() => showDialog({ kind: "workspace" })}>
+            <Folder /><span>{workspace === meta.defaultWorkspace ? "默认工作区" : fileName(workspace)}</span>{!selection && !activeHandoff && <ChevronDown />}
+          </button>
+          {!selection && <button className="compose-option" disabled={!!busy} title={portrait.model || "选择模型"}
+            onClick={() => showDialog({ kind: "model" })}>
+            <Box /><span>{modelLabel}</span><ChevronDown />
+          </button>}
+          <span className="send-hint">{!hint && key + " + Enter"}</span>
+          <button id="send" title={`发送 (${key} + Enter)`} aria-label="发送" onClick={send} disabled={!canSend}>
             {busy === "send" ? <LoaderCircle className="spin" /> : <ArrowUp />}
           </button>
         </div>
       </div>
+      {activeHandoff && <p className="draft-note">首轮仅请所选模型总结这份草稿，可能产生费用。核对摘要后，可继续对话或提出任务。</p>}
     </div>
   </div>;
 }

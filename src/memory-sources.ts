@@ -1,4 +1,6 @@
-import { readdir, realpath, stat } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
+import { promisify } from "node:util";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { LocalInventory } from "./discovery.js";
 import { directoryMemoryFile, registrations } from "./memory-imports.js";
@@ -11,6 +13,22 @@ export type SourceSpec = { path: string; kind: "guidance" | "memory"; scope: "gl
 const inside = (root: string, path: string) => { const rel = relative(root, path); return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep); };
 export const claudeProject = (workspace: string) => `claude:${workspace.replace(/[^a-zA-Z0-9]/g, "-")}`;
 
+const git = promisify(execFile);
+
+/** A .git placeholder must never widen a workspace grant to its siblings. */
+async function isWorktreeRoot(dir: string): Promise<boolean> {
+  // Ignore the calling client's GIT_DIR, GIT_WORK_TREE and config overrides.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  try {
+    const { stdout } = await git("git", ["rev-parse", "--show-toplevel"], {
+      cwd: dir, env, timeout: 1500, windowsHide: true, maxBuffer: 32_768,
+    });
+    return await realpath(stdout.replace(/\r?\n$/, "")) === dir;
+  } catch {
+    return false;
+  }
+}
+
 /** The nearest repository root is a stable identity for both project instructions and recall. */
 export async function memoryProject(workspace?: string): Promise<string | undefined> {
   if (!workspace) return;
@@ -18,7 +36,13 @@ export async function memoryProject(workspace?: string): Promise<string | undefi
   if (!actual || !(await stat(actual).catch(() => undefined))?.isDirectory()) return;
   let dir = actual;
   while (true) {
-    if (await stat(join(dir, ".git")).catch(() => undefined)) return dir;
+    const marker = await lstat(join(dir, ".git")).catch(e => e.code === "ENOENT" ? undefined : null);
+    if (marker !== undefined) {
+      // Stop at a broken nested repository too. Falling through to an outer
+      // repository would merge data from a workspace whose identity is unknown.
+      if (dir === actual || !marker || (!marker.isDirectory() && !marker.isFile())) return actual;
+      return await isWorktreeRoot(dir) ? dir : actual;
+    }
     const parent = dirname(dir); if (parent === dir) return actual;
     dir = parent;
   }

@@ -12,6 +12,9 @@ Kada's LICENSE applies to Kada-owned code and repository-owned character artwork
 | jsonc-parser | 3.3.1 | MIT |
 | proper-lockfile | 4.1.2 | MIT |
 | smol-toml | 1.9.1 | BSD-3-Clause |
+| zod | 4.6.7 | MIT |
+
+The npm package includes the built console with React, React DOM, Scheduler, Lucide React and Three.js. Vite generates `dist/ui/THIRD_PARTY_LICENSES.md` from the modules in the bundle. Distribute that file with the UI. Lucide also includes Feather-derived icons under the terms in its license file. The landing page and desktop build are separate source targets.
 
 The lockfile records declared licenses for transitive packages. Keep their copyright and license files when redistributing installed dependencies; this table is not a replacement for those files. Development-only Python requirements are listed separately in scripts/cases/requirements.txt.
 

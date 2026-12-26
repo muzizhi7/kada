@@ -1,8 +1,9 @@
-import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { projectKey, recordKey, sameProjectPath } from "./project-key.js";
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
+import { readExternal, writeExternal } from "./external-config.js";
 import { recall } from "./memory-policy.js";
-import { claudeProject, type MemoryDomain } from "./memory-sources.js";
+import { type MemoryDomain } from "./memory-sources.js";
 import type { ContinuityEntry } from "./memory-continuity.js";
 import { formatPlaybookMarkdown, type PlaybookItem, type PlaybookTopic } from "./memory-playbooks.js";
 import { ATOM_KINDS, type MemoryAtom } from "./memory-wiki.js";
@@ -105,13 +106,12 @@ export function buildProfilePack(value: UserMemory, options: ProfilePackOptions 
   );
 
   const scopedFacts = project
-    ? (options.includeClaudeProject
+    ? (options.includeClaudeProject && project.startsWith("claude:")
         ? (() => {
-            const claudeKey = project.startsWith("claude:") ? project : claudeProject(project);
             const primary = recall(value, { mode: "context", domain: domain === "life" ? "life" : "work", query: "", project, external: true })
               .filter(f => f.scope === "project" && f.project === project);
             const claudeExtra = value.facts
-              .filter(f => f.state === "active" && !f.overview && f.scope === "project" && (f.project === project || f.project === claudeKey) && f.category !== "environment")
+              .filter(f => f.state === "active" && !f.overview && f.scope === "project" && f.project === project && f.category !== "environment")
               .sort((a, b) => Number(b.origin === "organized") - Number(a.origin === "organized") || Number(b.category === "preferences") - Number(a.category === "preferences") || b.updatedAt - a.updatedAt);
             const seen = new Set(primary.map(f => f.id));
             return [...primary, ...claudeExtra.filter(f => !seen.has(f.id))].slice(0, limit);
@@ -173,12 +173,9 @@ export function buildProfilePack(value: UserMemory, options: ProfilePackOptions 
     if (tkLines.length) pushSection("常用 Skills 与参考标杆", tkLines);
   }
   if (project) {
-    const projName = project.startsWith("claude:")
-      ? (project.slice("claude:".length).split("--").filter(Boolean).at(-1) || project)
-      : (project.split(/[\\/]/).filter(Boolean).at(-1) || project);
     const kindLabel = new Map(ATOM_KINDS.map(k => [k.kind, k.label]));
     const matchedAtoms = (options.wikiAtoms ?? [])
-      .filter(a => a.state === "active" && (a.projectPath === project || a.project.toLowerCase() === projName.toLowerCase()))
+      .filter(a => a.state === "active" && sameProjectPath(a.projectPath, project))
       .slice(0, limit);
     if (matchedAtoms.length) {
       pushSection(
@@ -221,13 +218,9 @@ export function buildProfilePack(value: UserMemory, options: ProfilePackOptions 
   }
   if (options.continuityEntries?.length) {
     const matched = project
-      ? options.continuityEntries.filter(e =>
-          e.projectPath === project ||
-          project.toLowerCase().endsWith(e.project.toLowerCase()) ||
-          e.project.toLowerCase() === project.split(/[\\/]/).filter(Boolean).at(-1)?.toLowerCase(),
-        )
+      ? options.continuityEntries.filter(e => sameProjectPath(e.projectPath, project))
       : options.continuityEntries;
-    const rows = (matched.length ? matched : (project ? [] : options.continuityEntries)).slice(0, 3).map(e => {
+    const rows = matched.slice(0, 3).map(e => {
       const next = e.nextSteps[0] ? `｜下一步：${e.nextSteps[0]}` : "";
       return `- [${e.project} · ${e.lastAgent}] ${redact(e.summary).replace(/\s+/g, " ").trim().slice(0, 140)}${next.slice(0, 80)}`;
     });
@@ -368,12 +361,11 @@ export function buildQuickCopyPrompt(value: UserMemory, options: {
       addBlock(`专项做法 · ${matched.title}`, pbLines);
     }
   } else if (project) {
-    const claudeKey = project.startsWith("claude:") ? project : claudeProject(project);
     const projName = projectLabel(project);
     const kindOrder: Record<string, number> = { architecture: 0, decision: 1, pitfall: 2, runbook: 3, preference: 4 };
     const kindLabel = new Map(ATOM_KINDS.map(k => [k.kind, k.label]));
     const matchedAtoms = (options.wikiAtoms ?? [])
-      .filter(a => a.state === "active" && (a.projectPath === project || a.project.toLowerCase() === projName.toLowerCase()))
+      .filter(a => a.state === "active" && (sameProjectPath(a.projectPath, project) || (!a.projectPath && project === a.project)))
       .sort((a, b) => (kindOrder[a.kind] ?? 9) - (kindOrder[b.kind] ?? 9) || b.reinforcements - a.reinforcements || b.updatedAt - a.updatedAt)
       .slice(0, 10);
 
@@ -386,7 +378,7 @@ export function buildQuickCopyPrompt(value: UserMemory, options: {
     } else {
       const projFacts = value.facts
         .filter(f => f.state === "active" && !f.overview && f.scope === "project" && f.category !== "environment" && (
-          f.project === project || f.project === claudeKey || (f.project && projectLabel(f.project).toLowerCase() === projName.toLowerCase())
+          sameProjectPath(f.project, project)
         ))
         .sort((a, b) => Number(b.origin === "organized") - Number(a.origin === "organized") || b.updatedAt - a.updatedAt)
         .slice(0, 6);
@@ -394,7 +386,7 @@ export function buildQuickCopyPrompt(value: UserMemory, options: {
     }
 
     const cont = (options.continuityEntries ?? []).find(e =>
-      e.project.toLowerCase() === projName.toLowerCase() || e.projectPath === project,
+      sameProjectPath(e.projectPath, project),
     );
     if (cont) {
       const cLines = [`- 当前进展（${cont.lastAgent}）：${cleanText(cont.summary)}`];
@@ -437,21 +429,21 @@ export function buildQuickCopyPrompt(value: UserMemory, options: {
     const activeAtoms = (options.wikiAtoms ?? []).filter(a => a.state === "active" && a.project !== "global");
     const byProject = new Map<string, MemoryAtom[]>();
     for (const a of activeAtoms) {
-      const key = a.project.toLowerCase();
+      const key = recordKey(a);
       const arr = byProject.get(key) ?? [];
       arr.push(a);
       byProject.set(key, arr);
     }
     const projLines: string[] = [];
     const anatomyMap = new Map<string, RepoAnatomy>();
-    for (const r of options.repoAnatomies ?? []) anatomyMap.set(r.project.toLowerCase(), r);
+    for (const r of options.repoAnatomies ?? []) anatomyMap.set(projectKey(r.project, r.path), r);
     const capsuleMap = new Map<string, HotCapsule>();
-    for (const c of options.hotCapsules ?? []) capsuleMap.set(c.project.toLowerCase(), c);
+    for (const c of options.hotCapsules ?? []) capsuleMap.set(recordKey(c), c);
 
     const rankedProjects = [...byProject.entries()]
       .sort((a, b) => {
-        const aHot = capsuleMap.has(a[0]) ? 2 : (options.continuityEntries ?? []).some(e => e.project.toLowerCase() === a[0]) ? 1 : 0;
-        const bHot = capsuleMap.has(b[0]) ? 2 : (options.continuityEntries ?? []).some(e => e.project.toLowerCase() === b[0]) ? 1 : 0;
+        const aHot = capsuleMap.has(a[0]) ? 2 : (options.continuityEntries ?? []).some(e => recordKey(e) === a[0]) ? 1 : 0;
+        const bHot = capsuleMap.has(b[0]) ? 2 : (options.continuityEntries ?? []).some(e => recordKey(e) === b[0]) ? 1 : 0;
         return bHot - aHot || b[1].length - a[1].length;
       })
       .slice(0, 8);
@@ -551,17 +543,8 @@ function locateBlock(existing: string): { start: number; end: number } | null {
   return { start: firstStart, end: firstEnd + MANAGED_END.length };
 }
 
-async function atomicTextWrite(file: string, content: string): Promise<void> {
-  await mkdir(dirname(file), { recursive: true });
-  const temp = `${file}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temp, content, "utf8");
-    await rename(temp, file);
-  } catch (error) {
-    await unlink(temp).catch(() => {});
-    throw error;
-  }
-}
+const cursorHeader = "---\ndescription: Kada Personal Profile\nalwaysApply: true\n---\n\n";
+export class EmptyProfileError extends Error {}
 
 export type SyncResult = {
   target: SyncTargetName;
@@ -592,26 +575,23 @@ export async function syncProfileBlock(value: UserMemory, options: {
     domain: "general",
     includeHandoffs: options.includeHandoffs,
     includeClaudeProject: options.includeClaudeProject,
-    includeProjectIndex: !options.project,
+    // Global guidance is loaded by every workspace. Keep project inventories,
+    // synthesized tool traces and session handoffs out of these files.
     includeFeedbackHint: true,
-    continuityEntries: options.continuityEntries,
-    portfolio: options.portfolio,
-    toolkit: options.toolkit,
+    continuityEntries: options.project ? options.continuityEntries : undefined,
     maxBytes: options.maxBytes ?? 3584,
   });
   if (pack.itemCount === 0) {
-    throw new Error("当前范围没有可写回的已确认记忆，请先检查来源或确认偏好。");
+    throw new EmptyProfileError("当前范围没有可写回的已确认记忆，请先检查来源或确认偏好。");
   }
   const block = managedBlock(pack.markdown);
-  let existing: string | undefined;
-  try { existing = await readFile(file, "utf8"); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  const existing = await readExternal(file);
 
   let next: string;
   let action: SyncResult["action"];
   if (existing === undefined) {
     next = options.target === "cursor"
-      ? `---\ndescription: Kada Personal Profile\nalwaysApply: true\n---\n\n${block}\n`
+      ? `${cursorHeader}${block}\n`
       : block + "\n";
     action = "create";
   } else {
@@ -624,8 +604,8 @@ export async function syncProfileBlock(value: UserMemory, options: {
       next = existing.slice(0, found.start) + block + existing.slice(found.end);
       action = "update";
     } else {
-      const trimmed = existing.replace(/\s*$/, "");
-      next = trimmed ? `${trimmed}\n\n${block}\n` : `${block}\n`;
+      // Add our own separator rather than normalizing the user's trailing whitespace.
+      next = existing + "\n" + block + "\n";
       action = "append";
     }
   }
@@ -637,7 +617,7 @@ export async function syncProfileBlock(value: UserMemory, options: {
       notice: "以上为待写回的托管区块（不改动你的原有规则）。核对后加 --yes 应用，随时可用 --undo 撤销。",
     };
   }
-  await atomicTextWrite(file, next);
+  await writeExternal(options.home, file, existing, next);
   return { target: options.target, file, action, applied: true, bytes: Buffer.byteLength(block, "utf8"), block };
 }
 
@@ -649,9 +629,7 @@ export async function undoProfileSync(options: {
   confirmed?: boolean;
 }): Promise<SyncResult> {
   const file = await resolveSyncTarget(options.home, options.target, options.project);
-  let existing: string | undefined;
-  try { existing = await readFile(file, "utf8"); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  const existing = await readExternal(file);
 
   if (existing === undefined) {
     return { target: options.target, file, action: "absent", applied: false, bytes: 0 };
@@ -660,9 +638,10 @@ export async function undoProfileSync(options: {
   if (!found) {
     return { target: options.target, file, action: "absent", applied: false, bytes: 0 };
   }
-  const before = existing.slice(0, found.start).replace(/\r?\n+$/, "");
-  const after = existing.slice(found.end).replace(/^\r?\n+/, "");
-  const next = before && after ? `${before}\n\n${after}` : before ? `${before}\n` : after;
+  const before = existing.slice(0, found.start);
+  const after = existing.slice(found.end).replace(/^\r?\n/, "");
+  const prefix = options.target === "cursor" && before === cursorHeader && !after ? "" : before.replace(/\n$/, "");
+  const next = prefix && after && !prefix.endsWith("\n") ? prefix + "\n" + after : prefix + after;
 
   if (!options.confirmed) {
     return {
@@ -670,7 +649,6 @@ export async function undoProfileSync(options: {
       notice: next ? "将仅移除 Kada 托管区块并保留原有内容。加 --yes 确认撤销。" : "该文件仅含 Kada 托管区块，撤销后将删除该空文件。加 --yes 确认。",
     };
   }
-  if (!next.trim()) await unlink(file);
-  else await atomicTextWrite(file, next);
+  await writeExternal(options.home, file, existing, next || undefined);
   return { target: options.target, file, action: "removed", applied: true, bytes: 0 };
 }

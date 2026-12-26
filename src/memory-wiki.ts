@@ -1,3 +1,4 @@
+import { projectKey, recordKey } from "./project-key.js";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -23,6 +24,7 @@ export type MemoryAtom = {
   kind: AtomKind;
   project: string; // canonical project name, or "global"
   projectPath?: string;
+  legacyProjectPath?: string;
   title: string;   // crisp 6–28 char headline
   content: string; // concise, directly actionable knowledge (18–260 chars)
   entities: string[];
@@ -40,6 +42,7 @@ export type WikiPageMeta = {
   slug: string;
   project: string;
   projectPath?: string;
+  legacyProjectPath?: string;
   stack: string[];
   summary?: string;
   file: string;
@@ -58,6 +61,7 @@ export type EntityNode = {
 
 export type MemoryWikiData = {
   version: 1;
+  scopedByPath?: true;
   updatedAt: number;
   wikiDir: string;
   atoms: MemoryAtom[];
@@ -68,7 +72,8 @@ const atomSchema = z.strictObject({
   id: z.string().min(4).max(32),
   kind: z.enum(["decision", "pitfall", "architecture", "runbook", "preference"]),
   project: z.string().min(1).max(120),
-  projectPath: z.string().max(300).optional(),
+  projectPath: z.string().max(4096).optional(),
+  legacyProjectPath: z.string().max(4096).optional(),
   title: z.string().min(2).max(80),
   content: z.string().min(6).max(360),
   entities: z.array(z.string().min(1).max(48)).max(12),
@@ -85,10 +90,11 @@ const atomSchema = z.strictObject({
 const pageSchema = z.strictObject({
   slug: z.string().min(1).max(120),
   project: z.string().min(1).max(120),
-  projectPath: z.string().max(300).optional(),
+  projectPath: z.string().max(4096).optional(),
+  legacyProjectPath: z.string().max(4096).optional(),
   stack: z.array(z.string().max(40)).max(10),
   summary: z.string().max(240).optional(),
-  file: z.string().min(1).max(360),
+  file: z.string().min(1).max(4096),
   atomCount: z.number().int().nonnegative(),
   entities: z.array(z.string().max(48)).max(24),
   updatedAt: z.number(),
@@ -96,6 +102,7 @@ const pageSchema = z.strictObject({
 
 const wikiDataSchema = z.strictObject({
   version: z.literal(1),
+  scopedByPath: z.literal(true).optional(),
   updatedAt: z.number(),
   wikiDir: z.string().min(1),
   atoms: z.array(atomSchema).max(400),
@@ -207,7 +214,7 @@ export function slugifyProject(name: string): string {
 }
 
 function atomId(project: string, kind: AtomKind, title: string, content: string): string {
-  return createHash("sha256").update(`${project.toLowerCase()}|${kind}|${title}|${content.slice(0, 80)}`).digest("hex").slice(0, 16);
+  return createHash("sha256").update(`${project}|${kind}|${title}|${content.slice(0, 80)}`).digest("hex").slice(0, 16);
 }
 
 /** Build an in-memory Entity Association Graph from all active Wiki atoms. */
@@ -266,7 +273,18 @@ export class MemoryWikiStore {
 
   async read(): Promise<MemoryWikiData> {
     try {
-      return wikiDataSchema.parse(await readJson(this.file));
+      const data = wikiDataSchema.parse(await readJson(this.file));
+      if (!data.scopedByPath) {
+        // Older versions merged same-name projects before constructing pages and
+        // atoms. Keep the records and original paths for local history only.
+        for (const record of [...data.atoms, ...data.pages]) {
+          if (!record.projectPath) continue;
+          record.legacyProjectPath = record.projectPath;
+          delete record.projectPath;
+        }
+        data.scopedByPath = true;
+      }
+      return data;
     } catch {
       return { version: 1, updatedAt: 0, wikiDir: this.wikiDir, atoms: [], pages: [] };
     }
@@ -296,6 +314,7 @@ export class MemoryWikiStore {
       const content = redact(raw.content).replace(/\s+/g, " ").trim().slice(0, 340);
       if (!project || title.length < 2 || content.length < 8 || content.includes("[凭据内容已省略]")) continue;
 
+      const key = projectKey(project, raw.projectPath);
       const mergedEntities = [...new Set([
         ...(raw.entities ?? []).map(e => e.trim()).filter(e => e.length >= 2 && e.length <= 48),
         ...extractEntities(`${title} ${content}`, project),
@@ -306,7 +325,7 @@ export class MemoryWikiStore {
       let supersededText = raw.supersedes ? redact(raw.supersedes).trim().slice(0, 300) : undefined;
       const conflict = atoms.find(a =>
         a.state === "active" &&
-        a.project.toLowerCase() === project.toLowerCase() &&
+        recordKey(a) === key &&
         a.kind === raw.kind &&
         (
           (supersededText && bigramOverlap(a.content, supersededText) >= 0.45) ||
@@ -323,7 +342,7 @@ export class MemoryWikiStore {
       // 2. Check corroborating duplicate -> reinforce salience & merge provenance!
       const duplicate = atoms.find(a =>
         a.state === "active" &&
-        a.project.toLowerCase() === project.toLowerCase() &&
+        recordKey(a) === key &&
         a.kind === raw.kind &&
         bigramOverlap(a.content, content) >= 0.55,
       );
@@ -341,7 +360,7 @@ export class MemoryWikiStore {
 
       const confidence: AtomConfidence = raw.confidence ?? (sources.length >= 2 ? "high" : "medium");
       atoms.unshift({
-        id: atomId(project, raw.kind, title, content),
+        id: atomId(key, raw.kind, title, content),
         kind: raw.kind,
         project,
         ...(raw.projectPath ? { projectPath: raw.projectPath } : {}),
@@ -363,6 +382,7 @@ export class MemoryWikiStore {
     const trimmed = atoms.slice(0, 360);
     const next: MemoryWikiData = {
       version: 1,
+      scopedByPath: true,
       updatedAt: now,
       wikiDir: this.wikiDir,
       atoms: trimmed,
@@ -407,36 +427,36 @@ export class MemoryWikiStore {
     await mkdir(playbooksDir, { recursive: true, mode: 0o700 });
 
     const repoMap = new Map<string, { name: string; path: string; stack: string[]; description?: string }>();
-    for (const r of context.repos ?? []) repoMap.set(r.name.toLowerCase(), r);
+    for (const r of context.repos ?? []) repoMap.set(projectKey(r.name, r.path), r);
     const contMap = new Map<string, ContinuityEntry>();
-    for (const c of context.continuity ?? []) contMap.set(c.project.toLowerCase(), c);
+    for (const c of context.continuity ?? []) contMap.set(recordKey(c), c);
 
-    // Group active + superseded atoms by canonical project.
-    const projectSet = new Map<string, string>();
+    // Preserve unscoped notes as separate pages. Path-qualified pages must never
+    // share a file, even if another repository appears or disappears on a later scan.
+    const projectSet = new Map<string, { project: string; projectPath?: string }>();
     for (const a of current.atoms) {
-      if (a.project !== "global") projectSet.set(a.project.toLowerCase(), a.project);
+      if (a.project !== "global" || a.projectPath) projectSet.set(recordKey(a), a);
     }
-    for (const r of context.repos ?? []) {
-      if (!projectSet.has(r.name.toLowerCase())) projectSet.set(r.name.toLowerCase(), r.name);
-    }
-    for (const c of context.continuity ?? []) {
-      if (!projectSet.has(c.project.toLowerCase())) projectSet.set(c.project.toLowerCase(), c.project);
-    }
+    for (const [key, repo] of repoMap) projectSet.set(key, { project: repo.name, projectPath: repo.path });
+    for (const [key, c] of contMap) if (!projectSet.has(key)) projectSet.set(key, c);
 
     const pages: WikiPageMeta[] = [];
-    for (const [key, projName] of projectSet.entries()) {
-      const projAtoms = activeAtoms.filter(a => a.project.toLowerCase() === key);
-      const supersededAtoms = current.atoms.filter(a => a.state === "superseded" && a.project.toLowerCase() === key);
+    for (const [key, { project: projName, projectPath }] of projectSet) {
+      const projAtoms = activeAtoms.filter(a => recordKey(a) === key);
+      const supersededAtoms = current.atoms.filter(a => a.state === "superseded" && recordKey(a) === key);
       const repo = repoMap.get(key);
       const cont = contMap.get(key);
       if (!projAtoms.length && !cont && !repo?.description && !repo?.stack.length) continue;
 
-      const slug = slugifyProject(projName);
+      const base = slugifyProject(projName);
+      const slug = projectPath || pages.some(p => p.slug === base)
+        ? base.slice(0, 48) + "-" + createHash("sha256").update(key).digest("hex").slice(0, 12)
+        : base;
       const file = join(projectsDir, `${slug}.md`);
       const entities = [...new Set([
         ...(repo?.stack ?? []),
         ...projAtoms.flatMap(a => a.entities),
-      ])].filter(e => e.toLowerCase() !== key).slice(0, 18);
+      ])].filter(e => e.toLowerCase() !== projName.toLowerCase()).slice(0, 18);
 
       const lines: string[] = [
         `# ${projName}`,
@@ -483,7 +503,7 @@ export class MemoryWikiStore {
       pages.push({
         slug,
         project: projName,
-        ...(repo?.path ? { projectPath: repo.path } : {}),
+        ...(projectPath ? { projectPath } : {}),
         stack: repo?.stack ?? [],
         ...(repo?.description ? { summary: repo.description } : cont ? { summary: cont.summary } : {}),
         file,
@@ -554,6 +574,7 @@ export class MemoryWikiStore {
 
     const next: MemoryWikiData = {
       version: 1,
+      scopedByPath: true,
       updatedAt: now,
       wikiDir: this.wikiDir,
       atoms: current.atoms,

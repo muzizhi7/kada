@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { serve } from "../src/server.js";
 import { demoFixture, until } from "./helpers.js";
@@ -13,7 +14,7 @@ import { writeConsent } from "../src/memory-consent.js";
 test("owner scoped memory API stays authenticated and resolves the nearest project root", async () => {
   const f = await demoFixture();
   await writeFile(join(f.workspace, "AGENTS.md"), "发布之前应核查项目入口。");
-  await mkdir(join(f.workspace, ".git"));
+  execFileSync("git", ["init", "-q", f.workspace]);
   const subdirectory = join(f.workspace, "src");
   await mkdir(subdirectory);
   const socket = createServer();
@@ -59,6 +60,33 @@ test("chat API returns a normal reply, rejects ambiguous flags and never creates
     assert.equal(view.brief, null);
     assert.equal(view.delivery, null);
     assert.equal((await server.runtime.status(task.id)).goal, undefined);
+  } finally { await server.close(); await f.close(); }
+});
+
+test("handoff API requires local session consent and an existing workspace, never preconfirms", async () => {
+  const f = await scriptedFixture(c => fauxAssistantMessage(hasTool(c, "task_prepare") ? "普通追问" : "仅总结草稿"));
+  const socket = createServer();
+  await new Promise<void>(resolve => socket.listen(0, "127.0.0.1", resolve));
+  const port = (socket.address() as { port: number }).port;
+  await new Promise<void>(resolve => socket.close(() => resolve()));
+  const settings = { ...f.settings, port, discovery: true };
+  const server = await serve(settings, { models: f.models, discovery: { home: f.directory } });
+  const client = createClient(settings);
+  const draft = { mode: "handoff", workspace: f.workspace, objective: "已改动价格计算，下一步写订单测试。" };
+  const post = (body: object) => client.request<{ id: string }>("/v1/tasks", "POST", body);
+  try {
+    await assert.rejects(post(draft), /本机会话授权/);
+    await client.request("/v1/portrait", "POST", { action: "allow", selection: { guidance: false, memory: false, sessions: true, modelSessions: false } });
+    await assert.rejects(post({ ...draft, confirmed: true }), /cannot preconfirm/);
+    const missing = join(f.workspace, "missing");
+    await assert.rejects(post({ ...draft, workspace: missing }), /existing project/);
+    await assert.rejects(stat(missing), { code: "ENOENT" });
+    assert.equal((await server.runtime.list()).length, 0);
+    const { id } = await post(draft);
+    const answer = () => client.request<{ reply: { text: string } | null; brief: unknown }>(`/v1/tasks/${id}/view`);
+    assert.equal((await until(answer, v => v.reply?.text === "仅总结草稿")).brief, null);
+    await client.request(`/v1/tasks/${id}/messages`, "POST", { message: "可以读文件吗？" });
+    await until(answer, v => v.reply?.text === "普通追问");
   } finally { await server.close(); await f.close(); }
 });
 

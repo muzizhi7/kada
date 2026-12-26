@@ -1,0 +1,22 @@
+name: Check synthetic cross-tool handoffs
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/release-readiness]
+permissions:
+  contents: read
+jobs:
+  handoff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: node scripts/check-model-handoff.mjs

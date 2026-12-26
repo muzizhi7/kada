@@ -1,11 +1,13 @@
-import { createHash } from "node:crypto";
+import { projectKey, recordKey } from "./project-key.js";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { HotCapsuleStore, type HotCapsule } from "./hot-context.js";
 import { extractEntities, type MemoryWikiStore } from "./memory-wiki.js";
+import { requireLocalSessions } from "./memory-consent.js";
 import { redact } from "./redact.js";
 import { harvestLocalSessions, type HarvestedSession } from "./session-harvester.js";
-import { atomicJson, readJson } from "./util.js";
+import { atomicJson, readJson, SerialQueue } from "./util.js";
 
 export type LiveMemoryEvent = {
   id: string;
@@ -29,6 +31,8 @@ export type HookReceipt = {
   project?: string;
   query?: string;
   injectedCapsule?: string;
+  capsuleId?: string;
+  sourceAgent?: string;
   injectedSkills: string[];
   injectedCount: number;
   latencyMs: number;
@@ -49,7 +53,7 @@ const eventSchema = z.strictObject({
   at: z.number(),
   sourceAgent: z.string().min(1).max(40),
   project: z.string().min(1).max(120),
-  projectPath: z.string().max(320).optional(),
+  projectPath: z.string().max(4096).optional(),
   kind: z.enum(["correction", "pitfall", "decision", "error_fix", "finding"]),
   title: z.string().min(2).max(80),
   text: z.string().min(8).max(420),
@@ -66,6 +70,8 @@ const receiptSchema = z.strictObject({
   project: z.string().max(120).optional(),
   query: z.string().max(180).optional(),
   injectedCapsule: z.string().max(120).optional(),
+  capsuleId: z.string().max(32).optional(),
+  sourceAgent: z.string().max(40).optional(),
   injectedSkills: z.array(z.string().max(80)).max(4),
   injectedCount: z.number().int().nonnegative(),
   latencyMs: z.number().nonnegative(),
@@ -99,7 +105,7 @@ const ONE_OFF_CHATTER_RE = /(?:不够炫|差点味道|不太好看|看着别扭|
 
 function hashTurn(project: string, text: string): string {
   const norm = text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "").slice(0, 120);
-  return createHash("sha256").update(`${project.toLowerCase()}|${norm}`).digest("hex").slice(0, 16);
+  return createHash("sha256").update(`${project}|${norm}`).digest("hex").slice(0, 16);
 }
 
 function classifyTurn(text: string): { kind: LiveMemoryEvent["kind"]; title: string } {
@@ -122,6 +128,11 @@ export class LiveMemoryBus {
   readonly file: string;
   readonly capsules: HotCapsuleStore;
   private timer?: ReturnType<typeof setInterval>;
+  private initial?: ReturnType<typeof setTimeout>;
+  private scanRevision = 0;
+  private readonly changes = new SerialQueue();
+  get revision() { return this.scanRevision; }
+  get watching() { return this.timer !== undefined; }
   private inFlight?: Promise<{ captured: number; capsules: HotCapsule[]; data: LiveFeedData }>;
 
   constructor(
@@ -153,26 +164,27 @@ export class LiveMemoryBus {
   }
 
   async recordReceipt(receipt: Omit<HookReceipt, "id" | "at"> & { at?: number }): Promise<HookReceipt> {
+    await requireLocalSessions(this.dataDir);
     const now = receipt.at ?? Date.now();
     const entry = receiptSchema.parse({
-      id: createHash("sha256").update(`${now}|${receipt.targetAgent}|${receipt.query ?? ""}`).digest("hex").slice(0, 12),
+      id: randomBytes(12).toString("hex"),
       at: now,
       mode: receipt.mode,
       targetAgent: receipt.targetAgent.slice(0, 40) || "Agent",
       ...(receipt.project ? { project: receipt.project.slice(0, 120) } : {}),
       ...(receipt.query ? { query: redact(receipt.query).replace(/\s+/g, " ").trim().slice(0, 180) } : {}),
       ...(receipt.injectedCapsule ? { injectedCapsule: receipt.injectedCapsule.slice(0, 120) } : {}),
+      ...(receipt.capsuleId && receipt.sourceAgent ? { capsuleId: receipt.capsuleId, sourceAgent: receipt.sourceAgent } : {}),
       injectedSkills: receipt.injectedSkills.slice(0, 4),
       injectedCount: Math.max(0, receipt.injectedCount),
       latencyMs: Math.max(0, Math.round(receipt.latencyMs * 10) / 10),
       preview: redact(receipt.preview).replace(/\s+/g, " ").trim().slice(0, 260),
     });
-    const current = await this.read();
-    const next: LiveFeedData = {
-      ...current,
-      receipts: [entry, ...current.receipts].slice(0, 30),
-    };
-    await this.save(next);
+    await this.changes.run(async () => {
+      await requireLocalSessions(this.dataDir);
+      const current = await this.read();
+      await this.save({ ...current, receipts: [entry, ...current.receipts].slice(0, 30) });
+    });
     return entry;
   }
 
@@ -180,8 +192,9 @@ export class LiveMemoryBus {
     home: string,
     options: { now?: number; autoSaveToWiki?: boolean; lookbackMs?: number } = {},
   ): Promise<{ captured: number; capsules: HotCapsule[]; data: LiveFeedData }> {
+    await requireLocalSessions(this.dataDir);
     if (this.inFlight) return this.inFlight;
-    const task = this.runScanOnce(home, options);
+    const task = this.changes.run(() => this.runScanOnce(home, options));
     this.inFlight = task;
     try {
       return await task;
@@ -197,17 +210,19 @@ export class LiveMemoryBus {
     const now = options.now ?? Date.now();
     const lookbackMs = options.lookbackMs ?? 30 * 86_400_000;
     const autoSave = options.autoSaveToWiki !== false;
+    await requireLocalSessions(this.dataDir);
     const current = await this.read();
     const seen = new Set<string>([...current.seenHashes, ...current.events.map(e => e.id)]);
     const harvested = await harvestLocalSessions(home, { maxSessions: 32, now });
 
+    await requireLocalSessions(this.dataDir);
     // 1. Refresh real-time Cross-Agent Hot Capsules (git dirty files + active session handoff)
     const capsuleData = await this.capsules.refreshFromSessions(harvested.sessions, { now, maxCapsules: 6 });
 
     const newEvents: LiveMemoryEvent[] = [];
     const perProjectCount = new Map<string, number>();
     const pushEvent = (ev: LiveMemoryEvent): boolean => {
-      const pk = ev.project.toLowerCase();
+      const pk = recordKey(ev);
       const cnt = perProjectCount.get(pk) ?? 0;
       if (cnt >= 5 || newEvents.length >= 24) return false;
       perProjectCount.set(pk, cnt + 1);
@@ -219,13 +234,14 @@ export class LiveMemoryBus {
     for (const session of harvested.sessions) {
       if (now - session.updatedAt > lookbackMs) continue;
       if (/^[a-f0-9]{8,}$/i.test(session.projectLabel) || /^[a-z0-9]{12,}$/i.test(session.projectLabel)) continue;
+      const scope = projectKey(session.projectLabel, session.project);
       const sourceAgent = PROVIDER_LABELS[session.provider] ?? session.provider;
 
       // 2a. Harvest concrete Error -> Fix trajectories (mark seen only when accepted)
       for (const ef of session.errorFixes ?? []) {
         const text = redact(`报错：${ef.symptom} → 修法：${ef.fix}`).replace(/\s+/g, " ").trim().slice(0, 400);
         if (text.length < 24 || text.includes("[凭据内容已省略]")) continue;
-        const h = hashTurn(session.projectLabel, `ef|${ef.symptom}`);
+        const h = hashTurn(scope, `ef|${ef.symptom}`);
         if (seen.has(h)) continue;
         const shortSymptom = ef.symptom.length > 30 ? ef.symptom.slice(0, 29) + "…" : ef.symptom;
         pushEvent({
@@ -247,7 +263,7 @@ export class LiveMemoryBus {
       for (const finding of session.findings ?? []) {
         const text = redact(finding).replace(/\s+/g, " ").trim().slice(0, 360);
         if (text.length < 20 || text.includes("[凭据内容已省略]") || ONE_OFF_CHATTER_RE.test(text)) continue;
-        const h = hashTurn(session.projectLabel, `find|${text}`);
+        const h = hashTurn(scope, `find|${text}`);
         if (seen.has(h)) continue;
         const firstClause = text.split(/[。！？!?\n；;]/)[0]?.trim() || text;
         const title = `结论：${firstClause.length > 26 ? firstClause.slice(0, 25) + "…" : firstClause}`;
@@ -273,7 +289,7 @@ export class LiveMemoryBus {
         if (NOISE_TURN_RE.test(text) || ONE_OFF_CHATTER_RE.test(text)) continue;
         if (!CORRECTION_RE.test(text) || !TECHNICAL_ANCHOR_RE.test(text)) continue;
 
-        const h = hashTurn(session.projectLabel, text);
+        const h = hashTurn(scope, text);
         if (seen.has(h)) continue;
 
         const { kind, title } = classifyTurn(text);
@@ -295,6 +311,7 @@ export class LiveMemoryBus {
       if (newEvents.length >= 24) break;
     }
 
+    await requireLocalSessions(this.dataDir);
     if (newEvents.length && autoSave) {
       await this.wiki.upsertAtoms(
         newEvents.map(ev => ({
@@ -306,7 +323,7 @@ export class LiveMemoryBus {
           entities: ev.entities,
           sources: [
             ev.sourceAgent,
-            ev.kind === "error_fix" ? "报错修法" : ev.kind === "finding" ? "验证结论" : "实时捕获",
+            ev.kind === "error_fix" ? "报错修法" : ev.kind === "finding" ? "会话结论" : "实时捕获",
           ],
           confidence: "high",
         })),
@@ -336,32 +353,36 @@ export class LiveMemoryBus {
       seenHashes: retainedHashes,
     };
     await this.save(next);
+    this.scanRevision++;
     return { captured: newEvents.length, capsules: capsuleData.capsules, data: next };
   }
 
   async dismiss(id: string): Promise<LiveFeedData> {
-    const current = await this.read();
-    const target = current.events.find(e => e.id === id);
-    if (target) target.status = "dismissed";
-    current.updatedAt = Date.now();
-    await this.save(current);
-    return current;
+    return this.changes.run(async () => {
+      const current = await this.read();
+      const target = current.events.find(e => e.id === id);
+      if (target) target.status = "dismissed";
+      await this.save(current);
+      return current;
+    });
   }
 
   start(getHome: () => Promise<string | undefined>, intervalMs = 30_000): void {
     this.stop();
     const tick = async () => {
       const home = await getHome().catch(() => undefined);
-      if (!home) return;
+      if (!home || !this.watching) return;
       await this.scanOnce(home).catch(() => {});
     };
-    const initial = setTimeout(() => { void tick(); }, 3000);
-    initial.unref?.();
+    this.initial = setTimeout(() => { void tick(); }, 3000);
+    this.initial.unref?.();
     this.timer = setInterval(() => { void tick(); }, intervalMs);
     this.timer.unref?.();
   }
 
   stop(): void {
+    clearTimeout(this.initial);
+    this.initial = undefined;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = undefined;
