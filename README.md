@@ -3,18 +3,18 @@
 ![Kada — 让每个 AI 工具，一开场就懂你和你的项目](https://raw.githubusercontent.com/muzizhi7/kada/main/assets/readme/hero.png)
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@kada-ai/kada"><img src="https://img.shields.io/npm/v/@kada-ai/kada?style=flat-square&color=7040BF&label=npm" alt="npm @kada-ai/kada" /></a>
+  <a href="#quickstart"><img src="https://img.shields.io/badge/preview-0.8.2--rc.3-7040BF?style=flat-square" alt="Kada 0.8.2-rc.3" /></a>
   <a href="#打开之后是什么体验"><img src="https://img.shields.io/badge/Experience-Cross--Tool_Live_Context-7040BF?style=flat-square" alt="Cross-Tool Live Context" /></a>
   <a href="#技术原理简单说"><img src="https://img.shields.io/badge/Memory-Engine_Wiki_%2B_BM25-53299A?style=flat-square" alt="Engine Wiki and BM25" /></a>
-  <a href="#ecosystem"><img src="https://img.shields.io/badge/Works_with-10%2B_Local_AI_Tools-1F8A4D?style=flat-square" alt="Works with 10+ Local AI Tools" /></a>
-  <a href="https://github.com/muzizhi7/kada/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-4E5261?style=flat-square" alt="License: MIT" /></a>
-  <a href="https://github.com/muzizhi7/kada/blob/main/README.en.md"><img src="https://img.shields.io/badge/Docs-English-3B4050?style=flat-square" alt="English README" /></a>
+  <a href="#ecosystem"><img src="https://img.shields.io/badge/Config_for-10_Local_AI_Tools-1F8A4D?style=flat-square" alt="Configuration for 10 local AI tools" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-4E5261?style=flat-square" alt="License: MIT" /></a>
+  <a href="./README.en.md"><img src="https://img.shields.io/badge/Docs-English-3B4050?style=flat-square" alt="English README" /></a>
 </p>
 
 **不要再把项目背景、工程规范和刚改到一半的代码，在 Codex、Claude Code、Cursor、Antigravity 之间复制来复制去。**  
 允许读取本机会话并接入工具后，Kada 可以在同一仓库的新对话中带入最近进展，帮你接着做。
 
-[English](https://github.com/muzizhi7/kada/blob/main/README.en.md) · [解决什么问题](#为什么你需要-kada) · [真实界面](#打开之后是什么体验) · [技术原理](#技术原理简单说) · [一分钟上手](#quickstart) · [支持的工具](#ecosystem)
+[English](./README.en.md) · [解决什么问题](#为什么你需要-kada) · [真实界面](#打开之后是什么体验) · [技术原理](#技术原理简单说) · [试用候选版](#quickstart) · [支持的工具](#ecosystem)
 
 </div>
 
@@ -22,71 +22,67 @@
 
 ## 为什么你需要 Kada？
 
-同时用多个 AI 编程工具时，最耗心力的从来不是写提示词，而是**每次重头介绍一遍**——Kada 正是为彻底抹平这件事而生：
-
-- **切工具，不用从零交底**：刚在 Codex 排完接口 bug，想切 Claude Code 写单测或用 Antigravity 接着改 UI？Kada 自动把你当前的分支、`git diff` 改动符号和上一轮刚验证的结论带着走，换工具直接续上。
-- **工程 Wiki 自己长出来**：不必再手写又长又乱、跨项目互相污染的 `AGENTS.md` / `CLAUDE.md`。Kada 从 Git 提交热度、决策记录与日常对话里，自动给每个仓库攒出结构化的**工程 Wiki**（核心模块、高频文件、坑点避雷、常用命令）。
-- **越用越懂你的工作习惯**：你偏好的技术栈、代码底线与界面品味会定期自动消化、合并旧结论，不再每次新开窗口都得把规矩重念一遍。
+在 Codex 排完接口问题，想换到 Claude Code 补测试时，新对话通常要先弄清改了哪个文件、验证过什么、下一步做什么。Kada 可以从已授权的会话和 Git 状态中提取这些线索，按仓库整理，供接入的工具使用。
 
 | 你现在的痛点 | 之前只能这样凑合 | **装了 Kada 之后** |
 | :--- | :--- | :--- |
-| **换个 AI 接着改** | 复制上一轮对话、翻文件路径、重讲报错 | Hook 自动在提示瞬间带入热现场，**说一句「接着做」即可** |
-| **记住项目规矩** | 全局规则越写越长，新项目还经常串台 | **按仓库隔离的 Wiki**，走到哪个目录就精准带哪份记忆 |
-| **越堆越杂的老记忆** | 手删半天，或者留着过时结论误导 AI | **定时自动整理 (`memory dream`)**，检查整理结果与支持撤销的记忆变更 |
+| **换个 AI 接着改** | 复制上一轮对话、翻文件路径、重讲报错 | 受信任的 Hook 可把最近改动和下一步带进同仓新对话 |
+| **记住项目规矩** | 全局规则越写越长，新项目还经常串台 | 按仓库查阅工程 Wiki、常改文件和命令 |
+| **越堆越杂的老记忆** | 手删半天，或者留着过时结论误导 AI | 查看整理结果，用 `memory undo` 撤销支持回退的变更 |
 
 ---
 
 ## 打开之后是什么体验？
 
-在「连接」允许读取本机会话并接入工具后，可在本地控制台查看近期工作和工程档案。
+首次打开 Web 控制台会进入「新对话」。点左上角的 Kada 回到对话，点首页中央的宠物即可输入。选好模型后点「发送」或按 Ctrl+Enter（Mac 上用 Cmd+Enter）。未配置模型时，首次点发送会打开模型设置并保留草稿，配置后仍需手动发送。
 
-- **左侧导航与实体筛选**：在「画像 / 方法论 / 项目 Wiki / 自动更新 / 连接」之间一步直达，支持按技术栈与关联仓库快速检索。
-- **实时热现场**：自动记录最近哪个工具在哪个分支改了哪些文件（`M auth/jwt.ts`），切去别的工具直接续写。
+- 想先试用，点「运行示例任务」即可在本机模拟，无需密钥。
+- 点「接续项目」，首次使用时勾选「读取本机会话与项目现场」，点「开启并扫描」。预览后可直接「复制交接」。项目有本地路径时，也可点「放入新对话」，检查、编辑后再发送给所选模型。
+- 从侧栏打开「项目」，按关键词或关联实体筛选仓库，查看工程 Wiki。
+- 在**近期改动**中查看上次扫描发现的工具、分支和文件（如 `M auth/jwt.ts`）。
 - **架构热点与可执行命令**：从 Git 提交与文档中自动沉淀核心模块、高频改动文件与常用 `dev / build / test` 命令，随取随用或一键复制整份档案。
 
-![Kada 本地控制台真实窗口：左侧导航、单仓工程 Wiki、实时热现场与架构热点档案](https://raw.githubusercontent.com/muzizhi7/kada/main/assets/readme/showcase.png)
+![Kada 首页，点击宠物开始对话，或选择接续项目](https://raw.githubusercontent.com/muzizhi7/kada/fix/release-readiness/site/assets/kada-app-preview.png)
 
 ---
 
 ## 技术原理（简单说）
 
-Kada 不依赖黑盒式的云端向量检索，而是围绕**「结构化、确定性、可回滚」**设计了一套轻量本地流水线：
-
 ![Kada 工作流程：本地工作现场 → 编译单仓 Wiki 与 BM25 实体图谱 → 实际 Hook 上下文直投](https://raw.githubusercontent.com/muzizhi7/kada/main/assets/readme/workflow.svg)
 
-1. **增量采集，不打扰开发**：允许读取会话后，约每 30 秒扫描本机会话与仓库 `git` 状态，提取真实修法、实验结论与改动符号，绝不执行外部插件脚本。
-2. **Wiki + Okapi BM25 + 实体图谱**：比起模糊的文本向量，工程问题往往需要精准命中具体的**文件路径、报错关键词与命令**——Kada 用结构化单仓 Wiki 配合 BM25 + 一跳实体图谱及 `SKILL.md` 路由完成毫秒级精准定位。
-3. **无感注入 + 定时自我消化**：通过原生 Hook 与 `stdio MCP` 按需注入并保留每次投喂回执；`memory dream` 会定期合并重复条目、淘汰过期内容，常见凭证会尽量过滤。`memory undo` 只撤销支持回退的记忆操作。
+1. 授权后，Kada 约每 30 秒扫描支持的本机会话和仓库 Git 状态，整理近期改动和决策。
+2. 根据仓库、文件路径、报错关键词和命令，在工程 Wiki 中用 BM25 和实体关联检索相关记录。
+3. 支持的客户端可通过 Hook 或 MCP 获取上下文。在线 Hook 回执记录后台生成的内容，模型是否采用还需核对实际回答。
 
 ---
 
 <a id="quickstart"></a>
 
-![01 · 一分钟本地跑起来：拉起服务并打开工具开关，之后一切在后台默默运转](https://raw.githubusercontent.com/muzizhi7/kada/main/assets/readme/section-quickstart.svg)
+## 试用候选版
 
-### 安装并打开控制台
+**本分支是尚未发布到 npm 的 `0.8.2-rc.3`。** 当前 npm `latest` 为 `0.8.1`，缺少独立的会话授权和停服命令。请按下面的步骤从指定分支构建，避免用旧版读取真实会话。[版本差异](./CHANGELOG.md)
 
-准备 **Node.js ≥ 24.7.0** 和 Git。这里说明的是当前源码，安装 npm 包后请用 `kada --version` 对照[更新日志](https://github.com/muzizhi7/kada/blob/main/CHANGELOG.md)。
-
-```sh
-npm install -g @kada-ai/kada
-kada ui
-```
-
-1. 打开「连接」，允许读取本机会话。仅做本地交接时保持模型处理关闭，无需给 Kada 填 API Key。各客户端沿用自己的登录与计费。
-2. 检查要修改的文件，接入 Codex 和 Claude Code，重启客户端。在 Codex 输入 [`/hooks`](https://developers.openai.com/codex/hooks/)，逐条核对并信任 Kada 的三项命令，未确认时可能跳过交接。全局 MCP 可只读访问所有工作区的工作记忆（`*`）。只想授权单个项目时，使用 `kada memory connect <名称> --workspace <绝对路径>`。
-3. 在一个 Git 仓库改动文件并说清下一步。看到成功扫描后，从另一个工具打开同一仓库，说「接着做」，核对文件、下一步和注入回执。
-
-临时体验可用 `npx @kada-ai/kada ui`。先用 `npx @kada-ai/kada stop --yes` 停止预览，再全局安装。临时缓存会被清理，不能用于持久接入命令。
-
-**从源码运行**
+准备 **Node.js ≥ 24.7.0**、Git 和桌面浏览器。已有旧版后台或配置时，请先看[从 0.8.1 或旧候选版迁移](./docs/USAGE.md#upgrade-081)。
 
 ```sh
-git clone https://github.com/muzizhi7/kada.git
-cd kada && npm ci && npm run build && npm run harness -- ui
+git clone --branch fix/release-readiness --single-branch https://github.com/muzizhi7/kada.git kada-rc
+cd kada-rc
+npm ci --ignore-scripts
+npm run build
+node dist/cli.js --version
 ```
 
-**升级与卸载**　运行 `kada disconnect` 预览，确认后执行 `kada disconnect --yes`。保存任务后用 `kada stop --yes` 停止后台。执行 `npm install -g @kada-ai/kada@latest` 后重新接入，或执行 `npm uninstall -g @kada-ai/kada` 卸载。项目级规则和独立授权需单独撤回，历史与备份会保留。[完整步骤](https://github.com/muzizhi7/kada/blob/main/docs/USAGE.md)
+若显示其他版本，请先核对源码来源。确认输出 `0.8.2-rc.3` 后，在同一目录运行 `node dist/cli.js ui`。接入工具后请保留这个目录，Hook 和 MCP 会引用其中的文件。
+
+### 从 Codex 接到 Claude Code
+
+1. 在首页或侧栏点「连接工具」，按需选择资料。勾选「读取本机会话与项目现场」，点「开始扫描」。仅做本机交接时可保持「允许把对话片段发给当前模型」关闭，无需给 Kada 配置密钥。接入的客户端可能把上下文发给各自的模型。
+2. 逐一检查 Codex 和 Claude Code 将修改的配置，再接入并重启客户端。全局 MCP 可只读访问所有工作区的工作记忆（`*`）。只需单仓授权时，请先看[按项目配置 MCP](./docs/memory-bridge.md)。
+3. 在 Codex 输入 [`/hooks`](https://developers.openai.com/codex/hooks/)，核对并信任 Kada 的三项命令。在 Git 仓库中改动一个文件，明确写出下一步，例如「下一步给登录接口补一个过期令牌测试」。
+4. 回到「连接工具」点「立即扫描」，核对项目路径和来源工具。先点「开始检查」，再在 Claude Code 中打开同一仓库的新对话，问「接着做，先告诉我刚改了什么、下一步是什么」。
+5. 看到 Codex → Claude Code 后点「查看回执」，对照客户端回答核实文件和下一步。若 30 秒内没有新回执，核对仓库路径、Hook 信任和客户端超时提示，再点「重新检查」并提问。离线交接没有回执。
+
+**结束试用**  在「连接工具」停用扫描。运行 `node dist/cli.js disconnect` 预览，确认后运行 `node dist/cli.js disconnect --yes`。保存任务后用 `node dist/cli.js stop --yes` 停止后台。独立授权和项目规则需单独撤回，历史与备份会保留。[全局安装与卸载](./docs/USAGE.md)
 
 ---
 
@@ -113,7 +109,7 @@ cd kada && npm ci && npm run build && npm run harness -- ui
 
 ### 隐私、安全与执行边界
 
-- 服务监听 `127.0.0.1`。使用云模型、联网工具或第三方客户端时，资料可能发送到相应服务。`desktop-model.json` 和工具备份可能含明文密钥。[查看数据流和撤销方式](https://github.com/muzizhi7/kada/blob/main/docs/PRIVACY.md)
+- 服务监听 `127.0.0.1`。使用云模型、联网工具或第三方客户端时，资料可能发送到相应服务。`desktop-model.json` 和工具备份可能含明文密钥。[查看数据流和撤销方式](./docs/PRIVACY.md)
 - **可控的 Pi 1.4.0 执行层**：如需让 Kada 直接代为修改代码或跑长任务，底层基于 [Pi 1.4.0](https://github.com/earendil-works/pi) 运行；写操作未经 `--yes` 明确授权前默认进入确认准备态，支持预算限制与随时暂停。
 
 ---
@@ -122,9 +118,9 @@ cd kada && npm ci && npm run build && npm run harness -- ui
 
 | 文档 | 适合何时查阅 |
 | :--- | :--- |
-| [使用指南](https://github.com/muzizhi7/kada/blob/main/docs/USAGE.md) | 查看控制台各个面板、CLI 参数、Hook 挂载与规则同步说明 |
-| [记忆桥接与 Wiki 设计](https://github.com/muzizhi7/kada/blob/main/docs/memory-bridge.md) | 了解热现场采集、工程 Wiki 编译、BM25 召回与定时整理机制 |
-| [隐私与安全白皮书](https://github.com/muzizhi7/kada/blob/main/docs/PRIVACY.md) | 查阅敏感字段脱敏规则、只读发现边界与本地 `token` 鉴权说明 |
-| [桌面伴侣](https://github.com/muzizhi7/kada/blob/main/docs/desktop-pet.md) · [Windows 桌面端](https://github.com/muzizhi7/kada/blob/main/desktop/windows/README.md) · [架构规格](https://github.com/muzizhi7/kada/blob/main/SPEC.md) | 了解 3D 桌面伴侣联动、Windows 客户端打包与整体状态机设计 |
+| [使用指南](./docs/USAGE.md) | 查看控制台各个面板、CLI 参数、Hook 挂载与规则同步说明 |
+| [记忆桥接与 Wiki 设计](./docs/memory-bridge.md) | 了解热现场采集、工程 Wiki 编译、BM25 召回与定时整理机制 |
+| [隐私与安全白皮书](./docs/PRIVACY.md) | 查阅敏感字段脱敏规则、只读发现边界与本地 `token` 鉴权说明 |
+| [桌面伴侣](./docs/desktop-pet.md) · [Windows 桌面端](./desktop/windows/README.md) · [架构规格](./SPEC.md) | 了解 3D 桌面伴侣联动、Windows 客户端打包与整体状态机设计 |
 
-基于 [MIT License](https://github.com/muzizhi7/kada/blob/main/LICENSE) 开源（含源代码与 `docs/brand` / `assets/readme` 品牌视觉资产） · [English README](https://github.com/muzizhi7/kada/blob/main/README.en.md)
+基于 [MIT License](./LICENSE) 开源（含源代码与 `docs/brand` / `assets/readme` 品牌视觉资产） · [English README](./README.en.md)

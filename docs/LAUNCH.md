@@ -1,40 +1,28 @@
-# Kada 发布素材
+# Kada 候选版试用素材
 
-这些文案可用于仓库介绍、社区分享和邀请试用。当前公开版本为 v0.8.0-alpha.1；更深入的用户工作记忆还在工作区验证中。
+本分支为 `0.8.2-rc.3`，尚未发布到 npm。当前 npm `latest` 为 `0.8.1`，缺少独立的会话授权。确认远程分支与本次验收提交一致后，再分享[候选版安装步骤](https://github.com/muzizhi7/kada/tree/fix/release-readiness#quickstart)。已有用户请先看[迁移说明](USAGE.md#upgrade-081)。
 
 ## GitHub 仓库简介
 
-A goal-driven local AI agent that works with your existing tools and Skills, follows through on tasks, and delivers results with checks.
+Local project memory for AI coding tools. Carry recent changes and next steps from Codex to Claude Code in the same Git repository.
 
 ## 中文介绍
 
-有些工作不是问一个问题就结束了。你已经有自己的资料、工具和习惯，还希望有人记住目标，持续把事情往前推。
+在 Codex 修完接口，换到 Claude Code 补测试时，还要把文件路径、改动和下一步再交代一遍吗？
 
-Kada 是一个基于 Pi 的目标驱动 Agent。它会发现你电脑上已有的 Agent 配置和 Skills，结合任务材料理解工作环境；开始前和你确认要交付什么、可以使用哪些资料、预算是多少。确认之后，Kada 在本机后台使用工具推进，完成时交回文件，并说明做过哪些检查、还有什么没有核实。
+Kada 可以把最近的工作带到同一个 Git 仓库的新对话。选择允许读取的资料、检查要修改的配置并接入工具后，Kada 会在本机整理项目记录和 Git 状态。你可以在控制台查看最近的改动，核对后台为在线 Hook 生成了哪些上下文。
 
-比如，你可以让它整理一批资料，做成能交接的目录和清单；也可以让它阅读现有代码和测试，按约定范围修复问题。你通过终端或 macOS 桌面伙伴与它交谈。
-
-目前公开的是源码预览版，需要 Node.js 24.7+ 和自己的模型密钥。实际结果仍需按任务检查；小时级可靠性，以及相对原生 Pi 的质量和成本收益，还在验证中。
-
-https://github.com/muzizhi7/kada
-
-## 正在开发：更了解用户
-
-目前公开版可以发现本地 Agent 配置、Skills 和部分环境偏好。主分支新增了更深入的用户工作记忆：读取已有的用户指导与 Agent 记忆，按来源整理工作偏好和项目线索，让新任务可以参考。它还未包含在 v0.8.0-alpha.1 下载包中；真实用户任务中的理解质量仍需验证。
+本机交接无需给 Kada 配置 API Key。接入的客户端可能将上下文发送给各自的模型，并沿用自己的登录与计费。请用测试仓库试一次，看看换工具后能否说对文件和下一步。
 
 ## English introduction
 
-Your work already has context: files, tools, Skills and preferences you have built up over time. Some goals also take more than one response to finish.
+Going from a fix in Codex to tests in Claude Code? Kada can bring recent changes and next steps into a new conversation in the same Git repository. Choose what Kada may read, review the client configuration changes and connect your tools. Check the local console for project notes and online hook receipts.
 
-Kada is a goal-driven agent built on Pi. It discovers existing local agent configuration and Skills, then works with you to define the deliverables, scope and budget. Once you confirm, Kada uses local tools in the background, follows the task through its checks, and returns files alongside what it actually verified.
+Local handoffs require no Kada API key. Connected clients may send context to their own providers and use their own billing. Try the [source candidate](https://github.com/muzizhi7/kada/blob/fix/release-readiness/README.en.md#quick-start) in a test repository and check what the second tool actually recalls.
 
-The public release is an early source preview. It requires Node.js 24.7+ and your own model credentials. Hour-scale reliability and repeatable quality or cost gains over Pi are still being evaluated. A more detailed, source-bound user work memory is available on the main branch and is not part of the v0.8.0-alpha.1 release.
+## 对外分享前
 
-https://github.com/muzizhi7/kada
-
-## 分享素材
-
-- 桌面截图：`docs/images/kada-desktop.png`
-- 三种状态：`docs/images/kada-states.png`
-- 分享封面：`docs/brand/kada-social.png`
-- 角色图标和可编辑封面：`docs/brand/`
+- 核对准备推广的 Git 提交、安装包、`kada --version` 和更新日志。只有在 npm 版本与文档一致并完成全新安装验证后，才将入口改为公开包命令。
+- 核对官网清单中的提交、版本和下载文件校验值。不要覆盖已发布的标签或沿用旧构建的校验值。
+- 第一次演示选用已验证的两款客户端，说明版本和授权步骤。展示交接回答时同时检查项目、文件和下一步。分享前遮盖私人资料、路径和密钥。
+- [控制台示意图](../assets/readme/showcase.png) · [品牌素材](brand/) · [隐私说明](PRIVACY.md)

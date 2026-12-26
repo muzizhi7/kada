@@ -37,7 +37,7 @@ assert.equal(login.origin,'http://127.0.0.1:'+process.env.HARNESS_PORT)
 const response = await fetch(login,{redirect:'manual'})
 assert.equal(response.status,302)
 const cookie = response.headers.get('set-cookie').split(';')[0]
-for(const asset of ['/','/v1/ui-meta','/ui/app.js','/ui/styles.css','/ui/kada-3d.glb']){
+for(const asset of ['/','/v1/ui-meta','/ui/app.js','/ui/styles.css','/ui/kada-icon.svg','/ui/kada-cube-3d.png','/ui/chunk-Kada3DAvatar.js','/ui/kada-3d.glb']){
   const r = await fetch(login.origin+asset,{headers:{cookie},redirect:'error'})
   assert.equal(r.status,200)
   if(asset==='/v1/ui-meta') assert.equal((await r.json()).version,JSON.parse(fs.readFileSync('package.json')).version)

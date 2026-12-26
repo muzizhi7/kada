@@ -6,19 +6,60 @@
 
 ## 首次交接与升级
 
-使用 Node.js ≥ 24.7.0 和 Git。在没有项目配置的目录执行 `npm install -g @kada-ai/kada`，再执行 `kada ui`。用 `kada --version` 确认实际版本。仅预览可用 `npx @kada-ai/kada ui`，接入前先用 `npx @kada-ai/kada stop --yes` 停止临时服务，再全局安装。移动安装目录后请重新连接。
+### 选择版本
 
-在「连接」选择本机来源，勾选读取本机会话并保存。仅本机交接可关闭把会话发给模型的选项。检查目标工具、文件与授权范围，接入 Codex 和 Claude Code。重启客户端。在 Codex 运行 [`/hooks`](https://developers.openai.com/codex/hooks/)，逐项检查 Kada 的 SessionStart、UserPromptSubmit 和 Stop 命令路径，确认可信后启用。升级导致命令路径改变时需要重新检查。先在一个 Git 仓库完成改动并留下下一步，等到最近扫描时间更新，再从同一仓库的新对话问「接着做」。检查文件、下一步与注入回执。若没有结果，检查实际仓库路径、客户端 Hook 支持、信任和本机授权。历史记录缺少可靠路径时需重新采集。
+本分支是尚未发布到 npm 的 `0.8.2-rc.3`。当前 npm `latest` 为 `0.8.1`。它缺少独立的会话授权，也不支持 `stop` 和 `disconnect`。请勿用旧版或默认的 npx 命令试用真实会话。
+
+按 [README](../README.md#quickstart) 从 `fix/release-readiness` 构建。以下命令在构建目录运行，`node dist/cli.js --version` 应显示 `0.8.2-rc.3`。已有 0.8.1 或旧候选版的用户请先完成下方迁移。首次安装直接运行 `node dist/cli.js ui`，保留构建目录供工具调用。
+
+如果希望全局使用 `kada` 命令，可在完成构建后安装本地包。切换安装位置前请先断开原安装的工具并停止后台。以下命令把安装包写入上一级目录。
+
+```sh
+npm pack --ignore-scripts --pack-destination ..
+npm install -g --ignore-scripts ../kada-ai-kada-0.8.2-rc.3.tgz
+kada --version
+```
+
+确认输出为 `0.8.2-rc.3` 后，可在下文中把 `node dist/cli.js` 换成 `kada`。例如用 `kada ui` 打开控制台。移动安装位置后请重新接入工具并核对命令路径。
+
+<a id="upgrade-081"></a>
+
+### 从 0.8.1 或旧候选版迁移
+
+GitHub 上的 `v0.8.2-rc.1` 使用较早的控制台。即使版本号相同，不同构建的后台也不能混用。遇到构建不匹配时，先停止原后台再切换。保留原来的数据目录，已授予的会话读取权限可能继续有效，请在「连接工具」里复核。
+
+1. 保存任务，退出接入的客户端。按上方说明构建候选版，先不要启动新控制台。以下命令均使用**新版 CLI**，包括关闭旧后台。
+2. 如果旧后台仍在运行，执行 `node dist/cli.js stop --yes`。如用前台 `serve` 启动，也可在原窗口按 Ctrl+C。确认已停止后，备份数据目录和客户端配置。
+3. 运行 `node dist/cli.js disconnect`。它会启动候选版后台，列出检测到的全局托管配置。检查后运行 `node dist/cli.js disconnect --yes`。检查项目规则与独立授权，旧文件可能仍含项目摘要。
+4. 运行 `node dist/cli.js ui`，点「连接工具」，复核来源并重新接入工具。旧版规则和笔记授权不会自动开启会话读取或模型处理。
+
+**找不到旧后台或版本不匹配时**，请核对原来的数据目录、端口和配置。默认端口是 `4317`，数据通常在 `~/.kada`，源码开发环境也可能使用项目内的 `.harness`。保留原来的 `HARNESS_DATA_DIR`、`HARNESS_PORT` 和 `--config` 参数。原设置依赖启动目录时，在原目录调用新版 `dist/cli.js` 的绝对路径。切勿为了迁移重新打开旧版控制台。
+
+### 新对话首页
+
+首次运行 `kada ui` 会打开「新对话」。点左上角的 Kada 回到对话，点首页中央的宠物即可输入。想先体验任务流程，点「运行示例任务」即可在本机模拟，无需密钥。
+
+选好模型后点「发送」或按 Ctrl+Enter（Mac 上用 Cmd+Enter）。如果还没配置模型，第一次尝试发送会打开模型设置并保留草稿。模型配置完成后不会自动发送。
+
+点首页「接续项目」，首次使用时勾选「读取本机会话与项目现场」，点「开启并扫描」即可预览项目进展。此操作只增加本机会话与项目现场的读取权限，不会接入其他工具或开启模型自动整理。可点「复制交接」自行粘贴到其他工具。项目有本地路径时，也可点「放入新对话」，核对工作区、编辑交接内容，确认后再发送给所选模型。调用模型可能产生费用。
+
+「放入新对话」的首轮只把你确认的草稿用于生成摘要，不提供读文件、联网或创建执行计划的工具。摘要可能有误，请对照上方的原记录，特别是测试结果和未完成事项。发送下一条消息时恢复普通对话能力，可以要求检查文件或提出任务。执行任务仍需确认。
+
+### 验证第一次交接
+
+1. 在首页或侧栏点「连接工具」，按需选择资料。勾选「读取本机会话与项目现场」，点「开始扫描」。已有配置可在「隐私与数据来源」中修改并保存。仅做本机交接可保持模型处理关闭，无需配置 Kada 密钥。客户端仍可能将上下文发给各自的模型。
+2. 在「连接工具」中分别检查 Codex 和 Claude Code 涉及的文件与授权范围，再接入并重启客户端。全局 MCP 可只读访问所有工作区的工作记忆。若只需一个仓库，请按[单项目接入指南](memory-bridge.md)配置。
+3. 在 Codex 运行 [`/hooks`](https://developers.openai.com/codex/hooks/)，逐项检查 Kada 的 SessionStart、UserPromptSubmit 和 Stop 命令路径，确认可信后启用。
+4. 在 Codex 中改动 Git 仓库里的一个文件，在对话中写明下一步。回到「连接工具」点「立即扫描」，确认显示的是该仓库路径和来源工具。没有进展时，请先确认会话读取已开启且原对话已保存。
+5. 点「开始检查」，再在 Claude Code 中从同一仓库新开对话，问「接着做，先告诉我刚改了什么、下一步是什么」。看到 Codex → Claude Code 后，点「查看回执」跳转到「个人画像」。在线回执只记录后台生成的内容，请另行核实回答中的文件和下一步。
+6. 若 30 秒内没有新回执，请核对仓库路径、Hook 信任和客户端超时提示，再点「重新检查」并重新提问。离线交接没有回执。仅配置 MCP 时，客户端需要主动查询进展。
 
 ### 断开、卸载与回退
 
-以下命令使用与启动时相同的目录、端口和配置。若设置过 `--config` 或 `HARNESS_DATA_DIR`，请保持一致。
-
-1. 在「连接」停用扫描。运行 `kada disconnect` 预览，再运行 `kada disconnect --yes` 移除全局托管的 Hook、MCP 和规则。只撤销 Codex 规则可用 `kada memory sync codex --undo --yes`。项目规则要加 `--workspace <原路径>`。`kada memory undo` 只处理可撤回的记忆操作。
-2. 用 `kada memory connections` 列出单独授权，用 `kada memory revoke <名称>` 撤销，并删除外部客户端中对应的配置。已有备份在 `~/.kada/backups/tools`，`.original` 为首份，`.previous` 为最近一次修改前的副本。恢复前对照当前文件并保留之后新增的设置。
-3. 保存任务后用 `kada stop --yes` 关闭服务，备份实际数据目录。用 `npm install -g @kada-ai/kada@latest` 升级，或用 `npm uninstall -g @kada-ai/kada` 卸载。旧版缺少 stop 命令时，可在运行 serve 的窗口按 Ctrl+C，或用新版 CLI 对同一数据目录和端口发出停止请求。
-4. 若从 0.8.1 升级，请先用新版 `kada disconnect` 预览，确认后用 `kada disconnect --yes` 移除旧版写入的全局规则和连接。旧文件可能仍含项目摘要。重新运行 `kada ui`，核对授权并重新接入。需要回退时先停止候选服务，保留数据副本，在隔离目录安装经过验收的旧版并使用与之配套的备份。0.8.1 缺少独立的会话授权，请勿让它直接使用真实会话进行回退测试。
-5. 默认保留本地数据。清理时核对 `~/.kada`、项目 `.harness` 或自定义目录以及独立的工具备份。不要删除仍需保留的任务、密钥或其他客户端的文件。详见[隐私说明](PRIVACY.md)。
+1. 在「连接工具」停用扫描。运行 `node dist/cli.js disconnect` 预览，确认后执行 `node dist/cli.js disconnect --yes` 移除全局托管的 Hook、MCP 和规则。只撤销 Codex 规则可用 `node dist/cli.js memory sync codex --undo --yes`。项目规则需加 `--workspace <原路径>`。
+2. 用 `node dist/cli.js memory connections` 列出独立授权，逐条用 `node dist/cli.js memory revoke <名称>` 撤销，并删除客户端中对应的配置。工具备份在 `~/.kada/backups/tools`，`.original` 为首份，`.previous` 为最近一次修改前的副本。恢复前对照当前文件，保留之后新增的设置。
+3. 保存任务，运行 `node dist/cli.js stop --yes` 停止后台。全局安装的用户可用 `npm uninstall -g @kada-ai/kada` 卸载。历史、任务、密钥和备份会保留，清理前请核对[实际数据目录](PRIVACY.md)。
+4. 如需测试回退，请使用隔离的系统用户和测试数据。旧版可能从主目录读取会话，单独修改 `HARNESS_DATA_DIR` 无法隔离这些来源。
 
 ## 从源码使用 Pi 任务
 
@@ -180,12 +221,6 @@ npm run demo
 npm run test:live       # 故意交错结果 → 自动修正 → 两个子 Agent → 可选评审
 npm run test:live:web   # 实际检索、读正文、写文件和终端检查
 npm run test:live:intake # 只读准备 → 确认一次 → 修正草稿 → 实际命令核验；单次预算最多 USD0.10
-npm run test:cases      # 8 类办公/编程判据自检，需开发用 Python 办公依赖；不调用模型
-npm run test:compare:cases # 准备32次对照；加 --execute 才付费，详见冻结协议
-npm run test:compare    # 原生 Pi 与本扩展的同模型、同终端工具单案例对照
-npm run test:compare:long -- /path/to/prepared-fixture # 真实研究任务三组对照，会调用线上模型
-npm run test:compare:heldout -- /path/to/study # 准备后冻结；加--execute才开始36次付费执行
-npm run test:compare:feedback -- /path/to/study # 新的反馈组件对照；加--execute才开始8次付费执行
 ```
 
 联调记录位于 `.harness/live-tests/`，对照记录位于 `.harness/benchmarks/`。目前已验证具体机制，36次三类任务对照及后续8次反馈消融均未达到重复收益门槛；有效小时级、混合桌面流程及更广泛任务质量仍待验证。

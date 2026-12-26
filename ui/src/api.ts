@@ -314,6 +314,8 @@ export type HookReceipt = {
   project?: string;
   query?: string;
   injectedCapsule?: string;
+  capsuleId?: string;
+  sourceAgent?: string;
   injectedSkills: string[];
   injectedCount: number;
   latencyMs: number;
@@ -512,6 +514,7 @@ export type Brief = {
 };
 export type TaskView = Omit<Task, "automation"> & {
   interaction: "chat" | "goal";
+  handoffSummary?: boolean;
   reply: { timestamp: number; text: string } | null;
   brief: Brief | null;
   briefDigest: string | null;

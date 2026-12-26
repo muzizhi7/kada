@@ -1,6 +1,6 @@
 {
   "name": "@kada-ai/kada",
-  "version": "0.8.2-rc.1",
+  "version": "0.8.2-rc.3",
   "type": "module",
   "publishConfig": {
     "access": "public"
@@ -16,6 +16,7 @@
     "THIRD_PARTY_NOTICES.md",
     "CHANGELOG.md",
     "docs/PRIVACY.md",
+    "docs/memory-bridge.md",
     "docs/USAGE.md",
     "assets/readme"
   ],

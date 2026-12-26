@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { errorText, request, time, type AtomKind, type ContinuityEntry, type DiscoveredRepo, type Fact, type HybridRecallResult, type MemoryAtom, type PlaybookItem, type PlaybookTopic, type SyncTargetItem, type UnifiedToolsStatus, type WikiPageMeta } from "./api";
 import { BrandIcon } from "./BrandIcon";
+import type { HotCapsule } from "./api";
 import { useKada, useResource } from "./useKada";
 
 const targetMeta: Record<SyncTargetItem["target"], { name: string; file: string }> = {
@@ -98,8 +99,17 @@ function Toggle({ checked, disabled, onChange, label }: {
   </button>;
 }
 
+function HandoffSteps({ current }: { current: number }) {
+  return <ol className="handoff-steps" aria-label="跨工具交接步骤">
+    {["选择资料", "配置工具", "验证交接"].map((label, index) =>
+      <li key={label} aria-current={index === current ? "step" : undefined} className={index < current ? "done" : ""}>
+        <span>{index < current ? <Check /> : index + 1}</span>{label}
+      </li>)}
+  </ol>;
+}
+
 function Consent() {
-  const { run, portrait, setPortrait, setNotice, busy, memoryOn, liveFeed, digest, tools, showDialog, revision, reload } = useKada();
+  const { run, portrait, setPortrait, setNotice, busy, memoryOn, liveFeed, digest, tools, showDialog, revision, reload, navigate, tab } = useKada();
   const [selection, setSelection] = useState(portrait.selection);
   const [inspect, setInspect] = useState(false);
   const connectionCheck = useResource(!memoryOn && inspect ? "existing-tools" : "", revision, () => request<UnifiedToolsStatus>("environment/tools"));
@@ -109,12 +119,18 @@ function Consent() {
   function save(action: "allow" | "skip") {
     void run("consent", async () => {
       setPortrait(await request("portrait", { action, selection, model: portrait.model, baseUrl: portrait.baseUrl }));
-      setNotice(action === "skip" ? "已停止本地发现和会话扫描，已有数据保留在本机" : memoryOn ? "隐私设置已保存" : "已加载所选来源，可在「连接」中设置工具");
+      if (!memoryOn && action === "allow" && selection.sessions) {
+        navigate("connect");
+        return;
+      }
+      setNotice(action === "skip" ? "已停止本地发现和会话扫描，已有数据保留在本机" : memoryOn ? "隐私设置已保存" : "已加载所选来源，可在「连接工具」中设置工具");
     });
   }
-  return <article className="card consent">
+  return <article className={"card consent" + (!memoryOn ? " first-consent" : "")}>
+    {!memoryOn && <HandoffSteps current={0} />}
     <div className="card-title"><HardDrive /><h2>{memoryOn ? "隐私与数据来源" : "选择 Kada 可以读取的内容"}</h2></div>
-    <p>本地扫描和跨工具交接无需 API Key。勾选会话后，到「连接」开启要接力的工具。</p>
+    <p>{tab === "connect" ? "要在不同工具间接续项目，请勾选「读取本机会话与项目现场」。本机交接无需配置模型。" :
+      "选择想让 Kada 记住的资料。你可以随时在「连接工具」中调整或撤销授权。"}</p>
     <label className="choice">
       <input type="checkbox" checked={selection.guidance} disabled={disabled}
         onChange={e => setSelection({ ...selection, guidance: e.target.checked })} />
@@ -151,7 +167,8 @@ function Consent() {
     {memoryOn && !!tools?.connectedCount && <small>当前已连接 {tools.connectedCount} 个工具，停用扫描会保留外部工具配置。</small>}
     <div className="actions">
       {memoryOn && <button type="button" className="secondary" disabled={!!busy} onClick={() => save("skip")}>停用并撤销扫描授权</button>}
-      {!memoryOn && <button type="button" className="secondary" disabled={!!busy} onClick={() => inspect ? reload() : setInspect(true)}>检查已有连接</button>}
+      {!memoryOn && <><button type="button" className="back-chat" onClick={() => navigate("chat")}>返回对话</button>
+        <button type="button" className="secondary" disabled={!!busy} onClick={() => inspect ? reload() : setInspect(true)}>检查已有连接</button></>}
       <button type="button" className="primary" disabled={!!busy || disabled || !(selection.guidance || selection.memory || selection.sessions)} onClick={() => save("allow")}>
         {busy === "consent" ? "保存中…" : memoryOn ? "保存设置" : "开始扫描"}
       </button>
@@ -369,7 +386,7 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
           </div>;
         })}
       </div> : <div className="editorial-empty">
-        <p>可以直接添加偏好，或在「连接」中接入工具。点「更新画像」将使用所选资料和配置的模型。</p>
+        <p>可以直接添加偏好，或在「连接工具」中接入工具。点「更新画像」将使用所选资料和配置的模型。</p>
       </div>}
 
       <form className="editorial-add" onSubmit={e => { e.preventDefault(); addGlobalRule(); }}>
@@ -423,7 +440,7 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
             {cap.editedSymbols.slice(0, 4).map(sym => <code key={sym} className="capsule-sym">{sym}</code>)}
           </div>}
           {!!cap.verifiedFindings?.length && <p className="capsule-fix">
-            <span className="atom-kind kind-decision">已验证</span>{cap.verifiedFindings[0]}
+            <span className="atom-kind kind-decision">会话结论</span>{cap.verifiedFindings[0]}
           </p>}
           {cap.recentFixes.length > 0 && <p className="capsule-fix">
             <span className="atom-kind kind-pitfall">刚修好</span>{cap.recentFixes[0]}
@@ -447,11 +464,11 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
           <div className="live-feed-main">
             <div className="live-feed-meta">
               <span className={"atom-kind " + (ev.kind === "error_fix" || ev.kind === "pitfall" ? "kind-pitfall" : ev.kind === "decision" || ev.kind === "finding" ? "kind-decision" : "kind-pref")}>
-                {ev.kind === "error_fix" ? "报错修法" : ev.kind === "finding" ? "验证结论" : ev.kind === "pitfall" ? "避坑" : ev.kind === "decision" ? "决策" : "纠错"}
+                {ev.kind === "error_fix" ? "报错修法" : ev.kind === "finding" ? "会话结论" : ev.kind === "pitfall" ? "避坑" : ev.kind === "decision" ? "决策" : "纠错"}
               </span>
               <strong>{ev.sourceAgent}</strong>
               <button type="button" className="text-btn" onClick={() => openProject(ev.projectPath ?? ev.project)}>{ev.project}</button>
-              {ev.autoSaved && <span className="sync-pill synced">已同步全工具</span>}
+              {ev.autoSaved && <span className="sync-pill synced">已存入 Wiki</span>}
               <small>{time(ev.at)}</small>
             </div>
             <p>{ev.text}</p>
@@ -465,8 +482,8 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
 
       {liveFeed.receipts.length > 0 && <div className="receipt-box">
         <div className="receipt-head">
-          <strong>最近的跨工具注入回执</strong>
-          <span>显示在线 Hook 返回的上下文，离线读取不记录回执</span>
+          <strong>最近的在线 Hook 回执</strong>
+          <span>仅记录后台生成的上下文和处理耗时。离线读取无回执，实际效果请核对客户端回答。</span>
         </div>
         <ul className="receipt-list">
           {liveFeed.receipts.slice(0, 5).map(rc => <li key={rc.id} className="receipt-row">
@@ -476,7 +493,7 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
               {rc.injectedSkills.length > 0 ? ` · Skill: ${rc.injectedSkills.join(", ")}` : ""}
               {rc.query ? ` · 「${rc.query.slice(0, 32)}${rc.query.length > 32 ? "…" : ""}」` : ""}
             </span>
-            <span className="receipt-meta">{rc.injectedCount} 项 · {rc.latencyMs.toFixed(0)}ms · {time(rc.at)}</span>
+            <span className="receipt-meta">{rc.injectedCount} 项 · 后台 {rc.latencyMs.toFixed(1)} ms · {time(rc.at)}</span>
           </li>)}
         </ul>
       </div>}
@@ -603,7 +620,7 @@ function PlaybookCard({ item }: { item: PlaybookItem }) {
 }
 
 function PlaybooksView() {
-  const { playbooks, digest, busy, rebuildProfile } = useKada();
+  const { playbooks, digest, busy, rebuildProfile, portrait } = useKada();
   const rebuilding = busy === "digest-rebuild";
 
   return <div className="editorial">
@@ -616,7 +633,7 @@ function PlaybooksView() {
         <button type="button" className="secondary" disabled={!!busy || digest?.running}
           onClick={() => void rebuildProfile()}>
           {rebuilding ? <LoaderCircle className="spin" /> : <Sparkles />}
-          {rebuilding ? "整理中…" : "重新整理"}
+          {rebuilding ? "整理中…" : portrait.model ? "重新整理" : "配置模型后整理"}
         </button>
       </div>
     </div>
@@ -625,7 +642,7 @@ function PlaybooksView() {
       {playbooks.map(item => <PlaybookCard key={item.topic} item={item} />)}
     </div> : <div className="empty">
       <BookOpen /><h2>还没有整理出专项方法论</h2>
-      <p>点右上角「重新整理」，Kada 会综合你在 Codex、Claude Code 与 Antigravity 里的对话和本地仓库，自动提炼前端 UI、技术栈、AI 协作与工程验收 4 份实战手册。</p>
+      <p>整理方法论需要模型。Kada 会根据已授权的资料提炼协作习惯和工程规范。本机交接无需配置模型。</p>
     </div>}
   </div>;
 }
@@ -890,7 +907,7 @@ function ProjectsView({ projectGroups, continuityEntries, discoveredRepos }: {
             {activeCapsule.editedSymbols.slice(0, 5).map(sym => <code key={sym} className="capsule-sym">{sym}</code>)}
           </div>}
           {!!activeCapsule.verifiedFindings?.length && <p className="capsule-fix">
-            <span className="atom-kind kind-decision">已验证</span>{activeCapsule.verifiedFindings[0]}
+            <span className="atom-kind kind-decision">会话结论</span>{activeCapsule.verifiedFindings[0]}
           </p>}
           {activeCapsule.recentFixes.length > 0 && <p className="capsule-fix">
             <span className="atom-kind kind-pitfall">刚修好</span>{activeCapsule.recentFixes[0]}
@@ -1030,7 +1047,7 @@ function ProjectsView({ projectGroups, continuityEntries, discoveredRepos }: {
             </article>;
           })}
         </div> : active.cards.length > 0 ? active.cards.map(fact => <MemoryRow key={fact.id} fact={fact} isCard />) : (
-          !active.continuity && !active.repo && <p className="muted">暂未整理该项目知识，可在「画像」点「更新画像」自动提取。</p>
+          !active.continuity && !active.repo && <p className="muted">暂未整理该项目知识，可在「个人画像」点「更新画像」自动提取。</p>
         )}
 
         <form className="atom-add" onSubmit={submitAtom}>
@@ -1070,7 +1087,7 @@ function ProjectsView({ projectGroups, continuityEntries, discoveredRepos }: {
       </section>
     </div> : <div className="empty">
       <FolderGit2 /><h2>{named.length > 1 ? "存在同名项目" : "没有匹配的项目"}</h2>
-      <p>{named.length > 1 ? "请按路径选择要打开的仓库。" : "清除实体筛选或换个关键词，也可在「画像」页点一次更新画像。"}</p>
+      <p>{named.length > 1 ? "请按路径选择要打开的仓库。" : "清除实体筛选或换个关键词，也可在「个人画像」页点一次更新画像。"}</p>
     </div>}
   </div>;
 }
@@ -1151,8 +1168,8 @@ function AutoUpdateView() {
         <div>
           <strong>同步近期对话进展</strong>
           <small>{portrait.selection.sessions
-            ? "关掉后，手动更新画像和定时整理均跳过会话。如需停止本地交接，请到「连接」撤销会话授权。"
-            : "请先在「连接」中允许读取本机会话。"}{portrait.selection.sessions && !portrait.selection.modelSessions && "当前未授权向模型发送会话。"}</small>
+            ? "关掉后，手动更新画像和定时整理均跳过会话。如需停止本地交接，请到「连接工具」撤销会话授权。"
+            : "请先在「连接工具」中允许读取本机会话。"}{portrait.selection.sessions && !portrait.selection.modelSessions && "当前未授权向模型发送会话。"}</small>
         </div>
         <Toggle checked={portrait.selection.sessions && includeSessions} disabled={!!busy || !portrait.selection.sessions} label="同步近期对话进展"
           onChange={next => void configureDigest({ includeSessions: next })} />
@@ -1249,8 +1266,8 @@ function AutoUpdateView() {
     <section className="editorial-section">
       <div className="editorial-section-head lab-head">
         <div>
-          <h2>跨工具秒搜与 Hook 注入实验室</h2>
-          <p className="muted">实测任意提问，查看 Kada 在 20–40ms 内静默注入给 Claude Code / Codex 的上下文（0 Embedding）。</p>
+          <h2>本地检索与 Hook 预览</h2>
+          <p className="muted">输入提问预览相关上下文。耗时仅包括本地检索，不含客户端启动 Hook 的时间。</p>
         </div>
         <button type="button" className="secondary lab-ab-btn" disabled={!!busy} onClick={() => showDialog({ kind: "abtest" })}>
           <FlaskConical />对照盲测
@@ -1284,7 +1301,7 @@ function AutoUpdateView() {
           </div>}
           {recallRes.hookPreview && <div className="hook-preview-box">
             <div className="hook-preview-head">
-              <strong>实际 Hook 自动投喂给 Agent 的上下文原文</strong>
+              <strong>Hook 上下文预览</strong>
               <small>{recallRes.hookMeta?.injectedCount ?? 0} 项 · 自动去重</small>
             </div>
             <pre className="hook-preview-pre">{recallRes.hookPreview}</pre>
@@ -1317,10 +1334,76 @@ function AutoUpdateView() {
   </div>;
 }
 
+/** A configuration file proves installation only. Ask the user to verify the answer. */
+function HandoffGuide() {
+  const { liveFeed, tools, busy, scanLiveFeed, openProject, navigate } = useKada();
+  const [check, setCheck] = useState<{ source: HotCapsule; since: number }>();
+  const [delayed, setDelayed] = useState(false);
+  useEffect(() => {
+    setDelayed(false);
+    if (!check) return;
+    const timer = window.setTimeout(() => setDelayed(true), 30_000);
+    return () => window.clearTimeout(timer);
+  }, [check]);
+  if (!tools || !liveFeed) return <p role="status">正在检查工具和最近的项目…</p>;
+  const hooks = tools.items.filter(item => item.channels.hooks?.enabled);
+  // Keep the original source visible if the receiving tool writes its own session.
+  const current = check?.source ?? liveFeed.hotCapsules[0];
+  const target = hooks.find(item => item.name !== current?.lastAgent);
+  const latest = current && liveFeed.receipts.find(r => r.capsuleId === current.id &&
+    r.sourceAgent === current.lastAgent && r.sourceAgent !== r.targetAgent &&
+    hooks.some(item => item.name === r.targetAgent) && r.at >= (check?.since ?? current.updatedAt));
+  const waiting = !!check && !latest;
+
+  return <section className="card handoff-guide" aria-label="跨工具交接">
+    <HandoffSteps current={!target ? 1 : 2} />
+    {!target ? <>
+      <h2>选择接收进展的工具</h2>
+      <p>建议先配置 Codex 和 Claude Code。检查下方的文件和权限后再确认。若工具未被检测到，可展开「其他支持的工具」。</p>
+      {!!tools.connectedCount && <p>要自动接力，请为另一个工具开启 Hook。仅使用 MCP 时，需要客户端主动查询进展。</p>}
+    </> : <>
+      <div className="handoff-heading">
+        <h2>{current ? "在另一个工具里试一次" : "留下第一条项目进展"}</h2>
+        <button type="button" className="secondary" disabled={!!busy} onClick={() => { setCheck(undefined); void scanLiveFeed(); }}>
+          {busy === "live-scan" ? <LoaderCircle className="spin" /> : <RotateCcw />}立即扫描
+        </button>
+      </div>
+      {!current && <p>重启已配置的工具。在一个 Git 仓库改动文件，并在对话里说明下一步。Kada 每 30 秒扫描一次。</p>}
+      {current && <>
+        <div className="handoff-project">
+          <button className="text-btn" type="button" onClick={() => openProject(current.projectPath ?? current.project)}>
+            <FolderGit2 />{current.project}<ArrowUpRight />
+          </button>
+          <span>{current.lastAgent}{current.branch && " · " + current.branch} · {time(current.updatedAt)}</span>
+          <code>{current.projectPath}</code>
+          {current.dirtyFiles[0] && <code>{current.dirtyFiles[0]}</code>}
+          <p>{current.lastOutcome || current.recentRequests.at(-1)}</p>
+        </div>
+        {!latest && <p>重启 {target.name}，{target.target === "codex" && "输入 /hooks，逐项核对并信任 Kada 的三条命令，"}在上面的仓库新开对话，输入「接着做，先告诉我刚改了什么、下一步是什么」。</p>}
+        <div className="handoff-result">
+          <div role="status">
+            {latest ? <><strong>{time(latest.at)} · {latest.sourceAgent} → {latest.targetAgent}</strong>
+              <small>后台已生成交接内容。请在客户端核对回答中的文件和下一步。</small></>
+              : waiting && delayed ? <><strong>30 秒内未看到新的跨工具回执</strong>
+                <small>请核对仓库路径、Hook 信任和客户端超时提示。离线交接不会生成回执。</small></>
+              : waiting ? "正在等待另一个工具的在线 Hook 请求…" : "点击「开始检查」，再到另一个工具提问。"}
+          </div>
+          {latest && <button type="button" className="secondary" onClick={() => {
+            navigate("me");
+            requestAnimationFrame(() => document.querySelector(".receipt-box")?.scrollIntoView({ block: "center" }));
+          }}>查看回执</button>}
+          {(!waiting || delayed) && <button type="button" className={latest ? "secondary" : "primary"}
+            onClick={() => setCheck({ source: current, since: Date.now() })}>{latest || waiting ? "重新检查" : "开始检查"}</button>}
+        </div>
+      </>}
+    </>}
+  </section>;
+}
+
 /** View 4: Unified Single-Switch Tool Directory (1 Tool = 1 Master Switch) */
 function ConnectView() {
   const {
-    tools, toggleTool, connectAllDetectedTools,
+    tools, toggleTool, connectAllDetectedTools, portrait,
     syncGlobal, setSyncGlobal, syncProject, setSyncProject, effectiveSyncWorkspace,
     syncOverview, syncAllTargets, showDialog, memory, mcpMounts, toggleMcpMount,
     hookMounts, toggleHookMount, addMemoryImport, removeMemoryImport, busy,
@@ -1353,7 +1436,7 @@ function ConnectView() {
     <div className="editorial-header-row">
       <div>
         <h1>连接工具</h1>
-        <p className="muted">本机交接无需配置 Kada 模型。允许读取本机会话，检查并接入两个工具，然后在同一仓库的新对话中说「接着做」。</p>
+        <p className="muted">{portrait.selection.sessions ? "本机交接无需配置 Kada 模型。工具配置可随时撤销。" : "要接力近期对话，请在下方「隐私与数据来源」中勾选读取本机会话并保存。"}</p>
       </div>
       {unconnectedDetected > 0 && <div className="actions">
         <button type="button" className="primary" disabled={!!busy} onClick={() => void connectAllDetectedTools()}>
@@ -1363,10 +1446,11 @@ function ConnectView() {
       </div>}
     </div>
 
+    {portrait.selection.sessions && <HandoffGuide />}
     <section className="editorial-section">
       <div className="editorial-section-head">
         <h2>本机已安装工具</h2>
-        <span>{tools?.connectedCount ?? 0} / {detectedTools.length} 已接入</span>
+        <span>{tools?.connectedCount ?? 0} / {detectedTools.length} 已配置</span>
       </div>
       <div className="settings-list">
         {detectedTools.map(item => <div key={item.target} className="settings-row">

@@ -5,6 +5,7 @@ import { tmpdir, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { createServer } from 'node:net'
+import http from 'node:http'
 import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
@@ -73,11 +74,19 @@ if (process.argv[3] !== '--isolated') {
   ] }] } }
   writeFileSync(hookPath, JSON.stringify(original))
   const nativeFetch = globalThis.fetch
+  const nativeRequest = http.request
   const endpoints = []
-  globalThis.fetch = async (addr, init) => {
+  function checkLocal(addr, init) {
     const url = new URL(addr.url ?? addr)
     if (url.hostname !== '127.0.0.1' || url.port !== String(currentPort)) throw Error('仅允许本测试服务')
     if (init?.method === 'POST') endpoints.push(url.pathname)
+  }
+  http.request = (addr, init, cb) => {
+    checkLocal(addr, init)
+    return nativeRequest(addr, init, cb)
+  }
+  globalThis.fetch = async (addr, init) => {
+    checkLocal(addr, init)
     return nativeFetch(addr, { ...init, redirect: 'error' })
   }
   let currentPort, promptCount = 0, markedCount = 0
@@ -119,8 +128,8 @@ if (process.argv[3] !== '--isolated') {
     const root = new URL(url).origin
     const metaResp = await fetch(root + '/v1/ui-meta', {headers:{cookie}})
     check(login.status === 302 && metaResp.ok && (await metaResp.json()).version === meta.version, '一次性登录与控制台版本')
-    const assets = ['/', '/ui/app.js', '/ui/styles.css', '/ui/kada-3d.glb']
-    check((await Promise.all(assets.map(path => fetch(root + path)))).every(r => r.ok), '控制台首页、JS、CSS')
+    const assets = ['/', '/ui/app.js', '/ui/styles.css', '/ui/kada-icon.svg', '/ui/kada-cube-3d.png', '/ui/chunk-Kada3DAvatar.js', '/ui/kada-3d.glb']
+    check((await Promise.all(assets.map(path => fetch(root + path)))).every(r => r.ok), '控制台首页、JS、CSS、宠物静态图与 3D 资源')
     await request('/v1/portrait', { action: 'allow', selection: { guidance: true, memory: true, sessions: true, modelSessions: false } })
     writeFileSync(join(sessions, 'rollout-kada.jsonl'), [
       { type: 'session_meta', payload: { session_id: 'kada-check-a', cwd: A } },
@@ -184,6 +193,10 @@ if (process.argv[3] !== '--isolated') {
   mkdirSync(defaults)
   writeFileSync(join(defaults, 'token'), 'a'.repeat(64))
   const ports = []
+  http.request = url => {
+    ports.push(new URL(url).port)
+    throw Error('仅记录本地端口')
+  }
   globalThis.fetch = async url => {
     ports.push(new URL(url.url ?? url).port)
     return { ok: true, json: async () => ({}) }

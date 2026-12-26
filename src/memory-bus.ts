@@ -1,5 +1,5 @@
 import { projectKey, recordKey } from "./project-key.js";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { HotCapsuleStore, type HotCapsule } from "./hot-context.js";
@@ -7,7 +7,7 @@ import { extractEntities, type MemoryWikiStore } from "./memory-wiki.js";
 import { requireLocalSessions } from "./memory-consent.js";
 import { redact } from "./redact.js";
 import { harvestLocalSessions, type HarvestedSession } from "./session-harvester.js";
-import { atomicJson, readJson } from "./util.js";
+import { atomicJson, readJson, SerialQueue } from "./util.js";
 
 export type LiveMemoryEvent = {
   id: string;
@@ -31,6 +31,8 @@ export type HookReceipt = {
   project?: string;
   query?: string;
   injectedCapsule?: string;
+  capsuleId?: string;
+  sourceAgent?: string;
   injectedSkills: string[];
   injectedCount: number;
   latencyMs: number;
@@ -68,6 +70,8 @@ const receiptSchema = z.strictObject({
   project: z.string().max(120).optional(),
   query: z.string().max(180).optional(),
   injectedCapsule: z.string().max(120).optional(),
+  capsuleId: z.string().max(32).optional(),
+  sourceAgent: z.string().max(40).optional(),
   injectedSkills: z.array(z.string().max(80)).max(4),
   injectedCount: z.number().int().nonnegative(),
   latencyMs: z.number().nonnegative(),
@@ -126,6 +130,7 @@ export class LiveMemoryBus {
   private timer?: ReturnType<typeof setInterval>;
   private initial?: ReturnType<typeof setTimeout>;
   private scanRevision = 0;
+  private readonly changes = new SerialQueue();
   get revision() { return this.scanRevision; }
   get watching() { return this.timer !== undefined; }
   private inFlight?: Promise<{ captured: number; capsules: HotCapsule[]; data: LiveFeedData }>;
@@ -162,24 +167,24 @@ export class LiveMemoryBus {
     await requireLocalSessions(this.dataDir);
     const now = receipt.at ?? Date.now();
     const entry = receiptSchema.parse({
-      id: createHash("sha256").update(`${now}|${receipt.targetAgent}|${receipt.query ?? ""}`).digest("hex").slice(0, 12),
+      id: randomBytes(12).toString("hex"),
       at: now,
       mode: receipt.mode,
       targetAgent: receipt.targetAgent.slice(0, 40) || "Agent",
       ...(receipt.project ? { project: receipt.project.slice(0, 120) } : {}),
       ...(receipt.query ? { query: redact(receipt.query).replace(/\s+/g, " ").trim().slice(0, 180) } : {}),
       ...(receipt.injectedCapsule ? { injectedCapsule: receipt.injectedCapsule.slice(0, 120) } : {}),
+      ...(receipt.capsuleId && receipt.sourceAgent ? { capsuleId: receipt.capsuleId, sourceAgent: receipt.sourceAgent } : {}),
       injectedSkills: receipt.injectedSkills.slice(0, 4),
       injectedCount: Math.max(0, receipt.injectedCount),
       latencyMs: Math.max(0, Math.round(receipt.latencyMs * 10) / 10),
       preview: redact(receipt.preview).replace(/\s+/g, " ").trim().slice(0, 260),
     });
-    const current = await this.read();
-    const next: LiveFeedData = {
-      ...current,
-      receipts: [entry, ...current.receipts].slice(0, 30),
-    };
-    await this.save(next);
+    await this.changes.run(async () => {
+      await requireLocalSessions(this.dataDir);
+      const current = await this.read();
+      await this.save({ ...current, receipts: [entry, ...current.receipts].slice(0, 30) });
+    });
     return entry;
   }
 
@@ -189,7 +194,7 @@ export class LiveMemoryBus {
   ): Promise<{ captured: number; capsules: HotCapsule[]; data: LiveFeedData }> {
     await requireLocalSessions(this.dataDir);
     if (this.inFlight) return this.inFlight;
-    const task = this.runScanOnce(home, options);
+    const task = this.changes.run(() => this.runScanOnce(home, options));
     this.inFlight = task;
     try {
       return await task;
@@ -205,6 +210,7 @@ export class LiveMemoryBus {
     const now = options.now ?? Date.now();
     const lookbackMs = options.lookbackMs ?? 30 * 86_400_000;
     const autoSave = options.autoSaveToWiki !== false;
+    await requireLocalSessions(this.dataDir);
     const current = await this.read();
     const seen = new Set<string>([...current.seenHashes, ...current.events.map(e => e.id)]);
     const harvested = await harvestLocalSessions(home, { maxSessions: 32, now });
@@ -317,7 +323,7 @@ export class LiveMemoryBus {
           entities: ev.entities,
           sources: [
             ev.sourceAgent,
-            ev.kind === "error_fix" ? "报错修法" : ev.kind === "finding" ? "验证结论" : "实时捕获",
+            ev.kind === "error_fix" ? "报错修法" : ev.kind === "finding" ? "会话结论" : "实时捕获",
           ],
           confidence: "high",
         })),
@@ -352,11 +358,13 @@ export class LiveMemoryBus {
   }
 
   async dismiss(id: string): Promise<LiveFeedData> {
-    const current = await this.read();
-    const target = current.events.find(e => e.id === id);
-    if (target) target.status = "dismissed";
-    await this.save(current);
-    return current;
+    return this.changes.run(async () => {
+      const current = await this.read();
+      const target = current.events.find(e => e.id === id);
+      if (target) target.status = "dismissed";
+      await this.save(current);
+      return current;
+    });
   }
 
   start(getHome: () => Promise<string | undefined>, intervalMs = 30_000): void {

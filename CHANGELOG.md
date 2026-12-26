@@ -1,6 +1,19 @@
 # Changelog
 
-## 0.8.2-rc.1 (unreleased)
+## 0.8.2-rc.3 (release candidate)
+
+- Skip unnecessary recall work for revoked hooks and keep the per-repository checks for authorized requests.
+- Use the versioned CLI archive or matching source checkout for the preview. The npm registry still serves an older stable version.
+
+## 0.8.2-rc.2 (local acceptance build)
+
+- Open the web console in a new chat with the Kada companion. Set up a model, return to a previous chat or run a local demo without a key.
+- Preview a local project handoff in its own workspace. Recheck session access on send. Summarize the reviewed draft without tools on the first turn and restore normal chat tools on follow-up.
+- Guide the first cross-tool handoff through setup and receipt verification. Improve Hook startup, repository boundaries and project search.
+- Load the 3D companion on demand and keep a static companion for reduced motion or software rendering.
+- Before switching builds, save work, stop the previous daemon and review tool paths. See [upgrade steps](docs/USAGE.md#upgrade-081).
+
+## 0.8.2-rc.1 (GitHub prerelease)
 
 - Request separate permissions for reading local sessions and sending excerpts to a selected model. Existing file-only grants keep both off. Apply changes to the running watcher and cached context.
 - Scope project handoffs by repository root, including offline hooks. Ambiguous old entries may need a fresh scan.

@@ -60,6 +60,16 @@ test("legacy consent, first opt-in and revocation govern scheduled capture, manu
     await app.runtime.localMemory();
     assert.ok(JSON.stringify(await online()).includes(marker));
     assert.ok(JSON.stringify(await offline()).includes(marker));
+    const session = { ...prompt, source_agent: "Claude Code", session_id: "first-session" };
+    const start = () => app.runtime.hookInject({ ...session, mode: "session-start", prompt: undefined });
+    assert.ok(JSON.stringify(await start()).includes(marker));
+    assert.ok(JSON.stringify(await app.runtime.hookInject({ ...session, session_id: "another" })).includes(marker));
+    assert.ok(!JSON.stringify(await app.runtime.hookInject(session)).includes("跨工具热现场"));
+    assert.ok(JSON.stringify(await app.runtime.hookInject(session)).includes(marker));
+    const receipt = await until(() => app.runtime.liveFeedStatus(), status =>
+      status.receipts.some(r => r.sourceAgent === "Codex" && r.targetAgent === "Claude Code"));
+    assert.ok(receipt.receipts.some(r => r.capsuleId === feed.hotCapsules[0]!.id));
+    assert.ok(!JSON.stringify(receipt.receipts).includes("first-session"));
     await grant(false);
     assert.equal(app.runtime.digest.liveBus.watching, false);
     const denied = await app.runtime.liveFeedStatus();

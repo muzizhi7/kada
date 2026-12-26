@@ -25,7 +25,6 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        codeSplitting: false,
         entryFileNames: "app.js",
         chunkFileNames: "chunk-[name].js",
         assetFileNames: (assetInfo) => {

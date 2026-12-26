@@ -49,7 +49,9 @@ export async function ensureDaemon(config: Config, configFile?: string, skipEnv 
   child.once("exit", () => { ended = true; });
   child.unref();
   await log.close();
-  const deadline = Date.now() + 15_000;
+  // A cold start competes with builds on the same machine. Return as soon as
+  // the authenticated endpoint is ready, even when the startup ceiling is high.
+  const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     if (failure) throw new Error(`无法启动后台服务：${failure}`);
     if (await client.healthy()) {
@@ -59,5 +61,6 @@ export async function ensureDaemon(config: Config, configFile?: string, skipEnv 
     if (ended) break;
     await setTimeout(150);
   }
-  throw new Error(`后台服务未能就绪。请查看 ${logfile}`);
+  if (ended) throw new Error(`后台服务已退出。请查看 ${logfile}`);
+  throw new Error(`已等待 30 秒，后台服务可能仍在启动。请稍后重试或查看 ${logfile}`);
 }

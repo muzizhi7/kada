@@ -4,8 +4,9 @@ import {
   type AtomKind, type ContinuityData, type Demo, type DigestStatus, type DossiersStatus, type Environment, type HookMountStatus, type Inbox, type LiveFeedStatus, type McpMountStatus, type MemoryAction, type MemoryWikiStatus, type Meta, type PlaybookStoreData, type PlaybookTopic, type Portrait, type SyncOverview, type Task, type TaskView, type Transcript, type UnifiedToolsStatus,
 } from "./api";
 
-export type Tab = "me" | "playbooks" | "projects" | "updates" | "connect";
+export type Tab = "chat" | "inbox" | "me" | "playbooks" | "projects" | "updates" | "connect";
 export type Dialog =
+  | { kind: "workspace" | "history" | "handoff" }
   | { kind: "tools"; items: UnifiedToolsStatus["items"]; connect: boolean; channel?: "hooks" | "mcp" }
   | { kind: "model" | "dream" | "automation" | "quiet" | "mcp" | "onboarding" | "abtest" }
   | { kind: "sync"; undo: boolean; target?: string; global?: boolean; projectWorkspace?: string }
@@ -56,7 +57,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   const narrow = useSyncExternalStore(observeViewport, () => mobile.matches);
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const [tab, setTab] = useState<Tab>("me");
+  const [tab, setTab] = useState<Tab>("chat");
   const [selectedProject, setSelectedProject] = useState<string>("");
   const [workspace, setWorkspace] = useState(meta.defaultWorkspace);
   const [portrait, setPortrait] = useState(initialPortrait);
@@ -71,11 +72,17 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const draftKey = selection?.id ?? "new";
+  const [handoff, setHandoff] = useState<{ id: string; project: string; path: string; previous: string }>();
+  const activeHandoff = !selection && handoff?.path === workspace ? handoff : undefined;
+  const draftKey = selection?.id ?? (activeHandoff ? "handoff:" + activeHandoff.id : "new:" + workspace);
   const draft = drafts[draftKey] ?? "";
   const setDraft = (text: string) => setDrafts(last => ({ ...last, [draftKey]: text }));
   const expanded = narrow ? drawer : !collapsed;
   const memoryOn = portrait.decision === "allowed";
+  const sessionsOn = memoryOn && portrait.selection.sessions;
+  useEffect(() => {
+    if (!sessionsOn && handoff) discardHandoff();
+  }, [sessionsOn, handoff]);
 
   const tasks = useResource("tasks", revision, () => request<Task[]>("tasks"), 15000);
   const inbox = useResource("inbox", revision, () => request<Inbox>("inbox"), 15000);
@@ -88,7 +95,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   const mcpMounts = useResource(memoryOn ? "mcp-mounts" : "", revision, () => request<{ items: McpMountStatus[] }>("environment/mcp-status"), 30000);
   const hookMounts = useResource(memoryOn ? "hook-mounts" : "", revision, () => request<{ items: HookMountStatus[] }>("environment/hooks-status"), 30000);
   const tools = useResource(memoryOn ? "tools" : "", revision, () => request<UnifiedToolsStatus>("environment/tools"), 30000);
-  const liveFeed = useResource(memoryOn && portrait.selection.sessions ? "live-feed" : "", revision, () => request<LiveFeedStatus>("environment/live-feed"), 15000);
+  const liveFeed = useResource(sessionsOn ? "live-feed" : "", revision, () => request<LiveFeedStatus>("environment/live-feed"), tab === "connect" || dialog?.kind === "handoff" ? 3000 : 15000);
   const dossiers = useResource(memoryOn ? "dossiers" : "", revision, () => request<DossiersStatus>("environment/dossiers"), 30000);
   const effectiveSyncWorkspace = syncProject || workspace;
   const syncStatus = useResource(
@@ -133,6 +140,9 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
       event.preventDefault();
       if (narrow) setDrawer(d => !d);
       else setCollapsed(c => !c);
+    } else if (key === "k" && event.shiftKey) {
+      event.preventDefault();
+      openTask(null);
     } else if (key === "k" && !event.shiftKey) {
       event.preventDefault();
       navigate("projects");
@@ -162,7 +172,52 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     setSelection(item);
     setDemo(null);
     if (item) setWorkspace(item.workspace);
-    navigate("me");
+    else if (handoff) setWorkspace(handoff.path);
+    navigate("chat");
+    requestAnimationFrame(() => document.getElementById("message")?.focus());
+  }
+  function discardHandoff() {
+    if (!handoff) return;
+    if (activeHandoff) setWorkspace(handoff.previous);
+    setDrafts(last => {
+      const next = { ...last };
+      delete next["handoff:" + handoff.id];
+      return next;
+    });
+    setHandoff(undefined);
+  }
+  function prepareHandoff(id: string) {
+    if (!sessionsOn || busy) return;
+    if (handoff) {
+      showDialog(null);
+      openTask(null);
+      setNotice("请先发送或移除已有的交接草稿。");
+      return;
+    }
+    void run("prepare-handoff", async () => {
+      // Recheck the grant and fetch the current project before preparing any text.
+      const { hotCapsules } = await request<LiveFeedStatus>("environment/live-feed");
+      const source = hotCapsules.find(c => c.id === id);
+      if (!source?.projectPath) {
+        setPortrait(await request<Portrait>("portrait"));
+        setError("未找到有效的项目路径，请重新扫描并核对授权。");
+        return;
+      }
+      const path = source.projectPath;
+      const text = [
+        "接续 " + source.project,
+        "来自 " + source.lastAgent + " 的项目记录：",
+        source.branch && "分支：" + source.branch,
+        source.dirtyFiles.length && "未提交：" + source.dirtyFiles.join("、"),
+        source.lastOutcome ? "上次进展：" + source.lastOutcome : source.recentRequests.length ? "上次请求：" + source.recentRequests.at(-1) : "",
+        "请原文摘录已有进展和下一步，保留文件路径和测试名称。",
+      ].filter(Boolean).join("\n");
+      setHandoff({ id, project: source.project, path, previous: workspace });
+      setDrafts(last => ({ ...last, ["handoff:" + id]: text }));
+      setWorkspace(path);
+      showDialog(null);
+      openTask(null);
+    }, false);
   }
   function changeWorkspace(path: string) {
     if (!path.trim() || path.trim() === workspace) return;
@@ -300,7 +355,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   function scanLiveFeed() {
     return run("live-scan", async () => {
       const res = await request<LiveFeedStatus & { captured?: number }>("environment/live-feed", { action: "scan" });
-      setNotice(res.captured ? `刚从多工具对话实时捕获 ${res.captured} 条新纠错/约束，已自动同步到 Wiki` : "已完成扫描，暂无新增纠错或红线");
+      setNotice(res.hotCapsules.length ? `已扫描，找到 ${res.hotCapsules.length} 个项目现场` : "扫描完成。请先在 Git 仓库中保存一段包含下一步的对话。");
     });
   }
   function dismissLiveEvent(id: string) {
@@ -433,7 +488,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
       const result = await request<Demo>("demo", {});
       setDemo(result);
       setSelection(null);
-      navigate("me");
+      navigate("chat");
     }, false);
   }
   const retry = useRef<{ id: string; message: string; requestId: string } | null>(null);
@@ -449,7 +504,16 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
         await request("tasks/" + id + "/messages", { message, requestId: retry.current.requestId });
         retry.current = null;
       } else {
-        const created = await request<Task>("tasks", { objective: message, workspace, mode: "chat" });
+        if (activeHandoff) {
+          const access = await request<Portrait>("portrait");
+          if (access.decision !== "allowed" || !access.selection.sessions) {
+            setPortrait(access);
+            setError("本机会话授权已关闭，交接内容未发送。");
+            return;
+          }
+        }
+        const created = await request<Task>("tasks", { objective: message, workspace, mode: activeHandoff ? "handoff" : "chat" });
+        setHandoff(undefined);
         openTask({ ...created, status: "pending" });
       }
       setDrafts(last => last[draftKey] === draft ? { ...last, [draftKey]: "" } : last);
@@ -459,7 +523,8 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   return {
     meta, narrow, expanded, toggleRail: () => narrow ? setDrawer(!drawer) : setCollapsed(!collapsed),
     tab, navigate, selectedProject, setSelectedProject, openProject, workspace, changeWorkspace, portrait, setPortrait, memoryOn,
-    selection, openTask, tasks: tasks?.value ?? [], task, transcript: transcript?.value,
+    selection, openTask, tasks: tasks?.value?.map(item => item.id === task?.id ? { ...item, status: task.status } : item) ?? [], task, transcript: transcript?.value,
+    activeHandoff, prepareHandoff, discardHandoff,
     demo, runDemo, dialog, showDialog, revision, reload, run, busy, notice, setNotice,
     error, setError, draft, setDraft, send, taskAction, copy, copyProfile, manageMemory,
     syncGlobal, setSyncGlobal, syncProject, setSyncProject, effectiveSyncWorkspace,
@@ -475,7 +540,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     dossiers: dossiers?.value, copyProjectDossier,
     addMemoryImport, removeMemoryImport,
     memory: memory?.value, environment: environment?.value, inbox: inbox?.value,
-    loadError: tasks?.error || inbox?.error || environment?.error || memory?.error || view?.error || transcript?.error,
+    loadError: tools?.error || liveFeed?.error || tasks?.error || inbox?.error || environment?.error || memory?.error || view?.error || transcript?.error,
   };
 }
 

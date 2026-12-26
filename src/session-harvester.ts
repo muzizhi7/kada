@@ -210,19 +210,25 @@ function extractReusableCommand(rawCmd: unknown): string | undefined {
   return safe.slice(0, 140);
 }
 
+// Keep explicit plans available for handoff without promoting them to findings.
+export function splitSessionProgress(text: string) {
+  const marker = /(?:^|[，,；;。！？!?\s])\s*(?:[-*•#]+\s*)?(?:下一步|接下来|后续计划|待办|还需(?:要)?|next steps?\b|todo\b)[：:\s*]*/i.exec(text);
+  if (!marker) return { progress: text.trim(), nextStep: "" };
+  return {
+    progress: text.slice(0, marker.index).trim(),
+    nextStep: text.slice(marker.index + marker[0].length).trim(),
+  };
+}
+
 function extractVerifiedFindings(raw: string): string[] {
-  if (!raw || raw.length < 24 || raw.includes("```")) {
-    // Strip code blocks before checking natural-language conclusions
-    raw = raw.replace(/```[\s\S]*?```/g, " ");
-  }
-  const cleaned = redact(stripWrappers(raw));
-  if (!cleaned || cleaned.length < 24 || cleaned.includes("[凭据内容已省略]") || META_NOISE_RE.test(cleaned)) return [];
+  const cleaned = redact(stripWrappers(raw.replace(/```[\s\S]*?```/g, " ")));
+  if (!cleaned || cleaned.includes("[凭据内容已省略]") || META_NOISE_RE.test(cleaned)) return [];
   if (!VERIFIED_FINDING_RE.test(cleaned)) return [];
-  const clauses = cleaned
+  const clauses = splitSessionProgress(cleaned).progress
     .split(/(?<=[。！？\n])/)
     .map(s => s.replace(/^[-*•\d.)\s#]+/, "").replace(/\*\*/g, "").trim())
     .filter(s =>
-      s.length >= 18
+      (s.length >= 18 || /^(?:已验证|已证实|已确认|已排除).{7}/.test(s))
       && s.length <= 210
       && VERIFIED_FINDING_RE.test(s)
       && !/^\[[^\]]+\]\((?:http|file|[A-Za-z]:)/.test(s)
@@ -765,16 +771,16 @@ async function inspectProjectDir(dirPath: string, home?: string): Promise<{ stac
       .replace(/<[^>]+>/g, " ")
       .split(/\r?\n/)
       .map(l => l.replace(/\s+/g, " ").trim())
-      .filter(l => l.length >= 6 && !l.startsWith("<!--") && !l.startsWith("![") && !l.startsWith("---") && !/^[\W_]+$/.test(l));
+      .filter(l => l.length >= 6 && !l.startsWith("<!--") && !l.startsWith("![") && !l.startsWith("---") && /[\p{L}\p{N}]/u.test(l));
     if (!description) {
-      const line = stripped.find(l => l.length >= 12 && !l.startsWith("#") && !/^\[!\[/.test(l));
+      const line = stripped.find(l => (l.length >= 12 || /\p{Script=Han}/u.test(l)) && !l.startsWith("#") && !/^\[!\[/.test(l));
       if (line) {
-        const clean = redact(line.replace(/[*_`]/g, "")).slice(0, 140);
+        const clean = redact(line.replace(/\*\*|`/g, "")).slice(0, 140);
         if (!clean.includes("[凭据内容已省略]")) description = clean;
       }
     }
     if (!docExcerpt && stripped.length) {
-      const joined = redact(stripped.slice(0, 14).join(" | ").replace(/[*_`#]+/g, "")).slice(0, 420);
+      const joined = redact(stripped.slice(0, 14).map(l => l.replace(/^#{1,6}\s+|\*\*|`/g, "")).join(" | ")).slice(0, 420);
       if (joined.length >= 20 && !joined.includes("[凭据内容已省略]")) docExcerpt = joined;
     }
     if (description && docExcerpt) break;

@@ -8,9 +8,13 @@ import { Kada, useController } from "./useKada";
 import { Mascot, Topbar, WindowControls } from "./Topbar";
 import { Sidebar } from "./Sidebar";
 import { ProfileStage } from "./ProfileStage";
+import { ChatStage } from "./ChatStage";
+import { Composer } from "./Composer";
+import { InboxStage } from "./InboxStage";
 import { Dialogs } from "./Dialogs";
 import "./styles.css";
 import "./content.css";
+import "./workbench.css";
 
 type Session = { meta: Meta; portrait: Portrait };
 
@@ -24,8 +28,9 @@ function Desktop({ meta, portrait }: Session) {
       <main inert={narrow && expanded}>
         <Topbar />
         <section className={"stage " + tab} id="stage" role="tabpanel" aria-labelledby={tab + "-tab"} key={tab}>
-          <ProfileStage />
+          {tab === "chat" ? <ChatStage /> : tab === "inbox" ? <InboxStage /> : <ProfileStage />}
         </section>
+        {tab === "chat" && (app.selection || app.demo) && <Composer />}
         {!dialog && (problem || notice) && <div className={"toast" + (problem ? " error" : "")} role={problem ? "alert" : "status"}>
           <span>{problem || notice}</span>
           {loadError && !error ? <button onClick={app.reload}>重试</button> :
@@ -70,9 +75,9 @@ function App() {
   }, []);
   if (session) return <Desktop {...session} />;
   return <div id="gate">
-    <header className="topbar" data-drag-region=""><Mascot /><strong>Kada</strong><div className="bar-spacer" /><WindowControls /></header>
+    <header className="topbar" data-drag-region=""><Mascot interactive={false} /><strong>Kada</strong><div className="bar-spacer" /><WindowControls /></header>
     <div className="gate-content">
-      <Mascot size={80} />
+      <Mascot size={80} interactive={false} />
       {connecting ? <p role="status"><LoaderCircle className="spin" />正在连接 Kada 本机服务…</p> :
         <div className="gate-notice">
           <h1>正在等待本机服务</h1>

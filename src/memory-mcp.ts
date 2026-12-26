@@ -5,6 +5,10 @@ import { z } from "zod";
 import { authorize, type Grant } from "./memory-access.js";
 import { LocalDiscovery } from "./discovery.js";
 import { readHookContext } from "./memory-hook-context.js";
+import type { HotCapsule } from "./hot-context.js";
+import type { ContinuityEntry } from "./memory-continuity.js";
+import { sessionAccess } from "./memory-consent.js";
+import { splitSessionProgress } from "./session-harvester.js";
 import { recordKey, sameProjectPath } from "./project-key.js";
 import { recall } from "./memory-policy.js";
 import { hybridRecall, matchSkillsForPrompt } from "./memory-recall.js";
@@ -122,17 +126,46 @@ function projectFilter(grant: Grant, requested: string | undefined, entries: Sco
   return (item: ScopedNote) => allowed(item) && keys.has(recordKey(item));
 }
 
+// Project live sessions into the existing response shape. Never persist a
+// derived entry or turn a user request into a confirmed decision.
+function liveEntry(c: HotCapsule): ContinuityEntry {
+  const { progress, nextStep } = splitSessionProgress(redact(c.lastOutcome ?? ""));
+  const request = c.recentRequests.at(-1);
+  const summary = [
+    progress || (request ? `最近请求：${redact(request)}` : ""),
+    c.branch && `分支：${redact(c.branch)}`,
+    c.dirtyCount && `未提交 ${c.dirtyCount} 项：${c.dirtyFiles.slice(0, 4).map(redact).join("、")}`,
+  ].filter(Boolean).join(" · ");
+  return {
+    id: digest(recordKey(c)).slice(0, 16),
+    project: c.project, projectPath: c.projectPath, lastAgent: c.lastAgent, updatedAt: c.updatedAt,
+    summary: `本地会话：${summary || "暂无摘要"}`.slice(0, 320),
+    decisions: [], nextSteps: nextStep.length >= 2 ? [nextStep.slice(0, 200)] : [],
+  };
+}
+
 server.registerTool("memory_continuity", {
-  description: "Read the user's latest cross-agent progress, key decisions and next steps across Codex, Claude Code, Antigravity and other local tools so you can continue seamlessly.",
+  description: "Read the latest project progress from local sessions or digests. Specify the full project path if multiple repositories share a name.",
   inputSchema: z.strictObject({
     project: z.string().trim().min(1).max(500).optional(),
     limit: z.number().int().min(1).max(8).default(4),
   }),
   annotations: { readOnlyHint: true },
 }, args => run("work", async ({ grant }) => {
-  const { continuity } = await readHookContext(data);
-  const matches = projectFilter(grant, args.project, continuity.entries);
-  return { updatedAt: continuity.updatedAt, entries: continuity.entries.filter(matches).slice(0, args.limit) };
+  const { continuity, capsules } = await readHookContext(data);
+  const candidates = [...continuity.entries, ...capsules.capsules];
+  const matches = projectFilter(grant, args.project, candidates);
+  const latest = new Map<string, ContinuityEntry>();
+  for (const item of candidates.filter(matches)) {
+    const key = recordKey(item);
+    const previous = latest.get(key);
+    if (!previous || item.updatedAt > previous.updatedAt) {
+      latest.set(key, "summary" in item ? item : liveEntry(item));
+    }
+  }
+  const entries = [...latest.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, args.limit);
+  if (entries.length && !(await sessionAccess(data)).local) throw new Error("Session access revoked");
+  return { updatedAt: entries[0]?.updatedAt ?? 0, entries };
 }));
 server.registerTool("memory_playbook", {
   description: "Read the user's concrete domain playbooks (how they design UI, choose tech stacks, orchestrate AI agents, and verify engineering work) distilled across Codex, Claude Code and Antigravity.",

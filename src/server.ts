@@ -19,10 +19,12 @@ const UI_ASSETS: Record<string, string> = {
   "/": "text/html; charset=utf-8",
   "/ui/styles.css": "text/css; charset=utf-8",
   "/ui/app.js": "application/javascript; charset=utf-8",
+  "/ui/chunk-Kada3DAvatar.js": "application/javascript; charset=utf-8",
   "/ui/mascot.jpg": "image/jpeg",
   "/ui/kada-3d.glb": "model/gltf-binary",
   "/ui/kada-icon.svg": "image/svg+xml; charset=utf-8",
   "/ui/kada-companion.png": "image/png",
+  "/ui/kada-cube-3d.png": "image/png",
 };
 
 function parseCookie(header: string | undefined, name: string): string | undefined {
@@ -258,9 +260,17 @@ export async function serve(config: Config, options?: RuntimeOptions) {
         const input = await body(req);
         if (typeof input.objective !== "string" || (input.workspace !== undefined && typeof input.workspace !== "string")) throw new Error("Expected objective and optional workspace strings");
         if (input.confirmed !== undefined && typeof input.confirmed !== "boolean") throw new Error("confirmed must be a boolean");
-        if (input.mode !== undefined && input.mode !== "chat") throw new Error("mode must be chat when supplied");
-        if (input.mode === "chat" && input.confirmed === true) throw new Error("An ordinary conversation cannot preconfirm a task");
-        return send(201, await runtime.create(input.objective, input.workspace, input.acceptance, { prepare: input.confirmed !== true, chat: input.mode === "chat" }));
+        const handoff = input.mode === "handoff";
+        const chat = input.mode === "chat" || handoff;
+        if (input.mode !== undefined && !chat) throw new Error("mode must be chat or handoff when supplied");
+        if (chat && input.confirmed === true) throw new Error("An ordinary conversation cannot preconfirm a task");
+        if (handoff) {
+          const access = portrait.status();
+          if (access.decision !== "allowed" || !access.selection.sessions) {
+            return send(403, { error: "本机会话授权已关闭，交接内容未发送。" });
+          }
+        }
+        return send(201, await runtime.create(input.objective, input.workspace, input.acceptance, { prepare: input.confirmed !== true, chat, handoff }));
       }
       const match = /^\/v1\/tasks\/([a-f0-9-]{36})(?:\/(pause|resume|cancel|messages|confirm|approval|view))?$/.exec(url.pathname);
       if (!match) return send(404, { error: "Not found" });

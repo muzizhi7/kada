@@ -4,8 +4,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
-import { fauxAssistantMessage, fauxToolCall, type JsonObject, type TranscriptContext } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall, getCurrentTools, type JsonObject, type TranscriptContext } from "@earendil-works/pi-ai";
 import { LocalRuntime } from "../src/runtime.js";
+import { writeConsent } from "../src/memory-consent.js";
 import { taskView } from "../src/task-view.js";
 import { hasTool, scriptedFixture, until } from "./helpers.js";
 
@@ -44,6 +45,54 @@ test("ordinary five-turn conversation and dismissal return answers without creat
     await assert.rejects(f.runtime.confirm(task.id, 1, "a".repeat(64)), /No task brief/);
     assert.equal(hasGoalDocument(f.directory, task.id), false, "polling, replies and invalid confirmation must not allocate GoalDoc");
   } finally { await f.close(); }
+});
+
+test("handoff summarizes only the draft, then restores ordinary chat and confirmation after restart", async () => {
+  const draft = "订单实付已修复。下一步写入 result.txt 并运行测试。";
+  const f = await scriptedFixture(c => {
+    if (users(c).length === 1) {
+      assert.deepEqual(getCurrentTools(c.messages), []);
+      assert.match(users(c)[0]!, /订单实付已修复/);
+      assert.doesNotMatch(JSON.stringify(c.messages), /PRIVATE_PREFERENCE/);
+      return fauxAssistantMessage("已修复实付，测试尚未执行。");
+    }
+    if (hasTool(c, "write")) {
+      if (!c.messages.some(m => m.role === "toolResult" && m.toolName === "write")) return call("write", { path: "result.txt", content: "验收通过" });
+      return call("task_submit", { summary: "已保存结果", artifacts: ["result.txt"], criteria: [{ id: 1, status: "passed", evidence: "已写入 result.txt" }] });
+    }
+    assert(hasTool(c, "read") && hasTool(c, "task_prepare"));
+    if (!c.messages.some(m => m.role === "toolResult" && m.toolName === "read")) return call("read", { path: "note.txt" });
+    assert.match(JSON.stringify(c.messages), /READ_AFTER_HANDOFF/);
+    return call("task_prepare", {
+      outcome: "生成结果文件", deliverables: ["result.txt"], inputs: ["note.txt"], criteria: [{ text: "结果完整", method: "inspect" }],
+      scope: ["仅在工作区写入"], assumptions: [], questions: [], checks: [{ type: "file_exists", path: "result.txt" }],
+      budget: { maxEstimatedCostUsd: .25, maxDurationMs: 20000 },
+    });
+  });
+  const home = join(f.directory, "home");
+  await mkdir(home);
+  await writeFile(join(f.workspace, "note.txt"), "READ_AFTER_HANDOFF");
+  await writeConsent(f.directory, { decision: "allowed", selection: { guidance: true, memory: true, sessions: true } });
+  const open = () => new LocalRuntime({ ...f.settings, discovery: true }, { models: f.models, discovery: { home } });
+  let runtime = open();
+  try {
+    await runtime.discovery.memory.manage(home, { action: "add", text: "关于订单实付，请使用 PRIVATE_PREFERENCE 格式回复。", scope: "global", domain: "general" });
+    assert.match(JSON.stringify(await runtime.discovery.context(true, f.workspace, draft)), /PRIVATE_PREFERENCE/);
+    const { id } = await runtime.create(draft, f.workspace, [], { chat: true, handoff: true });
+    const first = await until(() => runtime.status(id), s => s.status === "answered");
+    assert.equal(taskView(first).reply?.text, "已修复实付，测试尚未执行。");
+    assert.equal(hasGoalDocument(f.directory, id), false);
+    await runtime.close();
+    runtime = open();
+    await runtime.recover();
+    await runtime.followUp(id, "读取 note.txt 后生成 result.txt");
+    const ready = await until(() => runtime.status(id), s => s.status === "awaiting_confirmation");
+    assert.equal(ready.conversations[0]!.id, first.conversations[0]!.id);
+    await assert.rejects(readFile(join(f.workspace, "result.txt")), { code: "ENOENT" });
+    await runtime.confirm(id, ready.goal!.brief!.revision, ready.briefDigest!);
+    await until(() => runtime.status(id), s => s.status === "completed");
+    assert.equal(await readFile(join(f.workspace, "result.txt"), "utf8"), "验收通过");
+  } finally { await runtime.close(); await f.close(); }
 });
 
 test("ordinary chat survives restart and idle time, keeps context and deduplicates follow-ups", async () => {

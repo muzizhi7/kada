@@ -5,8 +5,10 @@ import {
   type ProviderModelOption, type ProviderOption, type Quiet, type SyncResult, type TaskView,
 } from "./api";
 import { useKada, useResource, type Dialog } from "./useKada";
+import { HandoffPicker, HistoryPicker, WorkspacePicker } from "./ChatPickers";
 
 const titles = {
+  workspace: "选择工作区", history: "对话记录", handoff: "接续项目",
   tools: "确认工具配置", model: "模型设置", sync: "同步规则文件", dream: "记忆清理", automation: "新建定时任务",
   quiet: "安静时段", cancel: "取消任务", copy: "手动复制", refill: "追加预算", makeup: "补跑一次", mcp: "MCP 配置",
   onboarding: "复制内容预览", abtest: "效果对比",
@@ -30,7 +32,7 @@ function splitModelRef(value?: string): { provider: string; modelId: string } {
 }
 
 function ModelSettings() {
-  const { run, portrait, setPortrait, showDialog, setNotice, setError, busy } = useKada();
+  const { run, portrait, setPortrait, showDialog, setNotice, setError, busy, tab, draft, selection } = useKada();
   const providers = useMemo<ProviderOption[]>(() => {
     if (portrait.providers?.length) return portrait.providers;
     const grouped = new Map<string, ProviderModelOption[]>();
@@ -186,7 +188,7 @@ function ModelSettings() {
         baseUrl: (customUrlOpen || providerId === "custom") ? baseUrl.trim() || undefined : undefined,
       }));
       showDialog(null);
-      setNotice(`已连接 ${providerId}/${effectiveModelId}`);
+      setNotice(`已连接 ${providerId}/${effectiveModelId}` + (tab === "chat" && !selection && draft.trim() ? "，草稿已保留，请确认后发送。" : ""));
     });
   }}>
     <div className="field">
@@ -744,6 +746,9 @@ function ReviewTools({ items, connect, channel }: Extract<Dialog, { kind: "tools
 
 function Contents({ dialog }: { dialog: Dialog }) {
   switch (dialog.kind) {
+    case "workspace": return <WorkspacePicker />;
+    case "history": return <HistoryPicker />;
+    case "handoff": return <HandoffPicker />;
     case "tools": return <ReviewTools {...dialog} />;
     case "model": return <ModelSettings />;
     case "sync": return <RuleSync initialUndo={dialog.undo} initialTarget={dialog.target} initialGlobal={dialog.global} projectWorkspace={dialog.projectWorkspace} />;

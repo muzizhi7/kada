@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { loadConfig } from "./config.js";
-import { cloudModels } from "./models.js";
 import { errorText } from "./util.js";
 import { createClient, type TaskMeta, type TaskStatus } from "./client.js";
 import { loadEnvFile } from "node:process";
@@ -134,6 +133,7 @@ try {
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
   } else if (command === "models") {
+    const { cloudModels } = await import("./models.js");
     const models = cloudModels().getModels(id);
     console.log(models.map(m => `${m.provider}/${m.id}`).join("\n"));
   } else if (command === "discover") {

@@ -217,7 +217,7 @@ export class HotCapsuleStore {
       const verifiedFindings = group
         .flatMap(g => g.findings ?? [])
         .map(f => redact(f).replace(/\s+/g, " ").trim())
-        .filter(s => s.length >= 18 && !s.includes("[凭据内容已省略]"))
+        .filter(s => s.length > 0 && !s.includes("[凭据内容已省略]"))
         .slice(0, 3)
         .map(s => (s.length > 230 ? s.slice(0, 229) + "…" : s));
 
@@ -281,7 +281,7 @@ export function formatHotCapsuleForHook(c: HotCapsule, now = Date.now()): string
     const outNorm = (c.lastOutcome ?? "").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
     const f0Norm = f0.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
     if (!outNorm || !f0Norm.slice(0, 16) || !outNorm.includes(f0Norm.slice(0, 16))) {
-      lines.push(`- 已验证结论/排除项：${f0.slice(0, 140)}`);
+      lines.push(`- 会话结论：${f0.slice(0, 140)}`);
     }
   }
   if (c.recentFixes.length) {
@@ -313,7 +313,7 @@ export function formatHotCapsuleCopyPack(c: HotCapsule): string {
     lines.push("## 上一工具最新结果", c.lastOutcome, "");
   }
   if (c.verifiedFindings.length) {
-    lines.push("## 已验证结论与已排除方案（不要重复踩或重测）", ...c.verifiedFindings.map(f => `- ${f}`), "");
+    lines.push("## 会话结论与排除项（请核实）", ...c.verifiedFindings.map(f => `- ${f}`), "");
   }
   if (c.recentFixes.length) {
     lines.push("## 刚刚踩过并修好的具体报错（请沿用，不要重复踩）", ...c.recentFixes.map(f => `- ${f}`), "");

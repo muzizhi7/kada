@@ -102,7 +102,10 @@ jobs:
         with:
           name: portable
           path: release-files
-      - run: sh scripts/smoke-linux.sh release-files/*-linux-${{ matrix.arch }}.tar.gz
+      - name: Launch and check on matching hardware
+        run: |
+          test "$(node -p process.arch)" = "${{ matrix.arch }}"
+          sh scripts/smoke-linux.sh release-files/*-linux-${{ matrix.arch }}.tar.gz
 
   mac:
     needs: portable
@@ -110,9 +113,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Intel can cross-build the preview when hosted Apple Silicon queues are saturated.
-          # A manual run always launches the ARM64 package on Apple Silicon.
-          - runner: ${{ github.event_name == 'workflow_dispatch' && 'macos-15' || 'macos-15-intel' }}
+          - runner: macos-15
             arch: arm64
           - runner: macos-15-intel
             arch: x64
@@ -135,13 +136,9 @@ jobs:
           npm run build
           node scripts/package-desktop.mjs --targets mac-${{ matrix.arch }}
       - name: Launch and check on matching hardware
-        if: matrix.arch == 'x64' || github.event_name == 'workflow_dispatch'
         run: |
           test "$(node -p process.arch)" = "${{ matrix.arch }}"
           bash desktop/macos/smoke.sh release-files/*-mac-${{ matrix.arch }}.dmg
-      - name: Inspect ARM64 preview without launching it on Intel
-        if: matrix.arch == 'arm64' && github.event_name == 'push'
-        run: bash desktop/macos/smoke.sh release-files/*-mac-arm64.dmg --inspect-arm64
       - uses: actions/upload-artifact@v7
         with:
           name: mac-${{ matrix.arch }}

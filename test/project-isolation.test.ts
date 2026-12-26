@@ -12,10 +12,10 @@ import { digest } from "../src/memory-policy.js";
 import { LocalDiscovery } from "../src/discovery.js";
 import { DeepIndexStore } from "../src/deep-index.js";
 import { HotCapsuleStore, matchHotCapsule } from "../src/hot-context.js";
-import { connect } from "../src/memory-access.js";
+import { connect, revoke } from "../src/memory-access.js";
 import { LiveMemoryBus } from "../src/memory-bus.js";
 import { writeConsent } from "../src/memory-consent.js";
-import { ContinuityStore } from "../src/memory-continuity.js";
+import { ContinuityStore, continuityEntrySchema } from "../src/memory-continuity.js";
 import { buildProfilePack, buildQuickCopyPrompt } from "../src/memory-export.js";
 import { runHookCommand } from "../src/memory-hook.js";
 import { hybridRecall } from "../src/memory-recall.js";
@@ -134,6 +134,93 @@ test("a project-bound MCP grant scopes wiki index, text, entity graph, pages and
   await writeConsent(data, { decision: "allowed", selection: { guidance: true, memory: false } });
   assert.doesNotMatch(await call("memory_continuity", {}), /BLUEAPRICOT/);
   assert.doesNotMatch(await call("memory_wiki", {}), /BLUEAPRICOT/);
+});
+
+test("live MCP continuity works without a digest, enforces scope and follows consent changes", async t => {
+  const { home, data, projects, continuity } = await setup();
+  const [own, other] = [projects[0]!, projects[1]!];
+  const clients: Client[] = [];
+  t.after(async () => {
+    await Promise.all(clients.map(client => client.close()));
+    await rm(home, { recursive: true, force: true });
+  });
+  const store = new ContinuityStore(data);
+  await store.replace([]);
+  const outcome = "已修改 src/price.js，实付最低为 0。已验证 50 减 80 为 0，下一步在 tests/coupon.test.js 补充 CAPZERO 用例，然后跑 npm test。";
+  await writeFile(join(home, ".codex", "sessions", "rollout-" + own.marker + ".jsonl"), [
+    { type: "session_meta", payload: { session_id: own.marker, cwd: own.cwd } },
+    { type: "response_item", payload: { type: "message", role: "user", content: "请检查优惠券抵扣超出实付金额的问题。" } },
+    { type: "response_item", payload: { type: "message", role: "assistant", content: outcome } },
+  ].map(row => JSON.stringify(row)).join("\n"));
+  const { capsules } = await new LiveMemoryBus(data, new MemoryWikiStore(data)).scanOnce(home);
+  const live = capsules.find(c => c.projectPath === own.root)!;
+  assert.deepEqual(live.verifiedFindings, ["已验证 50 减 80 为 0"]);
+  assert.equal(live.lastOutcome, outcome);
+  const open = async (name: string, scope: string) => {
+    const launch = await connect(data, name, scope, join(home, "config.json"), { write: false, handoff: false, life: false }, home);
+    const client = new Client({ name, version: "1.0" });
+    clients.push(client);
+    await client.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
+    return async (project?: string, denied = false) => {
+      const result = await client.callTool({ name: "memory_continuity", arguments: { project } });
+      assert.equal(!!result.isError, denied, JSON.stringify(result.content));
+      if (denied) return;
+      const block = result.content[0]!;
+      assert.equal(block.type, "text");
+      return JSON.parse(block.text);
+    };
+  };
+  const scoped = await open("scoped", own.cwd);
+  const global = await open("global", "*");
+  const empty = { updatedAt: 0, entries: [] };
+  const current = await scoped();
+  assert.equal(current.entries.length, 1);
+  const entry = continuityEntrySchema.parse(current.entries[0]);
+  assert.equal(entry.projectPath, own.root);
+  assert.match(entry.summary, /src\/price\.js/);
+  assert.doesNotMatch(entry.summary, /CAPZERO|GREENCHERRY/);
+  assert.deepEqual(entry.nextSteps, ["在 tests/coupon.test.js 补充 CAPZERO 用例，然后跑 npm test。"]);
+  assert.deepEqual(await scoped("api"), current);
+  assert.deepEqual(await scoped(other.root), empty);
+  assert.deepEqual(await global(own.root), current);
+  assert.match((await global(other.root)).entries[0].summary, /GREENCHERRY/);
+  await global("api", true);
+  assert.equal((await global()).entries.length, 2);
+  assert.deepEqual((await store.read()).entries, []);
+  const saved = continuity.find(c => c.projectPath === own.root)!;
+  await store.replace([{ ...saved, updatedAt: live.updatedAt - 1 }]);
+  assert.deepEqual(await scoped(), current);
+  await store.replace([{ ...saved, updatedAt: live.updatedAt + 1 }]);
+  assert.equal((await scoped()).entries[0].summary, saved.summary);
+  await writeConsent(data, { decision: "allowed", selection: { guidance: true, memory: true, sessions: false } });
+  assert.deepEqual(await scoped(), empty);
+  assert.deepEqual(await global(), empty);
+  await writeConsent(data, { decision: "allowed", selection: { guidance: true, memory: true, sessions: true } });
+  assert.equal((await global()).entries.length, 2);
+  await revoke(data, "global");
+  await global(other.root, true);
+  await writeConsent(data, { decision: "skipped", selection: { guidance: false, memory: false } });
+  await scoped(own.root, true);
+});
+
+test("Chinese descriptions and exact command identifiers survive harvesting and Wiki compilation", async t => {
+  const { home, data, projects } = await setup();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const descriptions = [
+    "本项目用于支付验收，提交前必须执行订单检查。",
+    "发布前执行 npm run build_ui，检查 ALPHA_ONLY 和 __init__.py。",
+  ];
+  for (const [index, { root }] of projects.entries()) {
+    await writeFile(join(root, "AGENTS.md"), "# 项目说明\n\n" + descriptions[index]!.replace("npm run build_ui", "`npm run build_ui`"));
+  }
+  const { projects: repos } = await harvestLocalSessions(home);
+  const { pages } = await new MemoryWikiStore(data).compileWiki({ repos });
+  for (const [index, { root }] of projects.entries()) {
+    const page = pages.find(p => p.projectPath === root)!;
+    assert.equal(page.summary, descriptions[index]);
+    assert.ok(repos.find(r => r.path === root)?.docExcerpt?.includes(descriptions[index]!));
+    assert.ok((await readFile(page.file, "utf8")).includes(descriptions[index]!));
+  }
 });
 
 test("legacy name-keyed summaries and pages remain in local history without being attached to a repository", async t => {

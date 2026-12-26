@@ -510,7 +510,7 @@ export function formatProjectDeepBriefing(options: {
   // 4. Experiment Ledger, Verified Findings & Error->Fix Pitfalls
   const findingsAndFixes: string[] = [];
   for (const n of anatomy?.experimentNotes ?? []) findingsAndFixes.push(`- [实验台账] ${n}`);
-  for (const f of capsule?.verifiedFindings ?? []) findingsAndFixes.push(`- [已验证结论/排除项] ${f}`);
+  for (const f of capsule?.verifiedFindings ?? []) findingsAndFixes.push(`- [会话结论] ${f}`);
   for (const fx of capsule?.recentFixes ?? []) findingsAndFixes.push(`- [刚修好的坑] ${fx}`);
   const kindLabel = new Map(ATOM_KINDS.map(k => [k.kind, k.label]));
   for (const a of wikiAtoms.slice(0, 10)) {
@@ -518,7 +518,7 @@ export function formatProjectDeepBriefing(options: {
     if (!findingsAndFixes.some(x => x.includes(a.content.slice(0, 24)))) findingsAndFixes.push(line);
   }
   if (findingsAndFixes.length) {
-    lines.push("## 4. 已验证结论、踩坑记录与项目 Wiki（不要重踩）", ...findingsAndFixes.slice(0, 14), "");
+    lines.push("## 4. 会话结论、踩坑记录与项目 Wiki（请核实）", ...findingsAndFixes.slice(0, 14), "");
   }
 
   // 5. Cross-Tool Timeline

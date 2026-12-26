@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#f5f3fa">
-  <meta name="description" content="Kada 是面向开发者的本地跨 Agent 记忆中枢：实时监听 6 大 AI 工具，零 Embedding 构建 Wiki + BM25 知识图谱与本地 Skill 路由，让每个新 Agent 第一次见面就像老朋友。">
+  <meta name="description" content="Kada 在授权后从本机会话和 Git 整理项目记录，让你在同一仓库从 Codex 切换到 Claude Code 时接着做。">
   <title>Kada · 先认识你，再干活</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 160 160'%3E%3Cdefs%3E%3ClinearGradient id='p' x2='0' y2='1'%3E%3Cstop stop-color='%238250cc'/%3E%3Cstop offset='1' stop-color='%2357299e'/%3E%3C/linearGradient%3E%3ClinearGradient id='l' x2='0' y2='1'%3E%3Cstop stop-color='%23e0cef5'/%3E%3Cstop offset='1' stop-color='%23bda1db'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg fill='%23252730'%3E%3Crect x='62' y='112' width='15' height='14' rx='3'/%3E%3Crect x='113' y='112' width='15' height='14' rx='3'/%3E%3Crect x='49' y='61' width='62' height='38' rx='5'/%3E%3C/g%3E%3Cg fill='%23aeb0ba'%3E%3Crect x='77' y='48' width='25' height='15' rx='3'/%3E%3Crect x='57' y='95' width='28' height='15' rx='3'/%3E%3C/g%3E%3Cpath d='M34 30H69V47H88V62H54V91H70V107H34V91H18V48H34Z' fill='url(%23p)' stroke='%237846b8' stroke-width='1.5'/%3E%3Cpath d='M103 59H122V76H140V113H73V97H91V59Z' fill='url(%23l)' stroke='%23c9b1e7' stroke-width='1.5'/%3E%3Cg fill='%23b9f7ce'%3E%3Crect x='64' y='72' width='9' height='9' rx='1.3'/%3E%3Crect x='83' y='72' width='9' height='9' rx='1.3'/%3E%3C/g%3E%3C/svg%3E">
   <style>
@@ -717,11 +717,8 @@
           <p class="sources">Codex<i class="dot-sep">·</i>Claude Code<i class="dot-sep">·</i>Antigravity<i class="dot-sep">·</i>Pi<i class="dot-sep">·</i>Qoder<i class="dot-sep">·</i>Qwen Code</p>
           <div class="actions">
             <a class="pill primary" href="#download"><span>立即体验</span><svg class="ico arrow" aria-hidden="true"><use href="#down"/></svg></a>
-            <button class="pill ghost copy" data-copy="npx @kada-ai/kada ui" aria-label="复制临时预览命令，需要 Node.js 24.7 或更高版本">
-              <svg class="ico terminal" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 7 7-7 7m9 0h9"/></svg><code>npx @kada-ai/kada ui</code>
-              <svg class="ico copies" aria-hidden="true"><use href="#sheets"/></svg>
-            </button>
-            <a class="pill ghost secondary-jump" href="#lab">看跨工具拦截<svg class="ico arrow" aria-hidden="true"><use href="#right"/></svg></a>
+            <button class="pill ghost copy" data-guide="install" aria-haspopup="dialog">候选版源码安装</button>
+            <a class="pill ghost secondary-jump" href="#lab">看交接示例<svg class="ico arrow" aria-hidden="true"><use href="#right"/></svg></a>
           </div>
         </div>
         <a class="hint" href="#story"><svg class="ico" aria-hidden="true"><use href="#down"/></svg>向下滚动探索</a>
@@ -735,28 +732,28 @@
             <span class="line"><span class="muted">从散落会话</span><i class="chip" aria-hidden="true"><svg viewBox="0 0 160 160"><use href="#cube"/></svg></i><span>到跨工具活记忆</span></span>
             <span class="line principles">零 Embedding <b>·</b> 会话读取可选 <b>·</b> 本机交接无需密钥</span>
           </h2>
-          <p class="note">后台监听 6 大本机 AI 工具会话，把踩坑、红线、无损项目文档与 180+ 本地 Skill 织成 Wiki + BM25 图谱。</p>
+          <p class="note">按授权读取本机会话和仓库文档，在项目 Wiki 中检索最近改动、工程约定与本地 Skill。</p>
           <a class="pill" href="#read">看记忆如何流转<svg class="ico arrow" aria-hidden="true"><use href="#right"/></svg></a>
         </section>
 
         <section class="workflow" aria-label="跨 Agent 记忆工作流">
           <div class="steps">
-            <a href="#read"><small>01</small>实时捕获</a>
-            <a href="#share"><small>02</small>精准注入</a>
-            <a href="#dream"><small>03</small>定时进化</a>
+            <a href="#read"><small>01</small>定期采集</a>
+            <a href="#share"><small>02</small>按需检索</a>
+            <a href="#dream"><small>03</small>定时整理</a>
           </div>
           <div class="chapters">
             <div id="read" class="chapter">
-              <h3>A 工具踩坑，<strong>B 工具直接拦截。</strong></h3>
-              <p class="note">授权后约每 30 秒扫描 Codex、Claude Code、Antigravity、Pi、Qoder 与 QwenWork，0 模型费用把纠偏红线实时写入 Wiki。</p>
+              <h3>在一个工具纠错，<strong>换个工具也有记录。</strong></h3>
+              <p class="note">授权后约每 30 秒扫描 Codex、Claude Code、Antigravity、Pi、Qoder 与 QwenWork的近期会话。本地扫描无需配置模型。</p>
             </div>
             <div id="share" class="chapter">
               <h3>不用重讲，<strong>直注 Skill 与源码文档。</strong></h3>
-              <p class="note">Okapi BM25 + 1-hop 实体图谱毫秒级命中项目无损文档块与本地 SKILL.md 路径，通过原生 Hooks 与 stdio MCP 静默喂给新对话。</p>
+              <p class="note">用 BM25 和实体关联检索相关文档与 SKILL.md 路径，通过受信任的 Hook 或 MCP 提供给已接入的客户端。</p>
             </div>
             <div id="dream" class="chapter">
-              <h3>单开关接入，<strong>越用越懂你。</strong></h3>
-              <p class="note">10 大 AI 工具一工具一总开关，自动合并 Hooks、MCP 与托管块规则。后台定时轻消化，所有变更支持一键回滚 Undo。</p>
+              <h3>按工具接入，<strong>越用越懂你。</strong></h3>
+              <p class="note">接入前检查工具配置，各客户端支持的通道不同。定时整理后可以查看结果，Undo 仅适用于支持回退的记忆操作。</p>
             </div>
           </div>
         </section>
@@ -789,19 +786,19 @@
         <div class="track">
           <span class="segment"><em>不发</em>问卷<span class="sticker" style="--x:16%;--y:-74%;--r:-9deg;--tone:#d8c4f3">6 工具监听</span></span>
           <span class="dash">—</span>
-          <span class="segment">纠偏<em>只说一次</em><span class="sticker" style="--x:28%;--y:112%;--r:7deg;--tone:#86f7ca">Qoder → Codex</span><svg class="shine" style="--x:84%;--y:-58%;--tone:#86f7ca" aria-hidden="true"><use href="#star"/></svg></span>
+          <span class="segment">记录<em>纠错经验</em><span class="sticker" style="--x:28%;--y:112%;--r:7deg;--tone:#86f7ca">Qoder → Codex</span><svg class="shine" style="--x:84%;--y:-58%;--tone:#86f7ca" aria-hidden="true"><use href="#star"/></svg></span>
           <span class="dash">—</span>
           <span class="segment"><em>零</em> Embedding<span class="sticker" style="--x:8%;--y:-84%;--r:6deg;--tone:#c5e6f6">Wiki + BM25</span></span>
           <span class="dash">—</span>
-          <span class="segment">无损<em>源码文档</em><span class="sticker" style="--x:14%;--y:114%;--r:-8deg;--tone:#d8c4f3">180+ Skills</span><svg class="shine" style="--x:76%;--y:-60%;--tone:#d8c4f3" aria-hidden="true"><use href="#star"/></svg></span>
+          <span class="segment">检索<em>项目文档</em><span class="sticker" style="--x:14%;--y:114%;--r:-8deg;--tone:#d8c4f3">本地 Skills</span><svg class="shine" style="--x:76%;--y:-60%;--tone:#d8c4f3" aria-hidden="true"><use href="#star"/></svg></span>
           <span class="dash">—</span>
-          <span class="segment"><em>单开关</em>接入<span class="sticker" style="--x:12%;--y:-76%;--r:-6deg;--tone:#86f7ca">Hooks + MCP</span></span>
+          <span class="segment"><em>按工具</em>接入<span class="sticker" style="--x:12%;--y:-76%;--r:-6deg;--tone:#86f7ca">Hooks + MCP</span></span>
           <span class="dash">—</span>
-          <span class="segment"><em>让每一个新</em> Agent，第一次见面就懂你。<span class="sticker" style="--x:34%;--y:110%;--r:7deg;--tone:#86f7ca">一键 Undo</span><svg class="shine" style="--x:92%;--y:-72%;--tone:#86f7ca" aria-hidden="true"><use href="#star"/></svg></span>
+          <span class="segment"><em>让每一个新</em> Agent，第一次见面就懂你。<span class="sticker" style="--x:34%;--y:110%;--r:7deg;--tone:#86f7ca">撤销部分变更</span><svg class="shine" style="--x:92%;--y:-72%;--tone:#86f7ca" aria-hidden="true"><use href="#star"/></svg></span>
         </div>
         <div class="rail">
           <span aria-hidden="true"><b>01</b> / 06</span><div class="rail-line"><span></span></div>
-          <a href="#lab">看真实拦截效果<svg class="ico" aria-hidden="true"><use href="#down"/></svg></a>
+          <a href="#lab">看交接示例<svg class="ico" aria-hidden="true"><use href="#down"/></svg></a>
         </div>
       </div>
     </section>
@@ -810,12 +807,12 @@
       <div class="lab-wrap">
         <div class="lab-head">
           <div>
-            <h2 id="lab-title">真机实测：<span>输入 → 实时注入</span></h2>
+            <h2 id="lab-title">交接示例<span> · 从提问到注入</span></h2>
           </div>
-          <p>切换下方三个示例，查看本地检索结果。使用云模型或外部客户端时，相关内容可能发送给对应服务。</p>
+          <p>下方是三个预设示例，页面不会读取你的本机会话。实际结果取决于授权范围、项目记录与客户端支持。</p>
         </div>
 
-        <div class="lab-tabs" role="tablist" aria-label="真实拦截场景">
+        <div class="lab-tabs" role="tablist" aria-label="跨工具交接示例">
           <button class="lab-tab" role="tab" aria-selected="true" data-scene="ui"><i></i>Qoder 纠偏 → Codex 拦截</button>
           <button class="lab-tab" role="tab" aria-selected="false" data-scene="port"><i></i>端口防误杀 + 无损文档块</button>
           <button class="lab-tab" role="tab" aria-selected="false" data-scene="code"><i></i>工程底线 + 规范 Skill 直注</button>
@@ -895,11 +892,7 @@
           </ul>
           <div class="actions">
             <button class="pill light" data-guide="install" aria-haspopup="dialog">
-              安装并接入工具
-            </button>
-            <button class="pill ghost copy" data-copy="npx @kada-ai/kada ui" title="临时预览，需要 Node.js 24.7 或更高版本">
-              <svg class="ico terminal" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 7 7-7 7m9 0h9"/></svg><code>npx @kada-ai/kada ui</code>
-              <svg class="ico copies" aria-hidden="true"><use href="#sheets"/></svg>
+              安装候选版
             </button>
             <button class="github" data-guide="github" aria-haspopup="dialog">GitHub<svg class="ico" aria-hidden="true"><use href="#right"/></svg></button>
           </div>
@@ -910,9 +903,9 @@
               <div class="app-frame-bar">
                 <span class="app-dots"><i></i><i></i><i></i></span>
                 <span>Kada · 个人记忆中枢</span>
-                <span class="app-live-pill">3D 伴侣 · 实时监听</span>
+                <span class="app-live-pill">新对话 · 接续项目</span>
               </div>
-              <img width="1160" height="800" src="./assets/kada-app-preview.png" alt="Kada 新版桌面端个人画像、跨工具吸收记录与 3D Kada 伴侣" loading="lazy" decoding="async">
+              <img width="1380" height="880" src="./assets/kada-app-preview.png" alt="Kada 新对话首页，可点击宠物开始对话或接续项目" loading="lazy" decoding="async">
             </div>
           </figure>
           <div id="developer-files" hidden>
@@ -924,7 +917,7 @@
               <a data-file="source-tar" download>源码 tar.gz</a>
               <button data-guide="github" aria-haspopup="dialog">GitHub 构建指南</button>
             </div>
-            <p>需另备 Node.js ≥ 24.7.0 和 Git。npm 公共版和 GitHub 主分支可能与下载版本不同。</p>
+            <p>需另备 Node.js ≥ 24.7.0 和 Git。请下载本页的 npm 包，公共仓库的 latest 仍是旧版。</p>
           </div>
         </div>
       </div>
@@ -1047,7 +1040,7 @@
         bg:'linear-gradient(155deg,#1d2033,#10121e)', glow:'rgba(134,247,202,.18)', medInk:'#f4f6fc', dot:'#86f7ca' },
       { name:'Antigravity', file:'会话实时采集', note:'自动吸收协作偏好', slot:3, kind:'agent', emblem:'agent-antigravity', filled:true,
         bg:'linear-gradient(155deg,#f4f8ff,#e2ecff)', glow:'rgba(43,109,246,.18)', medBg:'linear-gradient(155deg,#ffffff,#eff5ff)', medInk:'#2b6df6', medShadow:'rgba(43,109,246,.24)', dot:'#2b6df6' },
-      { name:'Qoder', file:'跨工具监听', note:'纠偏同步到全工具', slot:4, kind:'agent', emblem:'agent-qoder', filled:true,
+      { name:'Qoder', file:'跨工具监听', note:'记录纠错经验', slot:4, kind:'agent', emblem:'agent-qoder', filled:true,
         bg:'linear-gradient(155deg,#f2fbf7,#ddf4ea)', glow:'rgba(31,186,125,.2)', medBg:'linear-gradient(155deg,#ffffff,#eefaf4)', medInk:'#159966', medShadow:'rgba(21,153,102,.22)', dot:'#1fba7d' },
       { name:'Pi', file:'.pi/AGENTS.md', note:'技能与工作流直通', slot:5, kind:'agent', emblem:'agent-pi', filled:false,
         bg:'linear-gradient(155deg,#f9f6ff,#eae2fa)', glow:'rgba(110,68,204,.18)', medBg:'linear-gradient(155deg,#ffffff,#f4efff)', medInk:'#532ca8', medShadow:'rgba(83,44,168,.2)', dot:'#6e44cc' },
@@ -1057,9 +1050,9 @@
         bg:'linear-gradient(155deg,#1d1b33,#11121e)', glow:'rgba(134,247,202,.2)', dot:'#86f7ca' },
       { name:'无损文档块', file:'CLAUDE/README', note:'命令与端口零压缩', slot:8, kind:'chunks',
         bg:'linear-gradient(155deg,#f3faf7,#e0f3eb)', glow:'rgba(31,186,125,.18)', dot:'#1fba7d' },
-      { name:'本地 Skill 路由', file:'180+ SKILL.md', note:'按意图直注精确路径', slot:9, kind:'skills',
+      { name:'本地 Skill 路由', file:'本机 SKILL.md', note:'按意图直注精确路径', slot:9, kind:'skills',
         bg:'linear-gradient(155deg,#f8f5ff,#ebe4fa)', glow:'rgba(110,68,204,.18)', dot:'#6e44cc' },
-      { name:'单开关接入', file:'10 大 AI 工具', note:'Hooks+MCP+规则合一', slot:10, kind:'switch',
+      { name:'按工具接入', file:'10 大 AI 工具', note:'按客户端选择通道', slot:10, kind:'switch',
         bg:'linear-gradient(155deg,#f2f8fc,#e2eef7)', glow:'rgba(43,109,246,.16)', dot:'#2b6df6' },
       { name:'定时自我消化', file:'可回滚 Undo', note:'越用越懂你', slot:11, kind:'digest',
         bg:'linear-gradient(155deg,#fbf6f2,#f1e5dc)', glow:'rgba(217,119,87,.2)', dot:'#d97757' }
@@ -1114,7 +1107,7 @@
       }
       const gauge = makeEl('div', 'mini-gauge');
       gauge.append(makeEl('i'));
-      art.append(makeMiniRow('增量消化 · 6h 周期', false), gauge, makeMiniRow('↩ 随时一键 Undo', true));
+      art.append(makeMiniRow('增量消化 · 6h 周期', false), gauge, makeMiniRow('↩ 撤销部分变更', true));
       return art;
     }
     const cards = memories.map((item,i) => {
@@ -1618,31 +1611,31 @@
     const guide=$('#guide'), notice=$('.notice');
     const guides={
       install:[
-        '安装 Kada',
-        '准备 Node.js ≥ 24.7.0 和 Git。在终端运行以下命令，打开本机控制台。',
-        'npm install -g @kada-ai/kada\nkada ui',
+        '从源码试用 Kada 0.8.2-rc.3',
+        '候选版尚未发布到 npm。准备 Node.js ≥ 24.7.0、Git 和桌面浏览器。已有 0.8.1 或旧候选版请先查看迁移说明。',
+        'git clone --branch fix/release-readiness --single-branch https://github.com/muzizhi7/kada.git kada-rc\ncd kada-rc\nnpm ci --ignore-scripts\nnpm run build\nnode dist/cli.js --version',
         '复制安装命令',
-        '如已用 npx 预览，先运行 npx @kada-ai/kada stop --yes。允许本机会话后，在「连接」检查并接入工具。使用云模型或外部工具可能发送上下文。',
-        'https://github.com/muzizhi7/kada/blob/main/docs/PRIVACY.md',
-        '隐私与撤销'
+        '确认输出 0.8.2-rc.3 后，在同一目录运行 node dist/cli.js ui。在首页选择「接续项目」预览上次进展。需要跨工具自动交接时，点「连接工具」，勾选「读取本机会话与项目现场」，点「开始扫描」，核对配置再接入。客户端可能将上下文发给自己的模型。',
+        'https://github.com/muzizhi7/kada/blob/fix/release-readiness/docs/USAGE.md#upgrade-081',
+        '迁移与卸载说明'
       ],
       github:[
         'Kada · GitHub',
-        '从源码构建本机控制台，需要 Node.js ≥ 24.7.0 和 Git。',
-        'git clone https://github.com/muzizhi7/kada.git\ncd kada && npm ci && npm run build && npm run harness -- ui',
+        '查看 fix/release-readiness 分支，需要 Node.js ≥ 24.7.0 和 Git。',
+        'git clone --branch fix/release-readiness --single-branch https://github.com/muzizhi7/kada.git kada-rc\ncd kada-rc\nnpm ci --ignore-scripts\nnpm run build\nnode dist/cli.js --version',
         '复制构建命令',
-        '源码和 npm 已发布版本可能不同。请先核对更新日志。',
-        'https://github.com/muzizhi7/kada',
+        '已有 0.8.1 或旧候选版请先按仓库说明迁移。确认输出 0.8.2-rc.3 后，在同一目录运行 node dist/cli.js ui。',
+        'https://github.com/muzizhi7/kada/tree/fix/release-readiness#quickstart',
         '打开仓库'
       ]
     };
     if (localPackage) {
       guides.install=[
         '安装下载的 npm 包',
-        '先下载本页的 npm 包。准备 Node.js ≥ 24.7.0 和 Git，在下载目录打开终端，联网安装依赖。',
-        'npm install -g ./'+localPackage.split('/').pop()+'\nkada ui',
+        '准备 Node.js ≥ 24.7.0 和 Git。在本页 npm 包的下载目录运行命令。已有 0.8.1 或旧候选版请先看迁移说明。',
+        'npm install -g --ignore-scripts ./'+localPackage.split('/').pop()+'\nkada --version',
         '复制安装命令',
-        '升级前请先保存任务并停止旧服务。打开控制台后，在「连接」中选择允许读取的来源，检查配置后再接入工具。',
+        '核对版本与本页一致后运行 kada ui。在「新对话」中可直接输入。需要跨工具交接时，点「连接工具」选择来源，检查配置后再接入。',
         guides.install[5],guides.install[6]
       ];
     }
