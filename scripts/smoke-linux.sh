@@ -3,6 +3,7 @@
 set -eu
 umask 077
 [ "$#" -eq 1 ] || { echo 'usage: sh scripts/smoke-linux.sh <Kada.tar.gz>' >&2; exit 2; }
+check=$(CDPATH='' cd "$(dirname "$0")" && pwd -P)/test-package.mjs
 tmp=$(mktemp -d)
 cleanup() {
   if [ -f "$tmp/home/.kada/daemon.json" ]; then
@@ -24,6 +25,12 @@ chmod 700 "$tmp/bin/xdg-open"
 export HOME="$tmp/home" PATH="$tmp/bin:/usr/bin:/bin" HARNESS_DATA_DIR="$tmp/home/.kada"
 HARNESS_PORT=$(runtime/node -e 'const listener = require("node:net").createServer().listen(0,"127.0.0.1",()=>{ console.log(listener.address().port); listener.close() })')
 export HARNESS_PORT
+case "$(uname -m)" in
+  x86_64) arch=x64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) echo 'Unsupported Linux test host' >&2; exit 1 ;;
+esac
+test "$(runtime/node -p process.arch)" = "$arch"
 ./kada --version
 ./kada ui --no-env-file
 runtime/node --input-type=module <<'NODE'
@@ -49,3 +56,4 @@ NODE
 i=0
 while [ -f "$HOME/.kada/daemon.json" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i+1)); done
 test ! -f "$HOME/.kada/daemon.json"
+runtime/node "$check" "$PWD"

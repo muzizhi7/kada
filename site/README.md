@@ -35,12 +35,22 @@ $file = Get-Item release-files/*-win-x64.zip
 
 4. 通过可信通道把 `win-x64.json` 和 `win-arm64.json` 放入 Mac 的 `reports/`，只使用本次验收过程生成的报告。报告本身没有数字签名。使用 `node scripts/package-site.mjs --signed-reports reports` 生成发行站点。脚本重新核对两个 ZIP 和内含程序的 SHA-256，验证两份 DMG 的 Developer ID 签名、公证票据和 Gatekeeper 结果。任一步不匹配都会停止。签名后重新打包会改变摘要，需要再次验收。
 
-不带 `--signed-reports` 的构建始终保留预览提示。不要向仓库或构件上传凭据、证书私钥或钥匙串文件。
+不带 `--signed-reports` 的构建保留预览提示。单独测试 Developer ID 签名时可以选择 [仅签名模式](../desktop/macos/README.md)，不调用公证服务，这些测试包也不能用于 `--signed-reports` 模式。不要向仓库或构件上传凭据、证书私钥或钥匙串文件。
 
 ## 验收和部署
 
 - macOS 按 [隔离验证](../desktop/macos/README.md) 挂载 DMG 并运行对应架构的应用。默认构建只有临时签名，未做 Developer ID 签名和公证。
 - Windows 先解压，再按 [隔离验证](../desktop/windows/README.md) 运行 `verify.ps1` 检查后台和原生窗口。默认构建没有发行签名。公开分发前需检查两个架构的实际安装、系统提示和桌面交互。
 - Linux 在对应架构的 glibc 系统运行 `sh scripts/smoke-linux.sh release-site/downloads/*-linux-x64.tar.gz` 或替换为 `arm64`。测试用替代命令接收登录地址，另需在桌面环境检查浏览器唤起。
-- [GitHub Actions](../.github/workflows/downloads.yml) 支持手动触发，推送到 `fix/release-readiness` 时也会运行。Windows 和 Linux 分别在 x64、ARM64 运行机解压检查。推送时由 Intel Mac 构建两份 DMG，启动 Intel 版并静态检查 ARM64 版的架构、资源和签名。手动触发时还会在 Apple 芯片上启动 ARM64 版。对外发布前需在对应芯片上验收实际下载文件。各项检查通过后生成 `kada-website` 预览构件。工作流不使用签名凭据，不发布网站或 GitHub Release。
+- [GitHub Actions](../.github/workflows/downloads.yml) 支持手动触发，推送到 `fix/release-readiness` 时也会运行。Windows 和 Linux 分别在 x64、ARM64 运行机解压检查。两种触发方式均在 Apple 芯片和 Intel Mac 上分别构建、挂载并启动对应的 DMG。六个平台在原生启动检查后复用包内 Node 和系统 Git 验证模拟会话交接、同名仓库隔离、撤权和断开连接。对外发布前需在对应芯片上验收实际下载文件。各项检查通过后生成 `kada-website` 预览构件。工作流不使用签名凭据，不发布网站或 GitHub Release。
 - 通过验收后，静态站点根目录应包含 `index.html`、`assets/`、`downloads.json` 和 `downloads/`。托管服务需要允许最大的单个 DMG 及全部文件的总大小。部署后逐项检查下载，核对 `downloads/SHA256SUMS.txt`，避免缓存将页面和包指向不同版本。
+
+## 使用 GitHub Releases 托管二进制包
+
+在与待发布标签相同的干净提交上，运行 `node scripts/package-site.mjs --github-release --files release-files --out release-pages`。该模式仍会生成本地下载目录和所有校验值。页面和下载清单指向本仓库内同版本标签的资产，GitHub 构建指南也固定到该标签。命令本身不联网或发布。
+
+先用校验清单核对全部最终资产，上传 `release-pages/downloads/` 内的文件到对应的 GitHub 预发布，再核对线上文件大小和 SHA-256。部署到 gh-pages 时只提交 `.nojekyll`、`assets/`、`index.html` 和 `downloads.json`，无需将二进制包放进 Git。没有发行签名时保留预览提示。
+
+## 外部模型验收
+
+推送到修复分支时，仅在最后一条提交说明含 `[model-check]` 时运行 GitHub Models 验证。使用任务自带的临时令牌和两个固定的合成交接样例，核对文件路径、待办代号和测试执行状态。构建后可先运行 `node scripts/check-model-handoff.mjs --offline` 检查两条 Hook 内容与隔离。该命令不请求模型。

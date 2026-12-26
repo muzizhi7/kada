@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=desktop/macos/signing.sh
 source "$here/signing.sh"
 release=no
-if [ "${KADA_MAC_SIGN_IDENTITY+x}${KADA_NOTARY_PROFILE+x}" != '' ]; then
+if [ "${KADA_MAC_SIGN_IDENTITY+x}${KADA_NOTARY_PROFILE+x}${KADA_MAC_SIGN_ONLY+x}" != '' ]; then
   [ "$#" = 3 ] || fail 'Distribution signing requires the complete DMG.'
   prepare_release
   release=yes
@@ -99,11 +99,16 @@ else
   ln -s /Applications "$stage/Applications"
   cp "$here/Read Me.txt" "$stage/Read Me.txt"
   if [ "$release" = no ]; then
-    printf '\n这是本机临时签名的测试版，未通过 Apple 公证。若系统阻止启动，请改用 npm 入口。\n' >> "$stage/Read Me.txt"
+    printf '\n这是本机临时签名的测试版，未通过 Apple 公证。若系统阻止启动，请参阅同版本的源码安装说明。\n' >> "$stage/Read Me.txt"
+  elif [ "${KADA_MAC_SIGN_ONLY:-}" = 1 ]; then
+    printf '\n此测试版使用 Developer ID 签名，未提交 Apple 公证。首次启动可能被 macOS 阻止。\n' >> "$stage/Read Me.txt"
   fi
   hdiutil create -quiet -srcfolder "$stage" -volname "Kada $version" -format UDZO -fs HFS+ "$temp/Kada.dmg"
   hdiutil verify -quiet "$temp/Kada.dmg"
-  if [ "$release" = yes ]; then notarize_dmg "$temp/Kada.dmg" "$temp"; fi
+  if [ "$release" = yes ]; then
+    sign_dmg "$temp/Kada.dmg"
+    if [ "${KADA_MAC_SIGN_ONLY:-}" != 1 ]; then notarize_dmg "$temp/Kada.dmg" "$temp"; fi
+  fi
   mv "$temp/Kada.dmg" "$target"
 fi
 printf 'Kada %s, %s, macOS %s+  %s\n' "$version" "$arch" "$minimum" "$target"

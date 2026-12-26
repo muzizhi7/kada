@@ -13,6 +13,7 @@ const {values} = parseArgs({options:{
   windows:{type:'string'}, targets:{type:'string',default:'mac-arm64,mac-x64,win-x64,win-arm64,linux-x64,linux-arm64'},
 }})
 const files = resolve(values.files)
+const runtimeCache = values.cache && resolve(values.cache)
 const windows = values.windows && resolve(values.windows)
 const root = fileURLToPath(new URL('../', import.meta.url))
 process.chdir(root)
@@ -34,7 +35,7 @@ if (targets.some(t => t.startsWith('win-'))) {
 }
 assert(existsSync(tgz), 'run npm run build and npm pack --ignore-scripts --pack-destination <files> first')
 const work = mkdtempSync(join(tmpdir(),'kada-platforms-'))
-const cache = resolve(values.cache || join(work,'cache'))
+const cache = runtimeCache || join(work,'cache')
 mkdirSync(cache,{recursive:true})
 const prod = join(work,'production')
 const payload = join(work,'Kada')

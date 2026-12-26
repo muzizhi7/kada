@@ -126,6 +126,8 @@ $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('kada-windows-check-' + [guid]:
 try {
     Invoke-IsolatedCheck '--self-test'
     Invoke-IsolatedCheck '--window-test'
+    & "$package\runtime\node.exe" "$PSScriptRoot\..\..\scripts\test-package.mjs" $package
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged handoff checks failed.' }
 } finally {
     # Allow the detached test daemon to close its last log handle before cleanup.
     for ($attempt=0; $attempt -lt 30; $attempt++) {

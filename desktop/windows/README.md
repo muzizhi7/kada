@@ -59,7 +59,7 @@ sh desktop/windows/build-cross.sh
 ./desktop/windows/verify.ps1 -PackageDirectory C:\test\Kada -Architecture x64 -ReportPath C:\test\x64.json
 ```
 
-验证脚本在运行前检查主机、内置 Node 的架构和两项测试参数。旧版缺少 `--window-test` 时会直接拒绝，避免打开正常桌面或浏览器。两次测试使用单独的临时数据目录，结束后清理。
+验证脚本在运行前检查主机、内置 Node 的架构和两项测试参数。旧版缺少 `--window-test` 时会直接拒绝，避免打开正常桌面或浏览器。两次原生测试使用单独的临时数据目录，结束后清理。随后使用 ZIP 内置 Node 和系统 Git，在全新临时目录测试登录、模拟会话交接、同名仓库隔离、撤权以及断开工具。
 
 - `--self-test` 启动隔离后台，核对授权默认值、一次性登录与工作台、无需模型的提醒、费用、收件箱已读撤销和全天安静保护，并绘制离屏截图。结束后通过鉴权接口关闭后台。默认限时 180 秒，可用 `-TimeoutSeconds` 调整。
 - `--window-test` 打开真实 WinForms 伙伴窗口并绘制。脚本检查系统返回的主窗口句柄和窗口自身记录的句柄是否匹配，随后请求关闭并等待正常退出。此项不启动托盘、WebView2 和外部浏览器，不覆盖网页交互。

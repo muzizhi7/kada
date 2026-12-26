@@ -6,6 +6,7 @@ set -euo pipefail
   exit 1
 }
 umask 077
+check=$(cd "$(dirname "$0")/../.." && pwd -P)/scripts/test-package.mjs
 temp=$(mktemp -d "${TMPDIR:-/tmp}/kada-smoke.XXXXXXXX")
 temp=$(cd "$temp" && pwd -P)
 mounted=no
@@ -78,7 +79,11 @@ console.log('Kada', version, process.arch, process.version, 'launch, login and U
 TEST
 run "$root/bin/kada" stop --yes --no-env-file
 for _ in {1..50}; do
-  if [ ! -e "$temp/home/.kada/daemon.json" ]; then echo 'Kada shutdown OK'; exit 0; fi
+  if [ ! -e "$temp/home/.kada/daemon.json" ]; then
+    echo 'Kada shutdown OK'
+    run "$node" "$check" "$root"
+    exit 0
+  fi
   sleep 0.1
 done
 echo 'Kada still running' >&2

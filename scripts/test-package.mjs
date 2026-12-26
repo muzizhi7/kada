@@ -32,7 +32,7 @@ if (process.argv[3] !== '--isolated') {
     if (result.error) throw result.error
     process.exitCode = result.status ?? 2
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
   }
 } else {
   const home = process.env.KADA_CHECK_TEMP
@@ -45,7 +45,7 @@ if (process.argv[3] !== '--isolated') {
   const { runHookCommand, hookPort } = await get('memory-hook')
   const { writeConsent } = await get('memory-consent')
   const cfg = await loadConfig()
-  console.log('Kada', meta.version, process.platform, process.version, '| 模拟 Codex 会话与模型，最长等待约 46 秒')
+  console.log('Kada', meta.version, process.platform, process.arch, process.version, '| 模拟 Codex 会话与模型，最长等待约 46 秒')
   let total = 0, failed = 0
   function check(pass, title, info = '') {
     total++
@@ -121,13 +121,21 @@ if (process.argv[3] !== '--isolated') {
   const live = '/v1/environment/live-feed', tools = '/v1/environment/tools'
   const fullDir = join(home, 'all-sources')
   await withServer(fullDir, async request => {
-    check((await request('/health')).status === 'ok', '本地服务健康检查')
+    const health = await request('/health')
+    check(health.status === 'ok' && health.version === meta.version &&
+      health.buildId === read(join(pkg, 'dist/build-id')).trim(), '本地服务版本与构建标识一致')
+    const initial = await request('/v1/portrait')
+    check(!initial.selection.sessions && !initial.selection.modelSessions && !(await request(live)).watching,
+      '首次启动默认不扫描或发送会话')
     const {url} = await request('/v1/ui-session', {})
     const login = await nativeFetch(url, {redirect: 'manual'})
     const cookie = login.headers.get('set-cookie')?.split(';')[0]
     const root = new URL(url).origin
     const metaResp = await fetch(root + '/v1/ui-meta', {headers:{cookie}})
     check(login.status === 302 && metaResp.ok && (await metaResp.json()).version === meta.version, '一次性登录与控制台版本')
+    const replay = await nativeFetch(url, {redirect: 'manual'})
+    check(!replay.headers.has('set-cookie') && (await fetch(root + '/v1/ui-meta')).status === 401,
+      '登录链接不可重复兑换，未登录请求被拒绝')
     const assets = ['/', '/ui/app.js', '/ui/styles.css', '/ui/kada-icon.svg', '/ui/kada-cube-3d.png', '/ui/chunk-Kada3DAvatar.js', '/ui/kada-3d.glb']
     check((await Promise.all(assets.map(path => fetch(root + path)))).every(r => r.ok), '控制台首页、JS、CSS、宠物静态图与 3D 资源')
     await request('/v1/portrait', { action: 'allow', selection: { guidance: true, memory: true, sessions: true, modelSessions: false } })
@@ -141,6 +149,9 @@ if (process.argv[3] !== '--isolated') {
     check(marked(feed.hotCapsules), '首次允许本机会话后 38 秒内自动出现项目 A 的现场',
       'watching=' + feed.watching + ' updatedAt=' + feed.updatedAt)
     if (!marked(feed.hotCapsules)) await request(live, { action: 'scan' })
+    const capsule = (await request(live)).hotCapsules.find(marked)
+    const handoff = capsule && await request(live, {action: 'copy_capsule', id: capsule.id})
+    check(marked(handoff?.markdown) && !(await request('/v1/tasks')).length, '复制交接包含拟接续内容且不会启动任务')
     // The console loads this view, populating user-memory.json for offline readers.
     await request('/v1/environment/memory')
     const prompt = cwd => runHookCommand('prompt', fullDir, { cwd, prompt: '接着做' }, { skipDaemon: true })
@@ -169,6 +180,11 @@ if (process.argv[3] !== '--isolated') {
     await request('/v1/portrait', { action: 'skip' })
     check(!(await request(live)).watching && !marked(await prompt(A)) && !marked(await byApi(A)),
       '撤销后停止监听并禁用已缓存的会话')
+    const revoked = await fetch(root + '/v1/tasks', {
+      method: 'POST', headers: {cookie, 'Content-Type': 'application/json'},
+      body: JSON.stringify({mode: 'handoff', workspace: A, objective: handoff?.markdown})
+    })
+    check(revoked.status === 403 && !(await request('/v1/tasks')).length, '撤权前复制的草稿不得在撤权后提交')
   })
   check(!existsSync(join(fullDir, 'daemon.json')), '停止后清除运行端口')
   const rules = join(home, 'rules-only')

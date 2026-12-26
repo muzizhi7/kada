@@ -1,4 +1,4 @@
-// Produce a static directory with no external release links or invented download URLs.
+// Link only staged files. GitHub Pages can serve the same manifest without committing binaries.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -11,6 +11,7 @@ const {values} = parseArgs({options:{
   files:{type:'string',default:'release-files'},
   out:{type:'string',default:'release-site'},
   'signed-reports':{type:'string'},
+  'github-release':{type:'boolean',default:false},
 }})
 const input = resolve(values.files), site = resolve(values.out)
 const reports = values['signed-reports'] === undefined ? null : resolve(values['signed-reports'])
@@ -25,6 +26,13 @@ assert.equal(template.split(slot).length,2,'missing or duplicate download manife
 assert(!existsSync(site),'use a new output directory')
 assert(!git('status','--porcelain','--untracked-files=no'),'commit tracked changes before exporting source archives')
 const revision = git('rev-parse','HEAD')
+const prefix = values['github-release']
+  ? 'https://github.com/muzizhi7/kada/releases/download/v' + version + '/'
+  : './downloads/'
+if (values['github-release']) {
+  // Do not point an archived build guide at a moving branch.
+  template = template.replaceAll('fix/release-readiness', 'v' + version)
+}
 const packages = new Map()
 for (const [platform,extension] of Object.entries({mac:'dmg',win:'zip',linux:'tar.gz'})) {
   for (const arch of ['arm64','x64']) {
@@ -74,7 +82,7 @@ function include(id,filename) {
   const file = readFileSync(join(downloads,filename))
   const digest = sha256(file)
   if (checkedHashes.has(id)) assert.equal(digest,checkedHashes.get(id),'package changed while staging')
-  files.push({id,url:'./downloads/'+filename,bytes:file.length,sha256:digest})
+  files.push({id,url:prefix+filename,bytes:file.length,sha256:digest})
   console.log(digest,filename)
 }
 for(const [id,filename] of packages){
@@ -100,6 +108,7 @@ for (const {id,url} of files) {
 document = document.replace('</head>', '<noscript><style>#release-files,#developer-files{display:block!important}.pitch .actions,.pitch .proof,#developer-files button,.hero .copy{display:none!important}</style></noscript></head>')
   .replace('<div class="launch">','<div class="launch release">')
   .replace(/(<h2 id="launch-title">).*?<\/h2>/,'$1下载 Kada <small>'+version+'</small></h2>')
+if (values['github-release']) writeFileSync(join(site,'.nojekyll'),'')
 writeFileSync(join(site,'index.html'),document)
 writeFileSync(join(site,'downloads.json'),data+'\n')
 cpSync('site/assets',join(site,'assets'),{recursive:true})

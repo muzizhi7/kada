@@ -1557,10 +1557,13 @@
       const downloads = $('#release-files'), developer = $('#developer-files');
       let release;
       try { release=JSON.parse($('#kada-downloads').textContent); } catch { /* Use the source checkout guides. */ }
-      const entries=Array.isArray(release?.files) && typeof release.version==='string' ? release.files : [];
-      const files=new Map(entries.filter(file =>
-        /^\.\/downloads\/[A-Za-z0-9][A-Za-z0-9._-]+$/.test(file?.url) && Number.isSafeInteger(file.bytes) && file.bytes>0
-      ).map(file=>[file.id,file]));
+      const entries=Array.isArray(release?.files) && /^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$/.test(release.version) ? release.files : [];
+      const github='https://github.com/muzizhi7/kada/releases/download/v'+release?.version+'/';
+      const files=new Map(entries.filter(file => {
+        if (typeof file?.url!=='string' || !Number.isSafeInteger(file.bytes) || file.bytes<=0) return false;
+        const prefix=file.url.startsWith(github) ? github : './downloads/';
+        return file.url.startsWith(prefix) && /^[A-Za-z0-9][A-Za-z0-9._-]+$/.test(file.url.slice(prefix.length));
+      }).map(file=>[file.id,file]));
       for (const a of all('a[data-file]')) {
         const file=files.get(a.dataset.file);
         if (!file) { a.remove(); continue; }

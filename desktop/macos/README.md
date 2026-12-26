@@ -13,7 +13,7 @@ Kada.app 通过自带的 Node.js 运行现有 `kada ui`，在默认浏览器打�
 在仓库根目录使用 macOS、Xcode 命令行工具及项目支持的 Node.js。以下命令将产物放到新建临时目录。
 
 ```sh
-unset KADA_MAC_SIGN_IDENTITY KADA_NOTARY_PROFILE
+unset KADA_MAC_SIGN_IDENTITY KADA_NOTARY_PROFILE KADA_MAC_SIGN_ONLY
 out=$(mktemp -d)
 npm ci --ignore-scripts
 npm run build
@@ -21,7 +21,19 @@ npm pack --ignore-scripts --pack-destination "$out"
 node scripts/package-desktop.mjs --files "$out" --targets mac-arm64,mac-x64
 ```
 
-`build.sh` 接收目标架构、只含生产代码和依赖的预组装目录、未占用的输出路径。预组装目录需要包含 `runtime/node` 和同版本的 `dist`、`node_modules`、`package.json`、授权文件及说明。两个环境变量都未设置时只作本机临时签名。预览镜像包含测试版提示，来自网络的应用可能被 macOS 阻止。
+`build.sh` 接收目标架构、只含生产代码和依赖的预组装目录、未占用的输出路径。预组装目录需要包含 `runtime/node` 和同版本的 `dist`、`node_modules`、`package.json`、授权文件及说明。三个环境变量都未设置时只作本机临时签名。预览镜像包含测试版提示，来自网络的应用可能被 macOS 阻止。
+
+## 仅使用 Developer ID 签名
+
+如要单独验证发行签名，在装有合格 Developer ID Application 证书与对应私钥的 Mac 上准备上节中的 npm 包，生成桌面包时改用以下命令。请用实际证书名替换示例值。
+
+```sh
+unset KADA_NOTARY_PROFILE
+KADA_MAC_SIGN_ONLY=1 KADA_MAC_SIGN_IDENTITY='Developer ID Application: Example (TEAMID1234)' \
+node scripts/package-desktop.mjs --files "$out" --targets mac-arm64,mac-x64
+```
+
+此模式签名应用、内嵌代码及 DMG，并验证签名和镜像。代码签名会请求 Apple 时间戳。不会调用公证服务或装订票据，系统仍可能阻止打开。不要将这类测试包标为已公证。
 
 ## Developer ID 发行签名与公证
 
@@ -30,6 +42,7 @@ node scripts/package-desktop.mjs --files "$out" --targets mac-arm64,mac-x64
 以下命令在新的输出目录构建两个架构，并将每个签名后的 DMG 提交给 Apple。请在已获授权的发行环境运行。将引号内的两个示例值替换成本机的身份与配置名。
 
 ```sh
+unset KADA_MAC_SIGN_ONLY
 out=$(mktemp -d)
 npm ci --ignore-scripts
 npm run build
@@ -39,7 +52,7 @@ KADA_NOTARY_PROFILE='kada-notary' \
 node scripts/package-desktop.mjs --files "$out" --targets mac-arm64,mac-x64
 ```
 
-- 仅设置一项、传入空值、证书不存在或名称有歧义时直接报错。可用指纹选择唯一证书。发行模式要求完整 DMG，禁止使用 `--app-only`。
+- 仅设置证书、给公证配置传入空值、同时指定仅签名和公证、证书不存在或名称有歧义时直接报错。可用指纹选择唯一证书。发行模式要求完整 DMG，禁止使用 `--app-only`。
 - 脚本先签名原生模块和内嵌 Node，再签名应用。使用 Hardened Runtime 和安全时间戳，按 [TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) 核验证书链。仅给 Node 开启 JIT，Intel 版 V8 额外需要可执行内存例外。不会沿用上游 Node 的调试权限。
 - 脚本对最外层 DMG 签名，等待公证结果，收到 `Accepted` 后将票据装订到 DMG，再验证装订、签名、镜像及 Gatekeeper 的镜像打开和应用执行评估。全部通过才交付该架构的文件。请对装订后的最终文件计算下载校验值。
 - 超时或拒绝后，使用构建输出中的提交 ID 运行 `xcrun notarytool log <提交ID> --keychain-profile <配置名>` 查看详情。超时后 Apple 仍可能在处理，可用 `xcrun notarytool info` 查询。两份包都通过后再更新下载页，另从实际下载地址在干净电脑上验收首次打开。
@@ -51,4 +64,4 @@ bash desktop/macos/smoke.sh "$out"/Kada-*-mac-arm64.dmg
 bash desktop/macos/smoke.sh "$out"/Kada-*-mac-x64.dmg
 ```
 
-分别在可运行对应架构的环境中执行。脚本临时挂载 DMG 并复制应用，验证签名，使用独立 HOME、随机端口和替代浏览器打开命令，确认实际一次性登录、UI 资源和后台关闭。不会操作现有客户端、请求模型或打开用户浏览器。Apple Silicon 上借助已安装的 Rosetta 运行 Intel 包无法覆盖 Intel 实机的所有差异。
+分别在可运行对应架构的环境中执行。脚本临时挂载 DMG 并复制应用，验证签名，使用独立 HOME、随机端口和替代浏览器打开命令，确认实际一次性登录、UI 资源和后台关闭。随后用内嵌 Node 和 Git 验证模拟会话交接、同名项目隔离、撤权和断开连接。不会操作现有客户端、请求模型或打开用户浏览器。Apple Silicon 上借助已安装的 Rosetta 运行 Intel 包无法覆盖 Intel 实机的所有差异。

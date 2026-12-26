@@ -2,8 +2,14 @@
 # Sourced by build.sh. Only use an unambiguous Developer ID Application identity.
 prepare_release() {
   local requested=${KADA_MAC_SIGN_IDENTITY:-}
-  [ -n "$requested" ] && [[ "${KADA_NOTARY_PROFILE:-}" =~ [^[:space:]] ]] ||
-    fail 'Set both KADA_MAC_SIGN_IDENTITY and KADA_NOTARY_PROFILE, or unset both for a preview.'
+  # A missing profile must never silently downgrade a notarized build.
+  [ -n "$requested" ] || fail 'Distribution signing requires KADA_MAC_SIGN_IDENTITY.'
+  if [ "${KADA_MAC_SIGN_ONLY+x}" = x ]; then
+    [ "$KADA_MAC_SIGN_ONLY" = 1 ] || fail 'KADA_MAC_SIGN_ONLY must be 1 or unset.'
+    [ -z "${KADA_NOTARY_PROFILE+x}" ] || fail 'Unset KADA_NOTARY_PROFILE for a sign-only build.'
+  else
+    [[ "${KADA_NOTARY_PROFILE:-}" =~ [^[:space:]] ]] || fail 'Notarization requires KADA_NOTARY_PROFILE.'
+  fi
   [[ "$requested" == 'Developer ID Application: '* || "$requested" =~ ^[[:xdigit:]]{40}$ ]] ||
     fail 'Expected a Developer ID Application name or SHA-1 fingerprint.'
   # Match the complete name or fingerprint, never a substring or Apple Development identity.
@@ -16,8 +22,10 @@ prepare_release() {
   [[ "$identity" =~ ^[[:xdigit:]]{40}$ ]] ||
     fail 'No unique usable Developer ID Application identity. Check the certificate and private key in Keychain.'
   [[ $(LC_ALL=C spctl --status) == 'assessments enabled' ]] || fail 'Gatekeeper must be enabled for distribution checks.'
-  xcrun --find notarytool >/dev/null
-  xcrun --find stapler >/dev/null
+  if [ "${KADA_MAC_SIGN_ONLY:-}" != 1 ]; then
+    xcrun --find notarytool >/dev/null
+    xcrun --find stapler >/dev/null
+  fi
 }
 
 verify_developer_id() {
@@ -48,10 +56,15 @@ sign_app() {
   verify_developer_id "$app"
 }
 
-notarize_dmg() {
-  local dmg=$1 temp=$2 report="$2/notary.json" code=0 submission status
+sign_dmg() {
+  local dmg=$1
   codesign --sign "$identity" --timestamp --identifier com.github.muzizhi7.kada.diskimage "$dmg"
   verify_developer_id "$dmg"
+  hdiutil verify -quiet "$dmg"
+}
+
+notarize_dmg() {
+  local dmg=$1 temp=$2 report="$2/notary.json" code=0 submission status
   # The outermost signed container covers the app and its nested code in one submission.
   xcrun notarytool submit "$dmg" --keychain-profile "$KADA_NOTARY_PROFILE" \
     --wait --timeout 60m --output-format json --no-progress > "$report" || code=$?
