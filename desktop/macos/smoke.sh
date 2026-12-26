@@ -34,8 +34,8 @@ codesign --verify --strict --deep "$app"
 root="$app/Contents/Resources/kada"
 node="$root/runtime/node"
 if [ "$#" = 2 ]; then
-  lipo -verify_arch arm64 "$app/Contents/MacOS/Kada"
-  lipo -verify_arch arm64 "$node"
+  lipo "$app/Contents/MacOS/Kada" -verify_arch arm64
+  lipo "$node" -verify_arch arm64
   test -s "$root/dist/cli.js"
   test -s "$root/dist/ui/index.html"
   echo 'ARM64 app, bundled Node, assets and code seal verified. No launch on this host.'
