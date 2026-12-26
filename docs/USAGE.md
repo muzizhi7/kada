@@ -4,13 +4,31 @@
 
 [接入指南](memory-bridge.md)介绍按项目连接本地 MCP 客户端、审核更正、管理归档与发布任务交接。仅管理记忆无需配置线上模型。
 
-## 开始使用
+## 首次交接与升级
+
+使用 Node.js ≥ 24.7.0 和 Git。在没有项目配置的目录执行 `npm install -g @kada-ai/kada`，再执行 `kada ui`。用 `kada --version` 确认实际版本。仅预览可用 `npx @kada-ai/kada ui`，接入前先用 `npx @kada-ai/kada stop --yes` 停止临时服务，再全局安装。移动安装目录后请重新连接。
+
+在「连接」选择本机来源，勾选读取本机会话并保存。仅本机交接可关闭把会话发给模型的选项。检查目标工具、文件与授权范围，接入 Codex 和 Claude Code。重启客户端。在 Codex 运行 [`/hooks`](https://developers.openai.com/codex/hooks/)，逐项检查 Kada 的 SessionStart、UserPromptSubmit 和 Stop 命令路径，确认可信后启用。升级导致命令路径改变时需要重新检查。先在一个 Git 仓库完成改动并留下下一步，等到最近扫描时间更新，再从同一仓库的新对话问「接着做」。检查文件、下一步与注入回执。若没有结果，检查实际仓库路径、客户端 Hook 支持、信任和本机授权。历史记录缺少可靠路径时需重新采集。
+
+### 断开、卸载与回退
+
+以下命令使用与启动时相同的目录、端口和配置。若设置过 `--config` 或 `HARNESS_DATA_DIR`，请保持一致。
+
+1. 在「连接」停用扫描。运行 `kada disconnect` 预览，再运行 `kada disconnect --yes` 移除全局托管的 Hook、MCP 和规则。只撤销 Codex 规则可用 `kada memory sync codex --undo --yes`。项目规则要加 `--workspace <原路径>`。`kada memory undo` 只处理可撤回的记忆操作。
+2. 用 `kada memory connections` 列出单独授权，用 `kada memory revoke <名称>` 撤销，并删除外部客户端中对应的配置。已有备份在 `~/.kada/backups/tools`，`.original` 为首份，`.previous` 为最近一次修改前的副本。恢复前对照当前文件并保留之后新增的设置。
+3. 保存任务后用 `kada stop --yes` 关闭服务，备份实际数据目录。用 `npm install -g @kada-ai/kada@latest` 升级，或用 `npm uninstall -g @kada-ai/kada` 卸载。旧版缺少 stop 命令时，可在运行 serve 的窗口按 Ctrl+C，或用新版 CLI 对同一数据目录和端口发出停止请求。
+4. 若从 0.8.1 升级，请先用新版 `kada disconnect` 预览，确认后用 `kada disconnect --yes` 移除旧版写入的全局规则和连接。旧文件可能仍含项目摘要。重新运行 `kada ui`，核对授权并重新接入。需要回退时先停止候选服务，保留数据副本，在隔离目录安装经过验收的旧版并使用与之配套的备份。0.8.1 缺少独立的会话授权，请勿让它直接使用真实会话进行回退测试。
+5. 默认保留本地数据。清理时核对 `~/.kada`、项目 `.harness` 或自定义目录以及独立的工具备份。不要删除仍需保留的任务、密钥或其他客户端的文件。详见[隐私说明](PRIVACY.md)。
+
+## 从源码使用 Pi 任务
 
 需要 Node.js 24.7 或更高版本，使用 Node 内置 SQLite。
 
 ```sh
 npm ci --ignore-scripts
-cp .env.example .env
+npm run build
+# Only for model-powered tasks, preserve any existing configuration
+test -f .env || cp .env.example .env
 ```
 
 在 `.env` 配置 `MODEL_PROVIDER`、`MODEL_ID` 和供应商密钥，然后在**项目目录**运行：

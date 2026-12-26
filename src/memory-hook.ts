@@ -1,16 +1,20 @@
+import { readConsent } from "./memory-consent.js";
+import { readHookContext } from "./memory-hook-context.js";
+import { sameProjectPath } from "./project-key.js";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { DeepIndexStore, type DeepIndexData } from "./deep-index.js";
-import { formatHotCapsuleForHook, HotCapsuleStore, matchHotCapsule, normalizePathKey, type HotCapsule } from "./hot-context.js";
-import { ContinuityStore, type ContinuityEntry } from "./memory-continuity.js";
+import { type DeepIndexData } from "./deep-index.js";
+import { formatHotCapsuleForHook, matchHotCapsule, type HotCapsule } from "./hot-context.js";
+import { type ContinuityEntry } from "./memory-continuity.js";
 import { buildProfilePack } from "./memory-export.js";
-import { detectPlaybookTopics, formatPlaybookMarkdown, PlaybookStore, type PlaybookItem } from "./memory-playbooks.js";
+import { detectPlaybookTopics, formatPlaybookMarkdown, type PlaybookItem } from "./memory-playbooks.js";
 import { hybridRecall, matchSkillsForPrompt } from "./memory-recall.js";
 import { memoryProject } from "./memory-sources.js";
-import { ATOM_KINDS, MemoryWikiStore, type MemoryAtom } from "./memory-wiki.js";
-import { RepoAnatomyStore, type RepoAnatomy } from "./repo-anatomy.js";
+import { ATOM_KINDS, type MemoryAtom } from "./memory-wiki.js";
+import { type RepoAnatomy } from "./repo-anatomy.js";
 import type { UserMemory } from "./user-memory.js";
+import { DEFAULT_PORT, positiveInt } from "./config.js";
 import { readJson } from "./util.js";
 
 export type HookInput = {
@@ -42,24 +46,6 @@ export type HookInjectionResult = {
 // Continuation phrases MUST NOT be skipped — they explicitly trigger Cross-Agent Hot Capsule handoff!
 const CONTINUATION_RE = /(?:接着|继续|刚才|上面|下一步|上一步|续上|接力|刚才改|做到哪|resume|continue|where we left|pick up)/i;
 const TRIVIAL_PROMPT = /^(?:ok|yes|no|1|2|好的|可以|是的|shi的|嗯|嗯嗯|行|好|谢谢|收到)$/i;
-
-function matchRepoAnatomy(repos: RepoAnatomy[] | undefined, cwd?: string, query?: string): RepoAnatomy | undefined {
-  if (!repos?.length) return undefined;
-  const cwdNorm = cwd ? normalizePathKey(cwd) : undefined;
-  const cwdLabel = cwdNorm?.split("/").filter(Boolean).at(-1)?.toLowerCase();
-  const qLower = (query ?? "").toLowerCase();
-  if (qLower.length >= 3) {
-    const byQuery = repos.find(r => r.project.length >= 3 && qLower.includes(r.project.toLowerCase()));
-    if (byQuery) return byQuery;
-  }
-  if (cwdNorm) {
-    return repos.find(r =>
-      normalizePathKey(r.path) === cwdNorm
-      || (cwdLabel && r.project.toLowerCase() === cwdLabel),
-    );
-  }
-  return undefined;
-}
 
 function formatRepoAnatomyForHook(r: RepoAnatomy): string {
   const lines = [`[Kada 仓库解剖 · ${r.project}]`];
@@ -101,19 +87,18 @@ export function buildHookInjection(
   },
 ): HookInjectionResult {
   const now = ctx.now ?? Date.now();
-  const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd.trim() : undefined;
-  const matchedCapsule = matchHotCapsule(ctx.hotCapsules, ctx.project ?? cwd, input.prompt ?? input.user_prompt);
-  const matchedAnatomy = matchRepoAnatomy(ctx.repoAnatomies, ctx.project ?? cwd, input.prompt ?? input.user_prompt);
+  // Only a verified workspace can select local project data. A prompt is never a scope.
+  const matchedCapsule = matchHotCapsule(ctx.hotCapsules, ctx.project);
+  const matchedAnatomy = ctx.repoAnatomies?.find(repo => sameProjectPath(repo.path, ctx.project));
   const capsuleFresh = matchedCapsule && (now - matchedCapsule.updatedAt < 48 * 3_600_000 || matchedCapsule.dirtyCount > 0);
 
   if (mode === "session-start") {
     const pack = buildProfilePack(ctx.memory, {
       project: ctx.project,
       domain: "general",
-      includeClaudeProject: Boolean(ctx.project),
-      includeProjectIndex: !ctx.project,
+      includeProjectIndex: false,
       includeFeedbackHint: true,
-      continuityEntries: ctx.continuity,
+      continuityEntries: ctx.project ? ctx.continuity : [],
       wikiAtoms: ctx.wikiAtoms,
       maxBytes: capsuleFresh ? 1800 : 2300,
     });
@@ -157,7 +142,8 @@ export function buildHookInjection(
     const matchedPlaybooks = ctx.playbooks.filter(p => matchedTopics.includes(p.topic)).slice(0, 1);
     const matchedSkills = matchSkillsForPrompt(prompt, ctx.deepIndex.skills, 2);
     const { hits, concepts, matchedEntities } = hybridRecall(ctx.memory, prompt, {
-      cwd: ctx.project ?? cwd,
+      cwd: ctx.project,
+      requireWorkspace: true,
       continuity: ctx.continuity,
       wikiAtoms: ctx.wikiAtoms,
       docChunks: ctx.deepIndex.docChunks,
@@ -258,19 +244,45 @@ export function buildHookInjection(
   return { output: {}, meta: { injectedSkills: [], injectedCount: 0, preview: "" } };
 }
 
+// Use the active data directory, including for Windows and custom --config ports.
+// Older installations lack daemon.json. Probe health without sending a token or
+// prompt before using a legacy endpoint. No redirects outside loopback.
+export async function hookPort(dataDir: string): Promise<number> {
+  const state = await readJson<{ port: number; pid: number }>(join(dataDir, "daemon.json")).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+  if (state) {
+    if (!state.pid || !state.port) throw new Error("Invalid Kada endpoint");
+    process.kill(positiveInt(state.pid, "pid", 0), 0);
+    return positiveInt(state.port, "port", DEFAULT_PORT, 65535);
+  }
+  const legacy = await readJson<{ port?: number }>(join(dataDir, "windows.config.json")).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+  return positiveInt(legacy?.port, "port", DEFAULT_PORT, 65535);
+}
+
+async function postHook(dataDir: string, path: string, body: unknown, timeout: number) {
+  const signal = AbortSignal.timeout(timeout);
+  const port = await hookPort(dataDir);
+  const base = "http://127.0.0.1:" + port;
+  const token = (await readFile(join(dataDir, "token"), "utf8")).trim();
+  if (!token) return;
+  const health = await fetch(base + "/health", { signal, redirect: "error" });
+  if (!health.ok || !(await health.json()).capabilities?.includes("work-memory-view")) return;
+  return fetch(base + "/v1/environment/" + path, {
+    method: "POST", signal, redirect: "error",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: JSON.stringify(body),
+  });
+}
+
 async function tryDaemonFastPath(mode: string, dataDir: string, input: HookInput): Promise<HookOutput | undefined> {
   try {
-    const token = (await readFile(join(dataDir, "token"), "utf8")).trim();
-    if (!token) return undefined;
-    const cfg = await readJson<{ port?: number }>(join(dataDir, "windows.config.json")).catch(() => ({ port: 14317 }));
-    const port = typeof cfg.port === "number" ? cfg.port : 14317;
-    const res = await fetch(`http://127.0.0.1:${port}/v1/environment/hook-inject`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ mode, ...input }),
-      signal: AbortSignal.timeout(450),
-    });
-    if (!res.ok) return undefined;
+    const res = await postHook(dataDir, "hook-inject", { ...input, mode }, 450);
+    if (!res?.ok) return undefined;
     return (await res.json()) as HookOutput;
   } catch {
     return undefined;
@@ -284,17 +296,7 @@ export async function runHookCommand(
   options: { skipDaemon?: boolean } = {},
 ): Promise<HookOutput> {
   if (mode === "stop") {
-    try {
-      const token = (await readFile(join(dataDir, "token"), "utf8")).trim();
-      const cfg = await readJson<{ port?: number }>(join(dataDir, "windows.config.json")).catch(() => ({ port: 14317 }));
-      const port = typeof cfg.port === "number" ? cfg.port : 14317;
-      await fetch(`http://127.0.0.1:${port}/v1/environment/live-feed`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ action: "scan" }),
-        signal: AbortSignal.timeout(1500),
-      }).catch(() => {});
-    } catch { /* Daemon not running or token absent; exit silently. */ }
+    await postHook(dataDir, "live-feed", { action: "scan" }, 1500).catch(() => {});
     return {};
   }
 
@@ -305,6 +307,7 @@ export async function runHookCommand(
   }
 
   // Offline fallback: read local JSON stores directly when daemon is not running
+  if ((await readConsent(dataDir))?.decision !== "allowed") return {};
   let memory: UserMemory;
   try {
     memory = await readJson<UserMemory>(join(dataDir, "local-context", "user-memory.json"));
@@ -312,25 +315,18 @@ export async function runHookCommand(
   } catch {
     return {};
   }
-  const [continuity, playbooksData, wikiData, deepIndex, hotCapsulesData, repoAnatomyData] = await Promise.all([
-    new ContinuityStore(dataDir).read().catch(() => ({ version: 1 as const, updatedAt: 0, entries: [] })),
-    new PlaybookStore(dataDir).read().catch(() => ({ version: 1 as const, updatedAt: 0, playbooks: [] })),
-    new MemoryWikiStore(dataDir).read().catch(() => ({ version: 1 as const, updatedAt: 0, wikiDir: "", atoms: [], pages: [] })),
-    new DeepIndexStore(dataDir).read().catch(() => ({ version: 1 as const, updatedAt: 0, docChunks: [], skills: [] })),
-    new HotCapsuleStore(dataDir).read().catch(() => ({ version: 1 as const, updatedAt: 0, capsules: [] })),
-    new RepoAnatomyStore(dataDir).read().catch(() => ({ version: 1 as const, updatedAt: 0, repos: [] })),
-  ]);
-  const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd.trim() : undefined;
-  const project = cwd ? await memoryProject(cwd).catch(() => undefined) : undefined;
+  const { continuity, playbooks, wiki, deepIndex, capsules, repoAnatomy } = await readHookContext(dataDir);
+  const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd : undefined;
+  const project = cwd && isAbsolute(cwd) ? await memoryProject(cwd).catch(() => undefined) : undefined;
   const result = buildHookInjection(mode, input, {
     memory,
     project,
     continuity: continuity.entries,
-    playbooks: playbooksData.playbooks,
-    wikiAtoms: wikiData.atoms,
+    playbooks: playbooks.playbooks,
+    wikiAtoms: wiki.atoms,
     deepIndex,
-    hotCapsules: hotCapsulesData.capsules,
-    repoAnatomies: repoAnatomyData.repos,
+    hotCapsules: capsules.capsules,
+    repoAnatomies: repoAnatomy.repos,
   });
   return result.output;
 }
@@ -361,7 +357,8 @@ if (invokedDirectly) {
     const raw = (await readStdin()).trim();
     if (raw) input = JSON.parse(raw) as HookInput;
   } catch { /* ignore malformed stdin */ }
-  if (agentHint && !input.source_agent) input.source_agent = agentHint;
+  const clients: Record<string, string> = { codex: "Codex", claude: "Claude Code", qoder: "Qoder", qwen: "Qwen Code", gemini: "Gemini" };
+  if (Object.hasOwn(clients, agentHint)) input.source_agent = clients[agentHint];
   const result = await runHookCommand(mode, dataDir, input).catch(() => ({}));
   process.stdout.write(JSON.stringify(result) + "\n");
 }

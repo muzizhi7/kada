@@ -1,3 +1,4 @@
+import { writeConsent } from "../src/memory-consent.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -29,6 +30,7 @@ async function fixture() {
     await writeFile(file, text, "utf8");
     return file;
   };
+  await writeConsent(data, { decision: "allowed", selection: { guidance: true, memory: true, sessions: true } });
   const local = new LocalDiscovery(data, { home: root });
   return { root, data, local, put, close: () => rm(root, { recursive: true, force: true }) };
 }
@@ -80,7 +82,7 @@ test("memory-hook SessionStart and UserPromptSubmit inject relevant context and 
       text: "fastdata 启动必须先起 Nacos 8848 并加 -Dfile.encoding=UTF-8。",
       scope: "project",
       domain: "work",
-      project: "claude:E--fastdata",
+      project: f.root,
     });
 
     const startOut = await runHookCommand("session-start", f.data, {});
@@ -92,7 +94,7 @@ test("memory-hook SessionStart and UserPromptSubmit inject relevant context and 
     assert.deepEqual(trivialOut, {});
 
     // Relevant prompt injects the matching project card dynamically!
-    const promptOut = await runHookCommand("prompt", f.data, { prompt: "服务部署启动报错了怎么办" });
+    const promptOut = await runHookCommand("prompt", f.data, { cwd: f.root, prompt: "服务部署启动报错了怎么办" });
     assert.equal(promptOut.hookSpecificOutput?.hookEventName, "UserPromptSubmit");
     assert.match(promptOut.hookSpecificOutput?.additionalContext ?? "", /Nacos 8848/);
   } finally {
@@ -121,6 +123,7 @@ test("hook-installer installs and uninstalls Claude and Codex native hooks witho
     const claudeDoc = JSON.parse(await readFile(join(f.root, ".claude", "settings.json"), "utf8"));
     assert.equal(claudeDoc.theme, "dark");
     assert.equal(claudeDoc.hooks.SessionStart.length, 2);
+    assert.match(claudeDoc.hooks.SessionStart[1].hooks[0].command, / claude$/);
     assert.equal(claudeDoc.hooks.UserPromptSubmit.length, 1);
     assert.equal(claudeDoc.hooks.Stop.length, 1);
 
@@ -203,7 +206,7 @@ test("MemoryWikiStore reinforcement, conflict superseding, Wiki compilation, Oka
       },
       {
         kind: "pitfall",
-        project: "dataops-agent-pi",
+        project: "dataops-agent-pi", projectPath: f.root,
         title: "Next.js 隔离测试端口",
         content: "不要杀掉主 Next.js 开发进程，测试时单独设置 DATAOPS_BUILD_ID 和端口 3301。",
         sources: ["Codex"],
@@ -228,7 +231,7 @@ test("MemoryWikiStore reinforcement, conflict superseding, Wiki compilation, Oka
     // 3. Conflict superseding: same project+kind+title with new decision supersedes old one cleanly.
     const sup = await wiki.upsertAtoms([{
       kind: "pitfall",
-      project: "dataops-agent-pi",
+      project: "dataops-agent-pi", projectPath: f.root,
       title: "Next.js 隔离测试端口",
       content: "测试统一使用端口 3302 并设置 DATAOPS_BUILD_ID，切勿干扰主进程。",
       sources: ["Antigravity"],
@@ -261,7 +264,7 @@ test("MemoryWikiStore reinforcement, conflict superseding, Wiki compilation, Oka
     assert(res.hits.some(h => h.kind === "wiki_atom" && h.atomKind === "runbook" && h.text.includes("JDK 8")));
 
     // 6. UserPromptSubmit hook injects typed Wiki atom + matched entity header.
-    const hookOut = await runHookCommand("prompt", f.data, { prompt: "Next.js 测试环境端口隔离怎么配" });
+    const hookOut = await runHookCommand("prompt", f.data, { cwd: f.root, prompt: "Next.js 测试环境端口隔离怎么配" });
     assert.equal(hookOut.hookSpecificOutput?.hookEventName, "UserPromptSubmit");
     assert.match(hookOut.hookSpecificOutput?.additionalContext ?? "", /踩坑·dataops-agent-pi/);
     assert.match(hookOut.hookSpecificOutput?.additionalContext ?? "", /3302/);

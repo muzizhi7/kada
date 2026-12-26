@@ -37,7 +37,7 @@ export const repoTimelineItemSchema = z.strictObject({
 
 export const repoAnatomySchema = z.strictObject({
   project: z.string().min(1).max(120),
-  path: z.string().min(1).max(360),
+  path: z.string().min(1).max(4096),
   stack: z.array(z.string().max(40)).max(10),
   runtime: z.array(z.string().max(64)).max(10),
   description: z.string().max(220).optional(),
@@ -58,6 +58,7 @@ export type RepoAnatomy = z.infer<typeof repoAnatomySchema>;
 
 const storeSchema = z.strictObject({
   version: z.literal(1),
+  scopedByPath: z.literal(true).optional(),
   updatedAt: z.number(),
   repos: z.array(repoAnatomySchema).max(32),
 });
@@ -367,12 +368,10 @@ export async function inspectRepoAnatomy(
     extractExperimentNotes(dirPath),
   ]);
 
-  const projKey = proj.name.toLowerCase();
   const pathKey = normalizePathKey(dirPath);
   const matchedSessions = sessions
     .filter(s =>
-      s.projectLabel.toLowerCase() === projKey
-      || (s.project && normalizePathKey(s.project) === pathKey),
+      s.project && normalizePathKey(s.project) === pathKey,
     )
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
@@ -394,7 +393,7 @@ export async function inspectRepoAnatomy(
 
   return repoAnatomySchema.parse({
     project: proj.name.slice(0, 120),
-    path: dirPath.slice(0, 360),
+    path: dirPath,
     stack: proj.stack.slice(0, 10),
     runtime: [...runtime].slice(0, 10),
     ...(proj.description ? { description: proj.description.slice(0, 220) } : {}),
@@ -423,7 +422,7 @@ export class RepoAnatomyStore {
     try {
       const raw = await readJson<unknown>(this.file);
       const parsed = storeSchema.safeParse(raw);
-      if (parsed.success) return parsed.data;
+      if (parsed.success && parsed.data.scopedByPath) return parsed.data;
     } catch { /* fresh */ }
     return { version: 1, updatedAt: 0, repos: [] };
   }
@@ -438,7 +437,7 @@ export class RepoAnatomyStore {
       const item = await inspectRepoAnatomy(proj, sessions, now).catch(() => undefined);
       if (item) repos.push(item);
     }
-    const next: RepoAnatomyStoreData = { version: 1, updatedAt: now, repos };
+    const next: RepoAnatomyStoreData = { version: 1, scopedByPath: true, updatedAt: now, repos };
     await atomicJson(this.file, next);
     return next;
   }

@@ -7,16 +7,16 @@ import {
 import { useKada, useResource, type Dialog } from "./useKada";
 
 const titles = {
-  model: "模型设置", sync: "同步规则文件", dream: "记忆清理", automation: "新建定时任务",
+  tools: "确认工具配置", model: "模型设置", sync: "同步规则文件", dream: "记忆清理", automation: "新建定时任务",
   quiet: "安静时段", cancel: "取消任务", copy: "手动复制", refill: "追加预算", makeup: "补跑一次", mcp: "MCP 配置",
   onboarding: "复制内容预览", abtest: "效果对比",
 };
 
-function Footer({ children, disabled, danger = false, onBack }: { children: ReactNode; disabled?: boolean; danger?: boolean; onBack?: () => void }) {
+function Footer({ children, disabled, danger = false, cancel = false, onBack }: { children: ReactNode; disabled?: boolean; danger?: boolean; cancel?: boolean; onBack?: () => void }) {
   const { showDialog, busy } = useKada();
   return <footer className="actions">
     {onBack ? <button type="button" className="secondary" disabled={!!busy} onClick={onBack}><ArrowLeft />返回修改</button>
-      : danger && <button type="button" className="secondary" disabled={!!busy} onClick={() => showDialog(null)}>取消</button>}
+      : (danger || cancel) && <button type="button" className="secondary" disabled={!!busy} onClick={() => showDialog(null)}>取消</button>}
     <button className={danger ? "destructive" : "primary"} type="submit" disabled={!!busy || disabled}>
       {busy ? <LoaderCircle className="spin" /> : <Check />}{children}
     </button>
@@ -221,7 +221,7 @@ function ModelSettings() {
       </div>
       <div className="input-wrap">
         <input name="apiKey" value={apiKey} onChange={e => setApiKey(e.target.value)}
-          placeholder={currentProvider?.hasKey ? "留空沿用已保存密钥，或输入新密钥" : (isLocalCustom ? "本机服务可留空" : "输入 API Key")}
+          placeholder={currentProvider?.hasKey ? "仅相同接口可沿用已保存的密钥" : (isLocalCustom ? "本机服务可留空" : "输入 API Key")}
           type={showKey ? "text" : "password"} autoComplete="off" spellCheck={false} maxLength={4096} />
         <button type="button" className="icon input-end" aria-label={showKey ? "隐藏密钥" : "显示密钥"} onClick={() => setShowKey(s => !s)}>
           {showKey ? <EyeOff /> : <Eye />}
@@ -696,8 +696,55 @@ function AbTestLab() {
   </form>;
 }
 
+function ReviewTools({ items, connect, channel }: Extract<Dialog, { kind: "tools" }>) {
+  const { run, reload, showDialog, setNotice } = useKada();
+  const operation = connect ? "接入" : "断开";
+  const labels = { hooks: "Hook", mcp: "MCP", rules: "规则" };
+  return <form onSubmit={event => {
+    event.preventDefault();
+    void run("tool-all", async () => {
+      try {
+        // Apply only the tools that were shown when this dialog opened.
+        for (const { target } of items) {
+          if (channel) {
+            await request("environment/" + channel + "-install", {
+              target, action: connect ? "install" : "uninstall",
+              ...(channel === "mcp" ? { write: false } : {}),
+            });
+          } else {
+            await request("environment/tools", { target, connect });
+          }
+        }
+      } catch (error) {
+        reload();
+        throw error;
+      }
+      showDialog(null);
+      const review = connect && channel !== "mcp" && items.some(t => t.target === "codex")
+        ? "在 Codex 输入 /hooks，逐项检查并信任 Kada 命令，再开新对话。" : "请重启对应工具并检查新对话。";
+      setNotice(items.map(item => item.name).join("、") + (connect ? " 配置已写入。" : " 已断开。") + review);
+    });
+  }}>
+    <p>{operation}前请检查涉及的文件。现有文件修改前会备份到 ~/.kada/backups/tools/，备份可能包含密钥。</p>
+    {connect && channel !== "hooks" && <p>全局 MCP 为只读，可读取所有工作区的工作记忆（*）。仅需单个项目时，请取消并使用项目级 MCP 授权。</p>}
+    {connect && <p>工具收到的内容可能随请求发送给该工具的模型。可在这里断开连接，已发送的内容无法撤回。</p>}
+    {!connect && <p>只移除 Kada 托管的配置，保留本地历史和单独的项目授权。</p>}
+    {items.map(item => <section key={item.target} style={{overflowWrap: "anywhere"}}>
+      <strong>{item.name}</strong>
+      {(Object.keys(labels) as (keyof typeof labels)[]).map(key => {
+        const state = item.channels[key];
+        if (!state || (channel && channel !== key)) return null;
+        return <p key={key}>{labels[key]} · {state.enabled ? "已启用" : "未启用"}<br /><code>{state.file}</code></p>;
+      })}
+      {item.warnings?.map(w => <p role="alert" key={w}>{w}</p>)}
+    </section>)}
+    <Footer danger={!connect} cancel>确认{operation}</Footer>
+  </form>;
+}
+
 function Contents({ dialog }: { dialog: Dialog }) {
   switch (dialog.kind) {
+    case "tools": return <ReviewTools {...dialog} />;
     case "model": return <ModelSettings />;
     case "sync": return <RuleSync initialUndo={dialog.undo} initialTarget={dialog.target} initialGlobal={dialog.global} projectWorkspace={dialog.projectWorkspace} />;
     case "onboarding": return <OnboardingPack />;

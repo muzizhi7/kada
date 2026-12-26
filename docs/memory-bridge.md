@@ -1,6 +1,6 @@
 # 用 Kada 在本机的 Agent 之间共享记忆
 
-适用于未发布的 0.8.1 源码。Kada 从[已支持的本地文本和登记的导出](local-discovery.md)提取线索，按来源和范围保存在你的数据目录。切换工具后，接入的 Agent 可以读取相关偏好，接续你主动分享的任务。实时读取需要客户端支持本地 MCP stdio 并实际调用工具。其他助手可通过[记忆目录登记、摘要导入和导出](agent-memory-sources.md)交换信息。Kada 不更改其他工具的设置，也不读取云端账号、聊天库或私有数据库。
+下文主要说明项目级授权。控制台全局接入默认只读，可访问所有工作区的工作记忆。会话读取和模型处理请分别在「连接」授权，详见[隐私说明](PRIVACY.md)。Kada 从[已支持的本地文本和登记的导出](local-discovery.md)提取线索，按来源和范围保存在你的数据目录。切换工具后，接入的 Agent 可以读取相关偏好，接续你主动分享的任务。实时读取需要客户端支持本地 MCP stdio 并实际调用工具。其他助手可通过[记忆目录登记、摘要导入和导出](agent-memory-sources.md)交换信息。下方 CLI 命令输出供手动配置的内容。通过控制台接入时会写入勾选工具的本地配置，原文件会先备份。
 
 ## 第一次接入
 
@@ -27,7 +27,7 @@ node dist/cli.js memory revoke reviewer
 - 默认提供 `memory_profile`（全局画像）、`memory_context`（当前项目与偏好）、`memory_search`（必填 query 的关键词检索）。可传 domain，默认 work，general 只查通用信息。life 需连接另开 `--life`。默认最多返回 6 条，limit 可设 1 到 12。partial 提示截断或来源限制。
 - `--write` 增加 `memory_remember` 和 `memory_correct`，只能提议。前者需要 text，默认 project 和 work，支持显式 scope 为 global。后者需要工具返回的 id 和替换内容 text。每条最长 640 个 UTF-16 代码单元。外部客户端不能批准、忘记、开启归档或改权限。
 - `--handoff` 增加 `memory_handoff`，默认读该项目最近 5 条，可按 id 查一条。配合写入权限，可用 `memory_remember` 传入 `handoff: true`、work 和 project 提议交接。
-- 默认状态目录是当前目录的 `.harness`。自定义时始终在同一目录使用相同的 `--config` 或 HARNESS_DATA_DIR。连接按绝对路径启动，无需另开记忆后台。路径迁移后重新生成配置。配置文件设置 `"discovery": false` 会让该配置下的连接下次调用失败，已有数据保留。若要永久断开请撤销连接。
+- npm 包通常使用 `~/.kada`，源码及已有项目配置可能使用 `.harness`。自定义时始终在同一目录使用相同的 `--config` 或 HARNESS_DATA_DIR。连接按绝对路径启动，无需另开记忆后台。路径迁移后重新生成配置。配置文件设置 `"discovery": false` 会让该配置下的连接下次调用失败，已有数据保留。若要永久断开请撤销连接。
 
 ## 纠正与忘记
 

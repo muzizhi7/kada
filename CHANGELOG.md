@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.2-rc.1 (unreleased)
+
+- Request separate permissions for reading local sessions and sending excerpts to a selected model. Existing file-only grants keep both off. Apply changes to the running watcher and cached context.
+- Scope project handoffs by repository root, including offline hooks. Ambiguous old entries may need a fresh scan.
+- Preview tool configuration, preserve unrelated hooks and back up existing settings. Use `kada disconnect` to inspect managed connections and `kada stop` for shutdown instructions.
+- Resolve the running daemon port for prompt and stop hooks. Install globally for persistent connections. Reconnect after moving an installation.
+- Include UI licenses, privacy and usage documentation. See [upgrade and rollback](docs/USAGE.md) and [issue reporting](https://github.com/muzizhi7/kada/issues). Avoid posting keys or raw sessions.
+
+## 0.8.1 (npm)
+
+- Published the [scoped CLI package](https://www.npmjs.com/package/@kada-ai/kada/v/0.8.1) with the local web console, memory tools and Pi-based tasks. See the candidate notes above for changes to session consent and configuration handling.
+
 ## Main branch — 2026-11-03
 
 - Read bounded local user guidance and prior agent memory into source-linked work context for new tasks, with explicit corrections and stale-source handling.

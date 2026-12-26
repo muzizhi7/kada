@@ -1,8 +1,10 @@
+import { projectKey, recordKey } from "./project-key.js";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { HotCapsuleStore, type HotCapsule } from "./hot-context.js";
 import { extractEntities, type MemoryWikiStore } from "./memory-wiki.js";
+import { requireLocalSessions } from "./memory-consent.js";
 import { redact } from "./redact.js";
 import { harvestLocalSessions, type HarvestedSession } from "./session-harvester.js";
 import { atomicJson, readJson } from "./util.js";
@@ -49,7 +51,7 @@ const eventSchema = z.strictObject({
   at: z.number(),
   sourceAgent: z.string().min(1).max(40),
   project: z.string().min(1).max(120),
-  projectPath: z.string().max(320).optional(),
+  projectPath: z.string().max(4096).optional(),
   kind: z.enum(["correction", "pitfall", "decision", "error_fix", "finding"]),
   title: z.string().min(2).max(80),
   text: z.string().min(8).max(420),
@@ -99,7 +101,7 @@ const ONE_OFF_CHATTER_RE = /(?:不够炫|差点味道|不太好看|看着别扭|
 
 function hashTurn(project: string, text: string): string {
   const norm = text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "").slice(0, 120);
-  return createHash("sha256").update(`${project.toLowerCase()}|${norm}`).digest("hex").slice(0, 16);
+  return createHash("sha256").update(`${project}|${norm}`).digest("hex").slice(0, 16);
 }
 
 function classifyTurn(text: string): { kind: LiveMemoryEvent["kind"]; title: string } {
@@ -122,6 +124,10 @@ export class LiveMemoryBus {
   readonly file: string;
   readonly capsules: HotCapsuleStore;
   private timer?: ReturnType<typeof setInterval>;
+  private initial?: ReturnType<typeof setTimeout>;
+  private scanRevision = 0;
+  get revision() { return this.scanRevision; }
+  get watching() { return this.timer !== undefined; }
   private inFlight?: Promise<{ captured: number; capsules: HotCapsule[]; data: LiveFeedData }>;
 
   constructor(
@@ -153,6 +159,7 @@ export class LiveMemoryBus {
   }
 
   async recordReceipt(receipt: Omit<HookReceipt, "id" | "at"> & { at?: number }): Promise<HookReceipt> {
+    await requireLocalSessions(this.dataDir);
     const now = receipt.at ?? Date.now();
     const entry = receiptSchema.parse({
       id: createHash("sha256").update(`${now}|${receipt.targetAgent}|${receipt.query ?? ""}`).digest("hex").slice(0, 12),
@@ -180,6 +187,7 @@ export class LiveMemoryBus {
     home: string,
     options: { now?: number; autoSaveToWiki?: boolean; lookbackMs?: number } = {},
   ): Promise<{ captured: number; capsules: HotCapsule[]; data: LiveFeedData }> {
+    await requireLocalSessions(this.dataDir);
     if (this.inFlight) return this.inFlight;
     const task = this.runScanOnce(home, options);
     this.inFlight = task;
@@ -201,13 +209,14 @@ export class LiveMemoryBus {
     const seen = new Set<string>([...current.seenHashes, ...current.events.map(e => e.id)]);
     const harvested = await harvestLocalSessions(home, { maxSessions: 32, now });
 
+    await requireLocalSessions(this.dataDir);
     // 1. Refresh real-time Cross-Agent Hot Capsules (git dirty files + active session handoff)
     const capsuleData = await this.capsules.refreshFromSessions(harvested.sessions, { now, maxCapsules: 6 });
 
     const newEvents: LiveMemoryEvent[] = [];
     const perProjectCount = new Map<string, number>();
     const pushEvent = (ev: LiveMemoryEvent): boolean => {
-      const pk = ev.project.toLowerCase();
+      const pk = recordKey(ev);
       const cnt = perProjectCount.get(pk) ?? 0;
       if (cnt >= 5 || newEvents.length >= 24) return false;
       perProjectCount.set(pk, cnt + 1);
@@ -219,13 +228,14 @@ export class LiveMemoryBus {
     for (const session of harvested.sessions) {
       if (now - session.updatedAt > lookbackMs) continue;
       if (/^[a-f0-9]{8,}$/i.test(session.projectLabel) || /^[a-z0-9]{12,}$/i.test(session.projectLabel)) continue;
+      const scope = projectKey(session.projectLabel, session.project);
       const sourceAgent = PROVIDER_LABELS[session.provider] ?? session.provider;
 
       // 2a. Harvest concrete Error -> Fix trajectories (mark seen only when accepted)
       for (const ef of session.errorFixes ?? []) {
         const text = redact(`报错：${ef.symptom} → 修法：${ef.fix}`).replace(/\s+/g, " ").trim().slice(0, 400);
         if (text.length < 24 || text.includes("[凭据内容已省略]")) continue;
-        const h = hashTurn(session.projectLabel, `ef|${ef.symptom}`);
+        const h = hashTurn(scope, `ef|${ef.symptom}`);
         if (seen.has(h)) continue;
         const shortSymptom = ef.symptom.length > 30 ? ef.symptom.slice(0, 29) + "…" : ef.symptom;
         pushEvent({
@@ -247,7 +257,7 @@ export class LiveMemoryBus {
       for (const finding of session.findings ?? []) {
         const text = redact(finding).replace(/\s+/g, " ").trim().slice(0, 360);
         if (text.length < 20 || text.includes("[凭据内容已省略]") || ONE_OFF_CHATTER_RE.test(text)) continue;
-        const h = hashTurn(session.projectLabel, `find|${text}`);
+        const h = hashTurn(scope, `find|${text}`);
         if (seen.has(h)) continue;
         const firstClause = text.split(/[。！？!?\n；;]/)[0]?.trim() || text;
         const title = `结论：${firstClause.length > 26 ? firstClause.slice(0, 25) + "…" : firstClause}`;
@@ -273,7 +283,7 @@ export class LiveMemoryBus {
         if (NOISE_TURN_RE.test(text) || ONE_OFF_CHATTER_RE.test(text)) continue;
         if (!CORRECTION_RE.test(text) || !TECHNICAL_ANCHOR_RE.test(text)) continue;
 
-        const h = hashTurn(session.projectLabel, text);
+        const h = hashTurn(scope, text);
         if (seen.has(h)) continue;
 
         const { kind, title } = classifyTurn(text);
@@ -295,6 +305,7 @@ export class LiveMemoryBus {
       if (newEvents.length >= 24) break;
     }
 
+    await requireLocalSessions(this.dataDir);
     if (newEvents.length && autoSave) {
       await this.wiki.upsertAtoms(
         newEvents.map(ev => ({
@@ -336,6 +347,7 @@ export class LiveMemoryBus {
       seenHashes: retainedHashes,
     };
     await this.save(next);
+    this.scanRevision++;
     return { captured: newEvents.length, capsules: capsuleData.capsules, data: next };
   }
 
@@ -343,7 +355,6 @@ export class LiveMemoryBus {
     const current = await this.read();
     const target = current.events.find(e => e.id === id);
     if (target) target.status = "dismissed";
-    current.updatedAt = Date.now();
     await this.save(current);
     return current;
   }
@@ -352,16 +363,18 @@ export class LiveMemoryBus {
     this.stop();
     const tick = async () => {
       const home = await getHome().catch(() => undefined);
-      if (!home) return;
+      if (!home || !this.watching) return;
       await this.scanOnce(home).catch(() => {});
     };
-    const initial = setTimeout(() => { void tick(); }, 3000);
-    initial.unref?.();
+    this.initial = setTimeout(() => { void tick(); }, 3000);
+    this.initial.unref?.();
     this.timer = setInterval(() => { void tick(); }, intervalMs);
     this.timer.unref?.();
   }
 
   stop(): void {
+    clearTimeout(this.initial);
+    this.initial = undefined;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = undefined;

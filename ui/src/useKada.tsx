@@ -6,6 +6,7 @@ import {
 
 export type Tab = "me" | "playbooks" | "projects" | "updates" | "connect";
 export type Dialog =
+  | { kind: "tools"; items: UnifiedToolsStatus["items"]; connect: boolean; channel?: "hooks" | "mcp" }
   | { kind: "model" | "dream" | "automation" | "quiet" | "mcp" | "onboarding" | "abtest" }
   | { kind: "sync"; undo: boolean; target?: string; global?: boolean; projectWorkspace?: string }
   | { kind: "copy"; text: string }
@@ -87,7 +88,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   const mcpMounts = useResource(memoryOn ? "mcp-mounts" : "", revision, () => request<{ items: McpMountStatus[] }>("environment/mcp-status"), 30000);
   const hookMounts = useResource(memoryOn ? "hook-mounts" : "", revision, () => request<{ items: HookMountStatus[] }>("environment/hooks-status"), 30000);
   const tools = useResource(memoryOn ? "tools" : "", revision, () => request<UnifiedToolsStatus>("environment/tools"), 30000);
-  const liveFeed = useResource(memoryOn ? "live-feed" : "", revision, () => request<LiveFeedStatus>("environment/live-feed"), 15000);
+  const liveFeed = useResource(memoryOn && portrait.selection.sessions ? "live-feed" : "", revision, () => request<LiveFeedStatus>("environment/live-feed"), 15000);
   const dossiers = useResource(memoryOn ? "dossiers" : "", revision, () => request<DossiersStatus>("environment/dossiers"), 30000);
   const effectiveSyncWorkspace = syncProject || workspace;
   const syncStatus = useResource(
@@ -235,7 +236,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
       setNotice("已移除该条内容");
     });
   }
-  function addWikiAtom(input: { project: string; kind: AtomKind; title: string; content: string }) {
+  function addWikiAtom(input: { project: string; projectPath?: string; kind: AtomKind; title: string; content: string }) {
     return run("wiki-add", async () => {
       await request("environment/wiki", { action: "add_atom", ...input });
       setNotice("已沉淀到项目 Wiki 并刷新关联图谱");
@@ -281,36 +282,20 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
       setNotice("已移除该进展记录");
     });
   }
+  function reviewTool(target: McpMountStatus["target"], connect: boolean, channel?: "hooks" | "mcp") {
+    const item = tools?.value?.items.find(t => t.target === target);
+    if (!item) return setError("工具配置尚未加载，请刷新后重试。");
+    showDialog({ kind: "tools", items: [item], connect, channel });
+  }
   function toggleMcpMount(target: McpMountStatus["target"], mounted: boolean) {
-    return run("mcp-mount-" + target, async () => {
-      const res = await request<McpMountStatus>("environment/mcp-install", {
-        target,
-        action: mounted ? "uninstall" : "install",
-        write: true,
-      });
-      setNotice(res.mounted ? `已为 ${res.name} 启用 Kada MCP` : `已从 ${res.name} 移除 Kada MCP`);
-    });
+    reviewTool(target, !mounted, "mcp");
   }
   function toggleHookMount(target: HookMountStatus["target"], installed: boolean) {
-    return run("hook-mount-" + target, async () => {
-      const res = await request<HookMountStatus>("environment/hooks-install", {
-        target,
-        action: installed ? "uninstall" : "install",
-      });
-      setNotice(res.installed ? `已为 ${res.name} 启用自动注入` : `已停用 ${res.name} 自动注入`);
-    });
-  }
-  function toggleTool(target: McpMountStatus["target"], nextConnect: boolean, name?: string) {
-    return run("tool-" + target, async () => {
-      await request<UnifiedToolsStatus>("environment/tools", { target, connect: nextConnect });
-      setNotice(nextConnect ? `已一键接入 ${name || target}（开新对话自动生效）` : `已断开 ${name || target} 并清理托管配置`);
-    });
+    reviewTool(target, !installed, "hooks");
   }
   function connectAllDetectedTools() {
-    return run("tool-all", async () => {
-      const res = await request<UnifiedToolsStatus & { changed?: number }>("environment/tools", { action: "connect_all_detected" });
-      setNotice(res.changed ? `已一键接入本机 ${res.changed} 个工具` : "本机已检测到的工具均已接入");
-    });
+    const items = tools?.value?.items.filter(t => t.detected && !t.connected);
+    if (items?.length) showDialog({ kind: "tools", items, connect: true });
   }
   function scanLiveFeed() {
     return run("live-scan", async () => {
@@ -335,9 +320,9 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
       }
     }, false);
   }
-  function copyProjectDossier(project: string) {
+  function copyProjectDossier(project: string, projectPath?: string) {
     return run("copy-dossier-" + project, async () => {
-      const res = await request<{ markdown: string; bytes: number }>("environment/dossier-copy", { project });
+      const res = await request<{ markdown: string; bytes: number }>("environment/dossier-copy", { project, projectPath });
       const kb = (res.bytes / 1024).toFixed(1);
       try {
         await navigator.clipboard.writeText(res.markdown);
@@ -485,7 +470,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     wiki: wiki?.value, addWikiAtom, removeWikiAtom,
     mcpMounts: mcpMounts?.value?.items ?? [], toggleMcpMount,
     hookMounts: hookMounts?.value?.items ?? [], toggleHookMount,
-    tools: tools?.value, toggleTool, connectAllDetectedTools,
+    tools: tools?.value, toggleTool: reviewTool, connectAllDetectedTools,
     liveFeed: liveFeed?.value, scanLiveFeed, dismissLiveEvent, copyHotCapsule,
     dossiers: dossiers?.value, copyProjectDossier,
     addMemoryImport, removeMemoryImport,

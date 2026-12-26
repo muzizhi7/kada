@@ -658,10 +658,10 @@
       <a href="#home" aria-current="location">首页</a>
       <a href="#story">记忆流转</a>
       <a href="#companion">3D 伴侣</a>
-      <a href="#lab">实测拦截</a>
+      <a href="#lab">检索示例</a>
       <a href="#download">下载</a>
     </div>
-    <a href="#download" class="pill get">获取桌面版<svg class="ico arrow" aria-hidden="true"><use href="#right"/></svg></a>
+    <a href="#download" class="pill get">安装指南<svg class="ico arrow" aria-hidden="true"><use href="#right"/></svg></a>
     <button class="menu" aria-label="展开导航" aria-controls="links" aria-expanded="false"></button>
   </nav>
 
@@ -675,12 +675,12 @@
             <span class="pet-tip">点我戳一下</span>
           </div>
           <h1 class="headline" aria-label="先认识你，再干活"><span class="word">先认识你<span class="comma">，</span></span><span class="word">再干活</span></h1>
-          <p class="lead">在 Qoder 纠一次偏，Codex 与 Claude Code 下一轮直接懂。</p>
+          <p class="lead">允许本机读取后，在同一个项目里从 Codex 接到 Claude Code。</p>
           <p class="sources">Codex<i class="dot-sep">·</i>Claude Code<i class="dot-sep">·</i>Antigravity<i class="dot-sep">·</i>Pi<i class="dot-sep">·</i>Qoder<i class="dot-sep">·</i>Qwen Code</p>
           <div class="actions">
             <a class="pill primary" href="#download">立即体验<svg class="ico arrow" aria-hidden="true"><use href="#down"/></svg></a>
-            <button class="pill ghost copy" data-copy="npm run harness -- ui" aria-label="复制 npm run harness -- ui">
-              <svg class="ico terminal" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 7 7-7 7m9 0h9"/></svg><code>npm run harness -- ui</code>
+            <button class="pill ghost copy" data-copy="npx @kada-ai/kada ui" aria-label="复制临时预览命令，需要 Node.js 24.7 或更高版本">
+              <svg class="ico terminal" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 7 7-7 7m9 0h9"/></svg><code>npx @kada-ai/kada ui</code>
               <svg class="ico copies" aria-hidden="true"><use href="#sheets"/></svg>
             </button>
             <a class="pill ghost secondary-jump" href="#lab">看跨工具拦截<svg class="ico arrow" aria-hidden="true"><use href="#right"/></svg></a>
@@ -695,7 +695,7 @@
         <section class="process" aria-labelledby="process-title">
           <h2 id="process-title">
             <span class="line"><span class="muted">从散落会话</span><i class="chip" aria-hidden="true"><svg viewBox="0 0 160 160"><use href="#cube"/></svg></i><span>到跨工具活记忆</span></span>
-            <span class="line principles">零 Embedding <b>·</b> 零云端上传 <b>·</b> 0 费用实时监听</span>
+            <span class="line principles">零 Embedding <b>·</b> 会话读取可选 <b>·</b> 本机交接无需密钥</span>
           </h2>
           <p class="note">后台监听 6 大本机 AI 工具会话，把踩坑、红线、无损项目文档与 180+ 本地 Skill 织成 Wiki + BM25 图谱。</p>
           <a class="pill" href="#read">看记忆如何流转<svg class="ico arrow" aria-hidden="true"><use href="#right"/></svg></a>
@@ -710,7 +710,7 @@
           <div class="chapters">
             <div id="read" class="chapter">
               <h3>A 工具踩坑，<strong>B 工具直接拦截。</strong></h3>
-              <p class="note">LiveMemoryBus 每 30 秒静默扫描 Codex、Claude Code、Antigravity、Pi、Qoder 与 QwenWork，0 模型费用把纠偏红线实时写入 Wiki。</p>
+              <p class="note">授权后约每 30 秒扫描 Codex、Claude Code、Antigravity、Pi、Qoder 与 QwenWork，0 模型费用把纠偏红线实时写入 Wiki。</p>
             </div>
             <div id="share" class="chapter">
               <h3>不用重讲，<strong>直注 Skill 与源码文档。</strong></h3>
@@ -774,7 +774,7 @@
           <div>
             <h2 id="lab-title">真机实测：<span>输入 → 实时注入</span></h2>
           </div>
-          <p>切换下方 3 个真实开发场景，看 Kada 如何在不调 Embedding、不上传云端的情况下，把跨工具踩坑、本地 Skill 路径与无损文档喂给新 Agent。</p>
+          <p>切换下方三个示例，查看本地检索结果。使用云模型或外部客户端时，相关内容可能发送给对应服务。</p>
         </div>
 
         <div class="lab-tabs" role="tablist" aria-label="真实拦截场景">
@@ -807,7 +807,7 @@
             </div>
             <div class="lab-blocks" id="lab-output"></div>
             <div class="lab-foot">
-              <span>零向量库 · 100% 本地 Markdown</span>
+              <span>本机索引 · Markdown</span>
               <span id="lab-score-meta">命中：2 个 Skill · 1 条跨工具红线 · 1 段无损文档</span>
             </div>
           </div>
@@ -820,16 +820,16 @@
         <div class="pitch">
           <h2 id="launch-title"><span>换个 Agent，</span><br>不用重新介绍。</h2>
           <ul class="proof">
-            <li><svg class="ico" aria-hidden="true"><use href="#tick"/></svg>6 工具后台实时监听 · 0 额外模型费用</li>
-            <li><svg class="ico" aria-hidden="true"><use href="#tick"/></svg>10 大工具单开关接入（Hooks + MCP + 规则）</li>
-            <li><svg class="ico" aria-hidden="true"><use href="#tick"/></svg>100% 纯本地明文文件 · Windows / macOS / CLI</li>
+            <li><svg class="ico" aria-hidden="true"><use href="#tick"/></svg>Node.js ≥ 24.7.0 · Git · 允许后本机采集</li>
+            <li><svg class="ico" aria-hidden="true"><use href="#tick"/></svg>预览配置再接入 · 通道因客户端而异</li>
+            <li><svg class="ico" aria-hidden="true"><use href="#tick"/></svg>云模型与外部工具可能接收相关内容</li>
           </ul>
           <div class="actions">
-            <button class="pill light" data-guide="windows" aria-haspopup="dialog">
-              <svg class="windows" viewBox="0 0 19 19" aria-hidden="true"><path d="M0 0h8.6v8.6H0zm10.4 0H19v8.6h-8.6zM0 10.4h8.6V19H0zm10.4 0H19V19h-8.6z"/></svg>获取 Windows 桌面版
+            <button class="pill light" data-guide="install" aria-haspopup="dialog">
+              安装并接入工具
             </button>
-            <button class="pill ghost copy" data-copy="npm run harness -- ui" title="在 Kada 仓库目录运行">
-              <svg class="ico terminal" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 7 7-7 7m9 0h9"/></svg><code>npm run harness -- ui</code>
+            <button class="pill ghost copy" data-copy="npx @kada-ai/kada ui" title="临时预览，需要 Node.js 24.7 或更高版本">
+              <svg class="ico terminal" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 7 7-7 7m9 0h9"/></svg><code>npx @kada-ai/kada ui</code>
               <svg class="ico copies" aria-hidden="true"><use href="#sheets"/></svg>
             </button>
             <button class="github" data-guide="github" aria-haspopup="dialog">GitHub<svg class="ico" aria-hidden="true"><use href="#right"/></svg></button>
@@ -861,7 +861,7 @@
     <code class="code"></code>
     <div class="guide-actions">
       <button class="pill copy" data-copy=""><span class="guide-action"></span><svg class="ico copies" aria-hidden="true"><use href="#sheets"/></svg></button>
-      <a class="guide-link" id="guide-link" href="https://github.com/Kada-AI-Labs" target="_blank" rel="noopener noreferrer"><span id="guide-link-label">打开 GitHub</span><svg class="ico" aria-hidden="true"><use href="#right"/></svg></a>
+      <a class="guide-link" id="guide-link" href="https://github.com/muzizhi7/kada" target="_blank" rel="noopener noreferrer"><span id="guide-link-label">打开 GitHub</span><svg class="ico" aria-hidden="true"><use href="#right"/></svg></a>
     </div>
     <p class="guide-note"></p>
   </dialog>
@@ -1487,23 +1487,23 @@
     // Guide dialog & copy feedback
     const guide=$('#guide'), notice=$('.notice');
     const guides={
-      windows:[
-        '获取 Windows 桌面版',
-        '一步构建并启动无边框 WebView2 桌面端 + 3D Kada 托盘伴侣（需要 Node.js 24+）：',
-        'git clone https://github.com/Kada-AI-Labs/kadabot.git\ncd kadabot && npm install && npm run build\npowershell -ExecutionPolicy Bypass -File desktop/windows/build.ps1',
-        '复制完整命令',
-        '100% 本地明文运行，所有记忆与索引均保存在本机，不上传云端。也可直接访问 GitHub Releases 查看预编译包。',
-        'https://github.com/Kada-AI-Labs/kadabot/releases',
-        '查看 Releases'
+      install:[
+        '安装 Kada',
+        '准备 Node.js ≥ 24.7.0 和 Git。在终端运行以下命令，打开本机控制台。',
+        'npm install -g @kada-ai/kada\nkada ui',
+        '复制安装命令',
+        '如已用 npx 预览，先运行 npx @kada-ai/kada stop --yes。允许本机会话后，在「连接」检查并接入工具。使用云模型或外部工具可能发送上下文。',
+        'https://github.com/muzizhi7/kada/blob/main/docs/PRIVACY.md',
+        '隐私与撤销'
       ],
       github:[
-        'Kada AI Labs · GitHub',
-        '欢迎访问 Kada AI Labs 组织主页与开源仓库，查看最新 3D 伴侣、记忆中枢源码与更新日志：',
-        'git clone https://github.com/Kada-AI-Labs/kadabot.git',
-        '复制克隆命令',
-        '组织主页：github.com/Kada-AI-Labs · 本地记忆内核与 Hooks / MCP 全部开源可审计。',
-        'https://github.com/Kada-AI-Labs',
-        '打开组织主页'
+        'Kada · GitHub',
+        '从源码构建本机控制台，需要 Node.js ≥ 24.7.0 和 Git。',
+        'git clone https://github.com/muzizhi7/kada.git\ncd kada && npm ci && npm run build && npm run harness -- ui',
+        '复制构建命令',
+        '源码和 npm 已发布版本可能不同。请先核对更新日志。',
+        'https://github.com/muzizhi7/kada',
+        '打开仓库'
       ]
     };
     let trigger=null, notification=0;
@@ -1516,7 +1516,7 @@
       $('.guide-action').textContent=action;
       $('.guide-note').textContent=note;
       const link=$('#guide-link');
-      link.href=href || 'https://github.com/Kada-AI-Labs';
+      link.href=href || 'https://github.com/muzizhi7/kada';
       $('#guide-link-label').textContent=linkLabel || '打开 GitHub';
       const copy=guide.querySelector('.copy');
       copy.dataset.copy=command;

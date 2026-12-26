@@ -54,7 +54,7 @@ function App() {
         return;
       }
       setError(e instanceof ApiError && e.status === 401
-        ? "请通过桌面伙伴窗口重新打开，或在终端运行 npm run harness -- ui。"
+        ? "请通过桌面伙伴窗口重新打开，或在终端运行 kada ui。"
         : errorText(e));
     } finally { setConnecting(false); }
   }

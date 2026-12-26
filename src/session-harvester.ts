@@ -1,5 +1,7 @@
+import { memoryProject } from "./memory-sources.js";
+import { normalizePathKey } from "./project-key.js";
 import { open, readdir, readFile, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, isAbsolute } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { digest } from "./memory-policy.js";
 import { redact } from "./redact.js";
@@ -341,8 +343,22 @@ async function collectRecentFiles(
   return found.slice(0, maxFiles);
 }
 
+// A terminal session can change workspaces. Never assign its combined turns to the last cwd.
+async function spansProjects(paths: Set<string>): Promise<boolean> {
+  if (paths.size < 2) return false;
+  const roots = new Set<string>();
+  for (const path of paths) {
+    const root = isAbsolute(path) ? await memoryProject(path) : undefined;
+    if (!root) return true;
+    roots.add(normalizePathKey(root));
+    if (roots.size > 1) return true;
+  }
+  return false;
+}
+
 async function parseCodexSession(file: { path: string; mtimeMs: number }, home?: string): Promise<HarvestedSession | undefined> {
   const { head, tail } = await readHeadAndTailLines(file.path);
+  const workspaces = new Set<string>();
   let cwd: string | undefined;
   let sessionId = basename(file.path, ".jsonl");
   for (const line of head) {
@@ -350,11 +366,17 @@ async function parseCodexSession(file: { path: string; mtimeMs: number }, home?:
     try {
       const obj = JSON.parse(line) as Record<string, any>;
       if (obj.type === "session_meta" && obj.payload) {
-        if (typeof obj.payload.cwd === "string") cwd = obj.payload.cwd;
+        if (typeof obj.payload.cwd === "string") {
+          cwd = obj.payload.cwd;
+          workspaces.add(obj.payload.cwd);
+        }
         if (typeof obj.payload.session_id === "string") sessionId = obj.payload.session_id;
         break;
       }
-      if (obj.type === "turn_context" && typeof obj.payload?.cwd === "string") cwd = obj.payload.cwd;
+      if (obj.type === "turn_context" && typeof obj.payload?.cwd === "string") {
+        cwd = obj.payload.cwd;
+        workspaces.add(obj.payload.cwd);
+      }
     } catch { /* skip */ }
   }
   const turns: string[] = [];
@@ -368,7 +390,10 @@ async function parseCodexSession(file: { path: string; mtimeMs: number }, home?:
     if (!line || line.length > MAX_LINE_CHARS) continue;
     try {
       const obj = JSON.parse(line) as Record<string, any>;
-      if (obj.type === "turn_context" && typeof obj.payload?.cwd === "string") cwd = obj.payload.cwd;
+      if (obj.type === "turn_context" && typeof obj.payload?.cwd === "string") {
+        cwd = obj.payload.cwd;
+        workspaces.add(obj.payload.cwd);
+      }
       if (
         obj.type === "response_item"
         && (obj.payload?.type === "function_call" || obj.payload?.type === "custom_tool_call")
@@ -421,7 +446,7 @@ async function parseCodexSession(file: { path: string; mtimeMs: number }, home?:
       }
     } catch { /* skip */ }
   }
-  if (!turns.length) return undefined;
+  if (!turns.length || await spansProjects(workspaces)) return undefined;
   if (cwd && isNoisePath(cwd, home)) return undefined;
   const dedupedFixes = dedupeErrorFixes(errorFixes);
   const dedupedFindings = dedupeStrings(findings, 3);
@@ -446,13 +471,17 @@ async function parseClaudeLikeSession(
   home?: string,
 ): Promise<HarvestedSession | undefined> {
   const { head, tail } = await readHeadAndTailLines(file.path);
+  const workspaces = new Set<string>();
   let cwd: string | undefined;
   let sessionId = basename(file.path, ".jsonl");
   for (const line of head) {
     if (!line || line.length > MAX_LINE_CHARS) continue;
     try {
       const obj = JSON.parse(line) as Record<string, any>;
-      if (typeof obj.cwd === "string") cwd = obj.cwd;
+      if (typeof obj.cwd === "string") {
+        cwd = obj.cwd;
+        workspaces.add(obj.cwd);
+      }
       if (typeof obj.sessionId === "string") sessionId = obj.sessionId;
       if (cwd) break;
     } catch { /* skip */ }
@@ -468,7 +497,10 @@ async function parseClaudeLikeSession(
     if (!line || line.length > MAX_LINE_CHARS) continue;
     try {
       const obj = JSON.parse(line) as Record<string, any>;
-      if (typeof obj.cwd === "string") cwd = obj.cwd;
+      if (typeof obj.cwd === "string") {
+        cwd = obj.cwd;
+        workspaces.add(obj.cwd);
+      }
       if (obj.type === "user" && obj.message?.role === "user") {
         // Capture tool_result error snippets & verified commands inside Claude/Qoder/QwenWork user tool return blocks
         if (Array.isArray(obj.message.content)) {
@@ -511,7 +543,7 @@ async function parseClaudeLikeSession(
       }
     } catch { /* skip */ }
   }
-  if (!turns.length) return undefined;
+  if (!turns.length || await spansProjects(workspaces)) return undefined;
   if (cwd && isNoisePath(cwd, home)) return undefined;
   const dedupedFixes = dedupeErrorFixes(errorFixes);
   const dedupedFindings = dedupeStrings(findings, 3);
@@ -608,11 +640,17 @@ async function parseAntigravitySession(file: { path: string; mtimeMs: number }):
   const findings: string[] = [];
   let pendingError: string | undefined;
   let lastOutcome: string | undefined;
+  const workspaces = new Set<string>();
   let projectHint: string | undefined;
   for (const line of tail) {
     if (!line || line.length > MAX_LINE_CHARS) continue;
     try {
       const obj = JSON.parse(line) as Record<string, any>;
+      // Planner text can mention arbitrary repositories. Only use explicit workspace metadata.
+      if (typeof obj.cwd === "string") {
+        projectHint = obj.cwd;
+        workspaces.add(obj.cwd);
+      }
       if (obj.type === "GENERIC" || obj.type === "ERROR_MESSAGE" || obj.type === "TOOL_RESULT" || obj.type === "RUN_COMMAND") {
         const rawOut = extractToolOutputText(obj.content ?? obj.output);
         const err = extractErrorSnippet(rawOut, { explicitError: obj.type === "ERROR_MESSAGE" || obj.status === "ERROR" });
@@ -623,12 +661,6 @@ async function parseAntigravitySession(file: { path: string; mtimeMs: number }):
         if (cleaned) turns.push(cleaned);
       } else if (obj.type === "PLANNER_RESPONSE") {
         const text = extractTextFromContent(obj.content);
-        if (!projectHint && typeof text === "string") {
-          const winMatch = /file:\/\/\/([A-Za-z]:\/[^\s)#"]+?)\/(?:src|ui|site|test|package\.json)/i.exec(text);
-          const posixMatch = !winMatch ? /file:\/\/(\/[^\s)#"]+?)\/(?:src|ui|site|test|package\.json)/i.exec(text) : null;
-          if (winMatch?.[1]) projectHint = process.platform === "win32" ? winMatch[1].replaceAll("/", "\\") : winMatch[1];
-          else if (posixMatch?.[1]) projectHint = posixMatch[1];
-        }
         if (pendingError) {
           const fix = extractFixSnippet(text);
           if (fix) {
@@ -642,7 +674,7 @@ async function parseAntigravitySession(file: { path: string; mtimeMs: number }):
       }
     } catch { /* skip */ }
   }
-  if (!turns.length) return undefined;
+  if (!turns.length || await spansProjects(workspaces)) return undefined;
   const dedupedFixes = dedupeErrorFixes(errorFixes);
   const dedupedFindings = dedupeStrings(findings, 3);
   return {
@@ -977,13 +1009,25 @@ export async function harvestLocalSessions(home: string, options: { maxSessions?
 
   allParsed.sort((a, b) => b.updatedAt - a.updatedAt);
 
+  // Resolve each distinct session directory once, including symlinks and nested Git worktrees.
+  // Keep foreign absolute paths for imported records; never resolve relative hints against Kada's cwd.
+  const roots = new Map<string, string>();
+  for (const raw of new Set([...registeredPaths, ...allParsed.map(s => s.project)])) {
+    if (!raw) continue;
+    if (isAbsolute(raw)) roots.set(raw, await memoryProject(raw) ?? raw);
+    else if (/^[a-z]:[\\/]/i.test(raw)) roots.set(raw, raw);
+  }
+  for (const session of allParsed) {
+    if (!session.project) continue;
+    session.project = roots.get(session.project);
+    session.projectLabel = labelFromPath(session.project);
+  }
+
   // Build real project portfolio combining registered repos + session frequency & recency.
   const projectMap = new Map<string, { path: string; name: string; sessions: number; lastActiveAt?: number }>();
   const registerPath = (rawPath: string, activeAt?: number) => {
     if (!rawPath || isNoisePath(rawPath, home)) return;
-    const trimmed = rawPath.replace(/[\\/]+$/, "") || rawPath;
-    const posix = trimmed.replaceAll("\\", "/");
-    const key = /^[a-z]:\//i.test(posix) ? posix.toLowerCase() : posix;
+    const key = normalizePathKey(rawPath);
     const existing = projectMap.get(key);
     if (existing) {
       if (activeAt) {
@@ -992,27 +1036,23 @@ export async function harvestLocalSessions(home: string, options: { maxSessions?
       }
     } else {
       projectMap.set(key, {
-        path: trimmed,
-        name: labelFromPath(trimmed),
+        path: rawPath,
+        name: labelFromPath(rawPath),
         sessions: activeAt ? 1 : 0,
         ...(activeAt ? { lastActiveAt: activeAt } : {}),
       });
     }
   };
-  for (const p of registeredPaths) registerPath(p);
+  for (const p of registeredPaths) if (roots.has(p)) registerPath(roots.get(p)!);
   for (const s of allParsed) if (s.project) registerPath(s.project, s.updatedAt);
 
   const projects: ProjectSummary[] = [];
   const sortedProjectEntries = [...projectMap.values()]
     .sort((a, b) => b.sessions - a.sessions || (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0))
     .slice(0, 32);
-  const seenNames = new Set<string>();
   for (const entry of sortedProjectEntries) {
     const meta = await inspectProjectDir(entry.path, home);
     if (!meta) continue;
-    const nameKey = entry.name.toLowerCase();
-    if (seenNames.has(nameKey)) continue;
-    seenNames.add(nameKey);
     projects.push({
       name: entry.name,
       path: entry.path,
@@ -1033,8 +1073,8 @@ export async function harvestLocalSessions(home: string, options: { maxSessions?
   for (const s of allParsed) providers[s.provider] = (providers[s.provider] ?? 0) + 1;
 
   const fp = digest(JSON.stringify([
-    sessions.map(s => [s.provider, s.sessionId, s.userTurns.slice(-4), s.lastOutcome?.slice(0, 120)]),
-    projects.map(p => [p.name, p.sessions]),
+    sessions.map(s => [s.provider, s.sessionId, s.project, s.userTurns.slice(-4), s.lastOutcome?.slice(0, 120)]),
+    projects.map(p => [p.path, p.sessions]),
   ]));
   return {
     sessions,

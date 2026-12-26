@@ -112,7 +112,7 @@ export function Topbar() {
     <div className="bar-spacer" />
     {memoryOn && <div className="topbar-actions" data-no-drag="">
       <button type="button" className={"topbar-status" + (connected > 0 ? " on" : "")}
-        title="查看或管理已自动接入的本地 AI 工具"
+        title="查看或管理已配置的本地 AI 工具"
         onClick={() => navigate("connect")}>
         <i className={"dot " + (connected > 0 ? "completed" : "idle")} />
         <span>{connected > 0 ? `已接入 ${connected} 个工具` : "接入本地工具"}</span>

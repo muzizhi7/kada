@@ -1,6 +1,6 @@
 {
   "name": "@kada-ai/kada",
-  "version": "0.8.1",
+  "version": "0.8.2-rc.1",
   "type": "module",
   "publishConfig": {
     "access": "public"
@@ -12,7 +12,12 @@
     "dist",
     "README.md",
     "README.en.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "CHANGELOG.md",
+    "docs/PRIVACY.md",
+    "docs/USAGE.md",
+    "assets/readme"
   ],
   "description": "Local memory and project handoffs across AI agents, with task execution powered by Pi.",
   "engines": {
@@ -38,7 +43,8 @@
     "discover": "tsx src/cli.ts discover",
     "check": "npm run typecheck && npm test && npm run build && npm run check:commit",
     "check:commit": "tsx scripts/check-commit.ts",
-    "test:live:discovery": "tsx scripts/live-discovery-smoke.ts"
+    "test:live:discovery": "tsx scripts/live-discovery-smoke.ts",
+    "test:package": "node scripts/test-package.mjs"
   },
   "dependencies": {
     "@earendil-works/chord": "1.4.0",

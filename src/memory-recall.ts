@@ -1,4 +1,4 @@
-import { claudeProject } from "./memory-sources.js";
+import { sameProjectPath } from "./project-key.js";
 import type { ContinuityEntry } from "./memory-continuity.js";
 import type { DeepDocChunk, SkillIndexEntry } from "./deep-index.js";
 import { detectPlaybookTopics, type PlaybookItem } from "./memory-playbooks.js";
@@ -164,12 +164,7 @@ function labelOf(project?: string): string {
 
 function matchesProject(factProject: string | undefined, cwd: string | undefined, queryLower: string): boolean {
   if (!factProject) return false;
-  if (cwd) {
-    if (factProject === cwd || factProject === claudeProject(cwd)) return true;
-    const cwdLabel = labelOf(cwd).toLowerCase();
-    const factLabel = labelOf(factProject).toLowerCase();
-    if (cwdLabel && factLabel && cwdLabel === factLabel) return true;
-  }
+  if (cwd) return sameProjectPath(factProject, cwd);
   const factLabel = labelOf(factProject).toLowerCase();
   return Boolean(factLabel && factLabel.length >= 3 && queryLower.includes(factLabel));
 }
@@ -186,6 +181,7 @@ export function hybridRecall(
   query: string,
   options: {
     cwd?: string;
+    requireWorkspace?: boolean;
     continuity?: ContinuityEntry[];
     playbooks?: PlaybookItem[];
     wikiAtoms?: MemoryAtom[];
@@ -201,7 +197,10 @@ export function hybridRecall(
   const minScore = options.minScore ?? 1.2;
   const { exact, concepts } = expandQueryConcepts(trimmed);
 
-  const activeAtoms = (options.wikiAtoms ?? []).filter(a => a.state === "active");
+  // Filter *before* building the entity graph, so a name or keyword cannot link across repos.
+  const scoped = Boolean(options.cwd || options.requireWorkspace);
+  const activeAtoms = (options.wikiAtoms ?? []).filter(a => a.state === "active" &&
+    (!scoped || (a.project === "global" && !a.projectPath) || sameProjectPath(a.projectPath, options.cwd)));
   const entityGraph = buildEntityGraph(activeAtoms);
 
   // Resolve query entities from both deterministic extractor and existing graph vocabulary.
@@ -299,6 +298,7 @@ export function hybridRecall(
     if (f.scope === "global" && options.includeGlobal === false) continue;
     const isCard = f.scope === "project" && f.origin === "organized";
     const isProjMatch = f.scope === "project" && matchesProject(f.project, options.cwd, queryLower);
+    if (f.scope === "project" && scoped && (!options.cwd || !isProjMatch)) continue;
     const kind: HybridRecallHit["kind"] = f.scope === "global" ? "global" : (isCard ? "project_card" : "project_fact");
     const clean = redact(f.text);
     if (!clean || clean.includes("[凭据内容已省略]")) continue;
@@ -333,6 +333,7 @@ export function hybridRecall(
 
   // 3. Cross-Agent Continuity Entries
   for (const entry of options.continuity ?? []) {
+    if (scoped && !sameProjectPath(entry.projectPath, options.cwd)) continue;
     const isProjMatch = matchesProject(entry.projectPath ?? entry.project, options.cwd, queryLower)
       || queryLower.includes(entry.project.toLowerCase());
     const text = `[${entry.project} · ${entry.lastAgent}] ${entry.summary}`
@@ -387,6 +388,7 @@ export function hybridRecall(
 
   // 5. Lossless Deep Project Doc Chunks (CLAUDE.md / CODINGSTANDARD.md / README.md / docs)
   for (const ch of options.docChunks ?? []) {
+    if (scoped && !sameProjectPath(ch.projectPath, options.cwd)) continue;
     const isProjMatch = matchesProject(ch.projectPath || ch.project, options.cwd, queryLower);
     const clean = redact(ch.content);
     if (!clean || clean.includes("[凭据内容已省略]")) continue;
@@ -514,5 +516,5 @@ export function hybridRecall(
     out.push(hit);
     if (out.length >= limit) break;
   }
-  return { hits: out, concepts, matchedEntities: [...queryEntityMap.values()] };
+  return { hits: out, concepts, matchedEntities: [...new Set(out.flatMap(hit => hit.matchedEntities ?? []))] };
 }

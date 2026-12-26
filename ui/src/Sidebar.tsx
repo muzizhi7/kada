@@ -1,3 +1,4 @@
+import { projectKey, recordKey } from "../../src/project-key";
 import { useEffect, useRef } from "react";
 import { BookOpen, CircleUserRound, Clock, FolderGit2, PanelLeftClose, Plug, RefreshCw, Undo2 } from "lucide-react";
 import { request } from "./api";
@@ -23,7 +24,7 @@ function projectLabel(project: string): string {
 export function Sidebar() {
   const {
     tab, navigate, selectedProject, openProject, portrait, memory, memoryOn,
-    digest, continuity, playbooks, hookMounts, mcpMounts, showDialog, expanded, narrow, toggleRail,
+    digest, continuity, playbooks, tools, showDialog, expanded, narrow, toggleRail,
     manageMemory, run, setNotice, busy,
   } = useKada();
   const close = useRef<HTMLButtonElement>(null);
@@ -34,11 +35,11 @@ export function Sidebar() {
   const continuityEntries = continuity?.entries ?? [];
   const discoveredRepos = digest?.discoveredRepos ?? [];
   const projectCount = new Set([
-    ...(memory?.facts ?? []).filter(f => f.scope === "project" && f.category !== "environment" && f.project).map(f => projectLabel(f.project!).toLowerCase()),
-    ...continuityEntries.map(e => e.project.toLowerCase()),
-    ...discoveredRepos.map(r => r.name.toLowerCase()),
+    ...(memory?.facts ?? []).filter(f => f.scope === "project" && f.category !== "environment" && f.project).map(f => projectKey(projectLabel(f.project!), f.project)),
+    ...continuityEntries.map(recordKey),
+    ...discoveredRepos.map(r => projectKey(r.name, r.path)),
   ]).size;
-  const connectedCount = hookMounts.filter(h => h.installed).length + mcpMounts.filter(m => m.mounted).length;
+  const connectedCount = tools?.connectedCount ?? 0;
   const modelLabel = portrait.model?.includes("/") ? portrait.model.split("/").slice(1).join("/") : (portrait.model || "配置模型");
 
   return <>
@@ -82,10 +83,10 @@ export function Sidebar() {
         <h2 className="recent-label">近期活跃</h2>
         <div className="recent">
           {continuityEntries.slice(0, 6).map(entry => {
-            const active = tab === "projects" && selectedProject.toLowerCase() === entry.project.toLowerCase();
-            return <button key={entry.id} title={`${entry.project} · ${entry.lastAgent}`}
+            const active = tab === "projects" && selectedProject === (entry.projectPath ?? entry.project);
+            return <button key={entry.id} title={`${entry.projectPath ?? entry.project} · ${entry.lastAgent}`}
               aria-current={active ? "true" : undefined}
-              onClick={() => openProject(entry.project)}>
+              onClick={() => openProject(entry.projectPath ?? entry.project)}>
               <i className="dot completed" />
               <span className="truncate">{entry.project}</span>
             </button>;
