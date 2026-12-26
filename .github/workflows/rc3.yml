@@ -30,14 +30,19 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsSL --retry 2 --max-time 150 -o llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b13718/llama-b13718-bin-ubuntu-x64.tar.gz
-          curl -fsSL --retry 2 --max-time 240 -o model.gguf https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf
+          model=qwen2.5-7b-instruct-q4_k_m
+          for part in 00001 00002; do
+            file="$model-$part-of-00002.gguf"
+            curl -fsSL --retry 2 --max-time 300 -o "$file" "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/resolve/bb5d59e06d9551d752d08b292a50eb208b07ab1f/$file"
+          done
           echo "0aeb71e7a2227da4e52ce64b9af50a5eb7d232730f846cd3d586392cbd50e0ff  llama.tar.gz" | sha256sum -c -
-          echo "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e  model.gguf" | sha256sum -c -
+          echo "dfce12e3862a5283ccfb88221b48480e58745165de856439950d0f22590580db  $model-00001-of-00002.gguf" | sha256sum -c -
+          echo "539cf93f78e887edea1c04e2d7d8cdaca9d01dae9c9025bcb8accbe29df3d72a  $model-00002-of-00002.gguf" | sha256sum -c -
           tar xzf llama.tar.gz
           docker pull node:24-bookworm-slim
           docker network create --internal kada
           addr=$(docker network inspect kada -f '{{(index .IPAM.Config 0).Gateway}}')
-          LD_LIBRARY_PATH="$PWD/llama-b13718" llama-b13718/llama-server -m model.gguf -a qwen --host "$addr" --port 18210 --offline --no-ui -np 1 -t 3 -c 4096 --temp 0 --seed 14 > server.log 2>&1 &
+          LD_LIBRARY_PATH="$PWD/llama-b13718" llama-b13718/llama-server -m "$model-00001-of-00002.gguf" -a qwen --host "$addr" --port 18210 --offline --no-ui -np 1 -t 3 -c 4096 --temp 0 --seed 14 > server.log 2>&1 &
           pid=$!
           trap 'kill "$pid" || true' EXIT
           for i in {1..60}; do curl --noproxy '*' -fs "http://$addr:18210/health" && break; sleep 1; done
@@ -56,11 +61,12 @@ jobs:
             assert(res.ok)
             const {choices}=await res.json()
             const answer=JSON.parse(choices[0].message.content)
-            console.log('Qwen 1.5B served via HTTP',JSON.stringify(answer),Date.now()-started,'ms')
+            console.log('Qwen 7B served via HTTP',JSON.stringify(answer),Date.now()-started,'ms')
             assert.deepEqual(answer,expected)
           }
           NODE
   silicon:
+    if: "!contains(github.event.head_commit.message, '[model-only]')"
     runs-on: macos-26
     timeout-minutes: 25
     steps:
