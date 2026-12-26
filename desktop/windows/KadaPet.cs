@@ -44,17 +44,22 @@ static class Program {
     static string MutexName() { if(String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KADA_WINDOWS_DATA_DIR")))return "Local\\KadaWindowsPet-Luke-v1"; using (var sha = SHA256.Create()) return "Local\\KadaWindowsPet-" + BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(Data.ToUpperInvariant()))).Replace("-", "").Substring(0,24); }
     [STAThread] public static void Main(string[] args) {
         bool selfTest = args.Contains("--self-test");
+        bool windowTest = args.Contains("--window-test");
+        bool testing = selfTest || windowTest;
         // Reject before creating files or contacting the daemon in a real profile.
-        if (selfTest && (String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KADA_WINDOWS_DATA_DIR")) ||
+        if (testing && (args.Length != 1 || String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("KADA_WINDOWS_DATA_DIR")) ||
                          (Directory.Exists(Data) && Directory.EnumerateFileSystemEntries(Data).Any()))) {
             Environment.ExitCode = 2;
             return;
         }
         bool owner;
         using (var mutex = new Mutex(true, MutexName(), out owner)) {
-            if (!owner) { if (selfTest) Environment.ExitCode = 2; return; }
+            if (!owner) { if (testing) Environment.ExitCode = 2; return; }
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-            Application.ThreadException += (sender, e) => MessageBox.Show(e.Exception.Message, "Kada");
+            Application.ThreadException += (sender, e) => {
+                if (testing) { Environment.ExitCode = 1; Application.ExitThread(); }
+                else MessageBox.Show(e.Exception.Message, "Kada");
+            };
             EnableHighDpi();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -63,6 +68,10 @@ static class Program {
             if (selfTest) {
                 try { SelfTest.Run(); }
                 catch (Exception) { Environment.ExitCode = 1; } // Details in windows-pet-selftest.log
+                return;
+            }
+            if (windowTest) {
+                using (var probe = new PetForm(true)) Application.Run(probe);
                 return;
             }
             var pet = new PetForm();
@@ -176,11 +185,28 @@ sealed class PetForm : Form {
     int frame;
     public string Status = "正在连接本机后台";
     public bool Working, Delivered;
-    public PetForm() {
-        Text = "Kada 桌面宠物"; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true;
+    public PetForm(bool windowTest = false) {
+        Text = "Kada 桌面宠物"; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = windowTest; TopMost = !windowTest;
         ClientSize = new Size(240, 224); BackColor = TransparencyKey = Color.Magenta; DoubleBuffered = true;
         StartPosition = FormStartPosition.Manual; var screen = Screen.PrimaryScreen.WorkingArea;
         Location = new Point(screen.Right - Width - 38, screen.Bottom - Height - 18);
+        if (windowTest) {
+            // Show the real native form and its painted mascot, without starting a browser,
+            // the tray menu, or a second daemon. The verifier closes this exact window.
+            Text = "Kada WinForms smoke";
+            var watchdog = new System.Windows.Forms.Timer { Interval = 60000 };
+            watchdog.Tick += (s,e) => { Environment.ExitCode = 3; Close(); };
+            Shown += (s,e) => {
+                watchdog.Start();
+                Refresh();
+                if (!Visible || !IsHandleCreated) throw new Exception("Native window did not open");
+                File.WriteAllText(Path.Combine(Program.Data, "window.handle"), Handle.ToInt64().ToString());
+            };
+            FormClosed += (s,e) => {
+                watchdog.Dispose(); notifications.Dispose(); animation.Dispose(); backend.Dispose();
+            };
+            return;
+        }
         LoadPosition(); Cursor = Cursors.Hand;
         menu = new ContextMenuStrip();
         menu.Items.Add("打开 Kada 主窗口", null, async (s,e) => await OpenModernUi());

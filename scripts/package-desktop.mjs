@@ -1,4 +1,4 @@
-// Assemble from the same npm tarball as the web download. Run on macOS (bsdtar, Xcode tools).
+// Assemble from the same npm tarball as the web download. Run on macOS, or Linux for the portable archives.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -57,7 +57,11 @@ function extractRuntime(os, arch) {
   const dir = join(payload,'runtime')
   mkdirSync(dir)
   const bin = os==='win'?'node.exe':'bin/node'
-  run('tar',['-xf',archive,'-C',work,base+'/'+bin,base+'/LICENSE'])
+  if(process.platform==='linux' && os==='win') {
+    run('unzip',['-q',archive,base+'/'+bin,base+'/LICENSE','-d',work])
+  } else {
+    run('tar',['-xf',archive,'-C',work,base+'/'+bin,base+'/LICENSE'])
+  }
   renameSync(join(work,base,bin),join(dir,os==='win'?'node.exe':'node'))
   renameSync(join(work,base,'LICENSE'),join(dir,'LICENSE'))
   if(os!=='win') chmodSync(join(dir,'node'),0o755)
@@ -80,8 +84,9 @@ function assemble(id) {
   } else if(os==='win') {
     copyFileSync(join(windows,'KadaPet.exe'),join(payload,'KadaPet.exe'))
     copyFileSync('desktop/windows/windows-host.mjs',join(payload,'windows-host.mjs'))
-    writeFileSync(join(payload,'START.txt'),'\uFEFF'+`Kada ${version} · Windows ${arch}\r\n\r\n请将整个 Kada 文件夹解压到固定的本地短路径，例如用户目录下的 Apps\\Kada，再打开 KadaPet.exe。请勿直接从压缩包内运行。\r\n需要 ${arch==='arm64'?'Windows 11 ARM64 和 .NET Framework 4.8.1':'64 位 Windows 和 .NET Framework 4.8'}，建议安装 Git。已包含 Node.js。\r\n数据保存在 %LocalAppData%\\KadaWindows\\data。移动目录或更新前，请先断开已接入的工具、保存任务并停止后台。删除程序目录会保留个人数据。\r\n当前候选包未签名。请先核对官网 SHA256SUMS.txt。详见 docs\\PRIVACY.md 和 docs\\USAGE.md。\r\n`)
-    run('bsdtar',[...archiveOpts,'--format','zip','-cf',temp,'-C',work,'Kada'])
+    writeFileSync(join(payload,'START.txt'),'\uFEFF'+`Kada ${version} · Windows ${arch}\r\n\r\n请将整个 Kada 文件夹解压到固定的本地短路径，例如用户目录下的 Apps\\Kada，再打开 KadaPet.exe。请勿直接从压缩包内运行。\r\n需要 ${arch==='arm64'?'Windows 11 ARM64 和 .NET Framework 4.8.1':'64 位 Windows 和 .NET Framework 4.8'}，建议安装 Git。已包含 Node.js。\r\n数据保存在 %LocalAppData%\\KadaWindows\\data。移动目录或更新前，请先断开已接入的工具、保存任务并停止后台。删除程序目录会保留个人数据。\r\n请核对官网 SHA256SUMS.txt 和 KadaPet.exe 属性中的数字签名。未签名的候选包仅供测试。详见 docs\\PRIVACY.md 和 docs\\USAGE.md。\r\n`)
+    if (process.platform==='linux') run('zip',['-Xqr',temp,'Kada'],work)
+    else run('bsdtar',[...archiveOpts,'--format','zip','-cf',temp,'-C',work,'Kada'])
   } else {
     writeFileSync(join(payload,'kada'),`#!/bin/sh
 set -eu
@@ -95,7 +100,8 @@ exec "$root/runtime/node" "$root/dist/cli.js" "$@"
 终端用户可以运行 ./kada --help。接入后移动或删除目录前，请运行 ./kada disconnect 预览，确认后用 ./kada disconnect --yes 断开工具。保存任务后用 ./kada stop --yes 停止后台。
 默认数据目录为 ~/.kada。请参阅 docs/PRIVACY.md 和 docs/USAGE.md。
 `)
-    run('bsdtar',[...archiveOpts,'-czf',temp,'-C',work,'Kada'])
+    if (process.platform==='linux') run('tar',['--owner=0','--group=0','--numeric-owner','-czf',temp,'-C',work,'Kada'])
+    else run('bsdtar',[...archiveOpts,'-czf',temp,'-C',work,'Kada'])
   }
   copyFileSync(temp,output)
   rmSync(temp)

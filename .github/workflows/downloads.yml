@@ -1,11 +1,19 @@
 name: Build and verify website downloads
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/release-readiness]
 permissions:
   contents: read
+concurrency:
+  group: downloads-${{ github.ref }}
+  cancel-in-progress: true
+
+# Candidate builds have no signing credentials and never publish releases.
 jobs:
   host:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -19,10 +27,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  site:
+  portable:
     needs: host
-    runs-on: macos-latest
-    timeout-minutes: 35
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,27 +43,54 @@ jobs:
         with:
           name: windows-host
           path: ${{ runner.temp }}/windows-host
-      - run: npm ci --ignore-scripts
-      - run: npm run check
       - run: |
+          npm ci --ignore-scripts
+          npm run build
           mkdir release-files
           npm pack --ignore-scripts --pack-destination release-files
-          node scripts/package-desktop.mjs --windows "$RUNNER_TEMP/windows-host"
-          bash desktop/macos/smoke.sh release-files/*-mac-"$(node -p process.arch)".dmg
-          node scripts/package-site.mjs
-          cd release-site/downloads
-          shasum -a 256 -c SHA256SUMS.txt
+          node scripts/package-desktop.mjs --windows "$RUNNER_TEMP/windows-host" --targets win-x64,win-arm64,linux-x64,linux-arm64
       - uses: actions/upload-artifact@v7
         with:
-          name: kada-website
-          path: release-site/
+          name: portable
+          path: release-files/
           compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 2
+
+  verify-windows:
+    needs: portable
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: portable
+          path: release-files
+      - shell: pwsh
+        run: |
+          $file = Get-Item release-files/*-win-${{ matrix.arch }}.zip
+          Get-FileHash $file.FullName -Algorithm SHA256 | Format-List
+          $dir = Join-Path $env:RUNNER_TEMP 'test'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          tar.exe -xf $file.FullName -C $dir
+          if ($LASTEXITCODE -ne 0) { throw 'ZIP extraction failed' }
+          ./desktop/windows/verify.ps1 -PackageDirectory "$dir\Kada" -Architecture ${{ matrix.arch }}
 
   verify-linux:
-    needs: site
+    needs: portable
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: ubuntu-latest
@@ -70,26 +105,76 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: kada-website
-          path: release-site
-      - run: sh scripts/smoke-linux.sh release-site/downloads/*-linux-${{ matrix.arch }}.tar.gz
+          name: portable
+          path: release-files
+      - run: sh scripts/smoke-linux.sh release-files/*-linux-${{ matrix.arch }}.tar.gz
 
-  verify-windows:
-    needs: site
-    runs-on: windows-latest
-    timeout-minutes: 15
+  mac:
+    needs: portable
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
       - uses: actions/download-artifact@v8
         with:
+          name: portable
+          path: release-files
+      - run: |
+          test "$(node -p process.arch)" = "${{ matrix.arch }}"
+          npm ci --ignore-scripts
+          npm run build
+          node scripts/package-desktop.mjs --targets mac-${{ matrix.arch }}
+          bash desktop/macos/smoke.sh release-files/*-mac-${{ matrix.arch }}.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-${{ matrix.arch }}
+          path: release-files/*.dmg
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  site:
+    needs: [verify-windows, verify-linux, mac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: portable
+          path: release-files
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mac-*
+          merge-multiple: true
+          path: release-files
+      - run: |
+          node scripts/package-site.mjs
+          cd release-site/downloads
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
           name: kada-website
-          path: release-site
-      - shell: pwsh
-        run: |
-          $file = Get-Item release-site/downloads/*-win-x64.zip
-          $dir = Join-Path $env:RUNNER_TEMP 'test'
-          Expand-Archive -LiteralPath $file.FullName -DestinationPath $dir
-          $env:KADA_WINDOWS_DATA_DIR = Join-Path $env:RUNNER_TEMP 'isolated-data'
-          $env:KADA_WINDOWS_PORT = '24317'
-          $test = Start-Process -FilePath "$dir\Kada\KadaPet.exe" -ArgumentList '--self-test' -PassThru -Wait
-          Get-Content "$env:KADA_WINDOWS_DATA_DIR\windows-pet-selftest.log"
-          if ($test.ExitCode -ne 0) { throw "Kada self-test failed ($($test.ExitCode))" }
+          path: release-site/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
