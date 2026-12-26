@@ -1,0 +1,25 @@
+{
+  "version": "0.8.2-rc.1",
+  "revision": "f58c0b540f4fbb0ffc5d6806cb0b1d31cbed2a6c",
+  "distributionSignaturesVerified": false,
+  "files": [
+    {
+      "id": "mac-arm64",
+      "url": "https://github.com/muzizhi7/kada/releases/download/v0.8.2-rc.1/Kada-0.8.2-rc.1-mac-arm64.dmg",
+      "bytes": 97617241,
+      "sha256": "57361f01eecd4c1f032674a8a413849e607edb705e35f5c9f5adb7d9ace1c6a3"
+    },
+    {
+      "id": "mac-x64",
+      "url": "https://github.com/muzizhi7/kada/releases/download/v0.8.2-rc.1/Kada-0.8.2-rc.1-mac-x64.dmg",
+      "bytes": 99320273,
+      "sha256": "f3fec4d8c03d70cef096d779b9b6b0c9dab7535ae164b9373ad19185401b833e"
+    },
+    {
+      "id": "checksums",
+      "url": "https://github.com/muzizhi7/kada/releases/download/v0.8.2-rc.1/SHA256SUMS.txt",
+      "bytes": 190,
+      "sha256": "7e0fbf8dc9b94b88c200d54a0dcc021291ee24394a5c900c95a270eba885c500"
+    }
+  ]
+}

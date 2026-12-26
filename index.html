@@ -1,0 +1,1615 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f5f3fa">
+  <meta name="description" content="Kada 是面向开发者的本地跨 Agent 记忆中枢：实时监听 6 大 AI 工具，零 Embedding 构建 Wiki + BM25 知识图谱与本地 Skill 路由，让每个新 Agent 第一次见面就像老朋友。">
+  <title>Kada · 先认识你，再干活</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 160 160'%3E%3Cdefs%3E%3ClinearGradient id='p' x2='0' y2='1'%3E%3Cstop stop-color='%238250cc'/%3E%3Cstop offset='1' stop-color='%2357299e'/%3E%3C/linearGradient%3E%3ClinearGradient id='l' x2='0' y2='1'%3E%3Cstop stop-color='%23e0cef5'/%3E%3Cstop offset='1' stop-color='%23bda1db'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg fill='%23252730'%3E%3Crect x='62' y='112' width='15' height='14' rx='3'/%3E%3Crect x='113' y='112' width='15' height='14' rx='3'/%3E%3Crect x='49' y='61' width='62' height='38' rx='5'/%3E%3C/g%3E%3Cg fill='%23aeb0ba'%3E%3Crect x='77' y='48' width='25' height='15' rx='3'/%3E%3Crect x='57' y='95' width='28' height='15' rx='3'/%3E%3C/g%3E%3Cpath d='M34 30H69V47H88V62H54V91H70V107H34V91H18V48H34Z' fill='url(%23p)' stroke='%237846b8' stroke-width='1.5'/%3E%3Cpath d='M103 59H122V76H140V113H73V97H91V59Z' fill='url(%23l)' stroke='%23c9b1e7' stroke-width='1.5'/%3E%3Cg fill='%23b9f7ce'%3E%3Crect x='64' y='72' width='9' height='9' rx='1.3'/%3E%3Crect x='83' y='72' width='9' height='9' rx='1.3'/%3E%3C/g%3E%3C/svg%3E">
+  <style>
+    @property --shimmer-angle {
+      syntax: '<angle>';
+      inherits: false;
+      initial-value: 0deg;
+    }
+    :root {
+      --paper:#F5F3FA;
+      --paper-2:#ECE8F6;
+      --ink:#161824;
+      --muted:#5E5C70;
+      --brand:#6E44CC;
+      --brand-deep:#532CA8;
+      --lilac:#D8C4F3;
+      --mint:#1FBA7D;
+      --mint-glow:#86F7CA;
+      --ice:#C5E6F6;
+      --dark:#0C0D15;
+      --dark-panel:#131522;
+      --dark-line:rgba(220,214,248,.13);
+      --white:#F0F2FA;
+      --grey:#989BB0;
+      --display:'Segoe UI Variable Display','HarmonyOS Sans SC','Microsoft YaHei UI','PingFang SC',system-ui,sans-serif;
+      --mono:'Cascadia Code','JetBrains Mono',Consolas,monospace;
+      --ease:cubic-bezier(.22,1,.36,1);
+      --glide:cubic-bezier(.25,.75,.2,1);
+      --edge:clamp(24px,3.6vw,72px);
+      --nav:clamp(72px,9.2svh,96px);
+      --headline:min(8.4vw,12.8svh);
+      --card:min(14.2vw,22.4svh);
+    }
+    * { box-sizing:border-box }
+    html,body { margin:0; background:var(--paper); color:var(--ink); font:400 16px/1.55 var(--display) }
+    body { text-rendering:optimizeLegibility; overflow-x:clip }
+    :where(h1,h2,h3,p,figure,ul) { margin:0 }
+    h1,h2,h3 { font-weight:650; letter-spacing:-.04em; line-height:1.12 }
+    a,button { color:inherit; font:inherit; -webkit-tap-highlight-color:transparent; touch-action:manipulation }
+    a { text-decoration:none }
+    button { padding:0; border:0; background:none; cursor:pointer }
+    a:focus-visible,button:focus-visible { outline:3px solid var(--brand); outline-offset:4px }
+    ::selection { background:color-mix(in srgb,var(--lilac) 65%,white); color:var(--ink) }
+    svg { display:block; flex-shrink:0 }
+    .defs { position:absolute; width:0; height:0; overflow:hidden }
+    .ico { width:1.22em; height:1.22em; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+    .reel-nav .navbar::before { background:linear-gradient(#0c0d15e6,#0c0d15c4 58%,transparent); opacity:1 }
+
+    /* Pills & Specular Primary CTA */
+    .pill {
+      display:inline-flex; align-items:center; justify-content:center; gap:13px; min-height:52px;
+      padding:0 24px; border-radius:999px; color:var(--paper); background:var(--ink);
+      font-size:15.5px; font-weight:600; line-height:1.25; white-space:nowrap; position:relative;
+      transition:transform .36s var(--ease),color .25s,background-color .25s,box-shadow .35s var(--ease);
+    }
+    .pill .arrow { transition:transform .42s var(--ease) }
+    .pill:active,.back:active { transform:scale(.965) }
+    .ghost {
+      border:1px solid rgba(22,24,36,.15); color:var(--ink);
+      background:rgba(255,255,255,.68); backdrop-filter:blur(10px);
+      box-shadow:0 2px 10px rgba(83,44,168,.06),inset 0 1px 0 rgba(255,255,255,.85);
+    }
+    .pill.primary {
+      background:linear-gradient(135deg in oklch,#7c4fd8 0%,#5b32b8 100%);
+      color:#fff;
+      box-shadow:0 12px 30px -10px rgba(91,50,184,.58),0 2px 6px rgba(91,50,184,.22),inset 0 1px 0 rgba(255,255,255,.32);
+      isolation:isolate;
+    }
+    .pill.primary::before {
+      content:''; position:absolute; inset:-1.5px; border-radius:inherit; padding:1.5px; z-index:-1;
+      background:conic-gradient(from var(--shimmer-angle),transparent 0deg,rgba(134,247,202,.85) 36deg,rgba(216,196,243,.9) 68deg,transparent 110deg,transparent 360deg);
+      -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+      -webkit-mask-composite:xor; mask-composite:exclude;
+      animation:rim-spin 5.6s linear infinite;
+      opacity:.82;
+    }
+    @keyframes rim-spin { to { --shimmer-angle: 360deg } }
+    .pill.light { background:var(--white); color:var(--dark); box-shadow:0 8px 24px rgba(0,0,0,.32) }
+    .copy { gap:11px; position:relative }
+    .copy code { font:500 15px var(--mono); letter-spacing:-.03em }
+    .copy .terminal { width:16px; stroke-width:2; color:var(--brand) }
+    .copy .copies { width:17px; margin-left:3px; opacity:.72 }
+    .copy .done { position:absolute; inset:0; display:flex; gap:.45em; align-items:center; justify-content:center; opacity:0; transform:translateY(4px) }
+    .copy > * { transition:opacity .2s,transform .38s var(--ease) }
+    .copy[data-copied] > :not(.done) { opacity:0; transform:translateY(-4px) }
+    .copy[data-copied] .done { opacity:1; transform:none; color:var(--mint) }
+
+    /* Navigation */
+    .navbar {
+      --nav-ink:var(--ink); --nav-muted:var(--muted); --nav-bg:var(--paper);
+      position:fixed; z-index:50; top:0; left:0; width:100%; height:var(--nav); padding:0 var(--edge);
+      display:grid; grid-template-columns:1fr auto 1fr; align-items:center; color:var(--nav-ink);
+      pointer-events:none; transition:color .32s;
+    }
+    .navbar > * { pointer-events:auto }
+    .dark-nav .navbar { --nav-ink:var(--white); --nav-muted:var(--grey); --nav-bg:var(--dark) }
+    .brand { display:inline-flex; align-items:center; justify-self:start; gap:10px; font-size:26px; font-weight:700; line-height:1; letter-spacing:-.05em }
+    .logo { width:1.36em; height:1.36em }
+    .links {
+      display:flex; gap:clamp(20px,2.2vw,40px); align-items:center; font-size:14.5px; font-weight:500;
+      padding:4px 20px; border-radius:999px;
+      background:color-mix(in srgb,var(--nav-bg) 72%,transparent);
+      border:1px solid color-mix(in srgb,var(--nav-ink) 9%,transparent);
+      backdrop-filter:blur(14px);
+    }
+    .links a { position:relative; padding:9px 0; color:var(--nav-muted); transition:color .22s }
+    .links a::before { content:''; position:absolute; left:-10px; top:calc(50% - 2.5px); background:var(--brand); width:5px; height:5px; border-radius:50%; transform:scale(0); transition:transform .32s var(--ease) }
+    .links a[aria-current]::before { transform:scale(1) }
+    .links a[aria-current],.links a:hover { color:var(--nav-ink) }
+    .dark-nav .links a::before { background:var(--mint-glow) }
+    .on-sky:not(.dark-nav) .navbar { --nav-muted:#363a4f }
+    .get { justify-self:end; min-height:42px; padding:0 18px 0 20px; gap:10px; background:var(--nav-ink); color:var(--nav-bg); font-size:14px; transition:transform .32s var(--ease),box-shadow .3s }
+    .menu { display:none }
+    .navbar::before { content:''; position:absolute; z-index:-1; inset:0 0 -16px; background:linear-gradient(var(--nav-bg) 0%,color-mix(in srgb,var(--nav-bg) 92%,transparent) 64%,transparent); opacity:0; transition:opacity .25s }
+    .nav-fill .navbar::before,.menu-open .navbar::before { opacity:1 }
+
+    /* Story Stage + Luminous OKLCH Dot-Matrix Backdrop */
+    #story { height:520vh; height:520svh; position:relative; z-index:2; pointer-events:none }
+    .hero { position:absolute; inset:0 0 auto; height:100vh; height:100svh; z-index:9; text-align:center }
+    .hero a,.hero button,.process a,.steps a,.hero-pet { pointer-events:auto }
+    [inert] * { pointer-events:none!important }
+    .opening { position:absolute; width:100%; top:10.5%; display:flex; align-items:center; flex-direction:column; padding:0 var(--edge) }
+
+    /* Live Interactive 3D Hero Pet */
+    .hero-pet {
+      position:relative; width:clamp(96px,12.8svh,136px); height:clamp(96px,12.8svh,136px);
+      margin-bottom:clamp(8px,1.4svh,16px); cursor:pointer; display:grid; place-items:center;
+      transition:transform .36s var(--ease);
+    }
+    .hero-pet::before {
+      content:''; position:absolute; inset:-26%; border-radius:50%; z-index:0; pointer-events:none;
+      background:radial-gradient(circle in oklch,rgba(134,247,202,.28) 0%,rgba(124,75,200,.18) 46%,transparent 72%);
+      filter:blur(12px);
+    }
+    .hero-pet:hover { transform:scale(1.04) }
+    .hero-pet:active { transform:scale(.95) }
+    .hero-pet-fallback { width:84%; height:84%; object-fit:contain; position:relative; z-index:1; transition:opacity .26s ease; pointer-events:none }
+    .hero-pet[data-3d-ready="true"] .hero-pet-fallback { opacity:0 }
+    .hero-pet-stage { position:absolute; inset:-14%; z-index:2; opacity:0; transition:opacity .3s ease; pointer-events:none }
+    .hero-pet[data-3d-ready="true"] .hero-pet-stage { opacity:1 }
+    .pet-tip {
+      position:absolute; bottom:-6px; left:50%; transform:translate(-50%,4px); z-index:3;
+      padding:3px 9px; border-radius:999px; font-size:11px; font-weight:600; white-space:nowrap;
+      background:rgba(22,24,36,.84); color:#f5f3fa; opacity:0; pointer-events:none;
+      transition:opacity .22s,transform .28s var(--ease);
+    }
+    .hero-pet:hover .pet-tip { opacity:1; transform:translate(-50%,0) }
+
+    .headline {
+      display:flex; justify-content:center; align-items:baseline; font-size:var(--headline);
+      line-height:1.08; letter-spacing:-.045em; font-weight:700; position:relative;
+    }
+    .word { display:flex; align-items:baseline; gap:.018em }
+    .letter { display:inline-block; position:relative }
+    .glyph { display:block }
+    .comma { display:inline-block; width:.5em; position:relative; color:var(--brand); text-indent:-.04em; overflow:clip }
+    .pixel { width:.54em; height:.54em; position:absolute; left:calc(50% - .27em); top:calc(50% - .27em); opacity:0 }
+    .lead { margin-top:clamp(14px,2.4svh,28px); letter-spacing:-.015em; font-size:clamp(16px,1.42vw,24px); line-height:1.5; max-width:44em; font-weight:500; color:#27293B }
+    .sources { margin-top:8px; color:var(--muted); font-size:clamp(13px,1.02vw,16.5px); line-height:1.55; font-weight:500; font-family:var(--mono); letter-spacing:-.02em }
+    .sources .dot-sep { color:var(--brand); font-style:normal; margin:0 .32em; opacity:.65 }
+    .actions { display:flex; justify-content:center; align-items:center; gap:12px; margin-top:clamp(18px,2.9svh,34px); flex-wrap:wrap }
+    .actions .pill { min-height:clamp(48px,5.6svh,56px) }
+    .actions .primary { padding:0 26px 0 28px; gap:14px }
+    .hint {
+      position:absolute; bottom:2.8%; left:50%; transform:translateX(-50%); display:flex; align-items:center;
+      gap:7px; font-weight:500; font-size:12px; letter-spacing:.08em; color:var(--muted); padding:8px;
+    }
+    .hint .ico { width:15px; height:18px; transition:transform .38s var(--ease) }
+
+    .pin { position:sticky; top:0; width:100%; height:100vh; height:100svh; overflow:hidden; overflow:clip; isolation:isolate }
+    .stage {
+      background:
+        radial-gradient(ellipse 68% 48% at 50% 16%,rgba(216,196,243,.46) 0%,rgba(197,230,246,.22) 48%,transparent 76%),
+        radial-gradient(ellipse 46% 34% at 84% 84%,rgba(134,247,202,.18) 0%,transparent 70%),
+        var(--paper);
+    }
+    .stage::before {
+      content:''; position:absolute; inset:0; z-index:0; pointer-events:none;
+      background-image:radial-gradient(rgba(110,68,204,.11) 1px,transparent 1px);
+      background-size:24px 24px;
+      mask-image:radial-gradient(ellipse 76% 68% at 50% 42%,black 20%,transparent 85%);
+    }
+
+    /* Kinetic 12-Card Deck with 3D Tilt & Specular Pointer Spotlight */
+    .deck { position:absolute; inset:0; z-index:2; pointer-events:none }
+    .tile {
+      position:absolute; top:0; left:0; width:var(--card); aspect-ratio:1/1.18;
+      border-radius:calc(var(--card)*.1); will-change:transform; color:var(--ink);
+      pointer-events:auto; perspective:900px; cursor:pointer;
+    }
+    .tile.is-hover { z-index:24 !important }
+    .painting {
+      position:absolute; inset:0; border-radius:inherit; overflow:hidden; isolation:isolate;
+      background:var(--card-bg,linear-gradient(155deg,#ffffff,#efeaf8));
+      color:var(--card-ink,#161824);
+      padding:calc(var(--card) * .08);
+      display:flex; flex-direction:column; justify-content:space-between;
+      box-shadow:0 2px 4px rgba(24,18,46,.06),0 10px 24px -8px rgba(48,30,96,.18),0 24px 44px -20px rgba(32,20,70,.24);
+      transform:rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)) translateY(var(--lift,0px)) scale(var(--sc,1));
+      transition:transform .42s var(--ease),box-shadow .38s var(--ease);
+      transform-style:preserve-3d;
+    }
+    .tile.is-hover .painting {
+      transition:transform .12s ease-out,box-shadow .32s var(--ease);
+      box-shadow:0 8px 18px rgba(24,18,46,.1),0 22px 42px -12px rgba(83,44,168,.3),0 34px 58px -22px rgba(24,18,46,.32);
+    }
+    .painting::before {
+      content:''; position:absolute; inset:0; z-index:0; pointer-events:none;
+      background:
+        radial-gradient(circle 160px at var(--mx,50%) var(--my,30%),var(--card-glare,rgba(255,255,255,.42)),transparent 70%),
+        radial-gradient(circle at 18% 12%,var(--card-glow,rgba(255,255,255,.8)),transparent 60%),
+        radial-gradient(var(--card-dot,rgba(22,24,36,.065)) 1px,transparent 1px);
+      background-size:100% 100%,100% 100%,14px 14px;
+      opacity:1;
+    }
+    .painting::after {
+      content:''; position:absolute; border-radius:inherit; inset:0; pointer-events:none; z-index:3;
+      box-shadow:inset 0 0 0 1px var(--card-rim,rgba(255,255,255,.92)),inset 0 -10px 20px -14px rgba(24,18,48,.16);
+    }
+    .painting.dark { --card-ink:#f0f2fa; --card-sub:#a7abc2; --card-dot:rgba(255,255,255,.08); --card-rim:rgba(216,196,243,.22); --card-glare:rgba(134,247,202,.18) }
+    .card-top,.card-hero,.card-foot { position:relative; z-index:1 }
+    .card-top { display:flex; align-items:center; justify-content:space-between; gap:6px; min-width:0 }
+    .card-file {
+      max-width:84%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+      padding:.24em .58em .28em; border-radius:999px;
+      background:var(--card-pill,rgba(22,24,36,.065));
+      color:var(--card-sub,#5a586d);
+      font:500 clamp(8px,calc(var(--card) * .048),11px)/1.1 var(--mono); letter-spacing:-.025em;
+    }
+    .painting.dark .card-file { background:rgba(255,255,255,.1); color:#d3d7ec }
+    .card-dot { width:clamp(5px,calc(var(--card) * .034),7px); height:clamp(5px,calc(var(--card) * .034),7px); border-radius:50%; background:var(--card-dot-color,var(--mint)); box-shadow:0 0 0 3px var(--card-dot-halo,rgba(31,186,125,.18)); flex:0 0 auto }
+    .card-hero { flex:1; display:grid; place-items:center; padding:calc(var(--card) * .03) 0 }
+    .medallion {
+      width:calc(var(--card) * .4); height:calc(var(--card) * .4); border-radius:calc(var(--card) * .11);
+      display:grid; place-items:center;
+      background:var(--med-bg,linear-gradient(155deg,#ffffff,#f4f1fa));
+      color:var(--med-ink,#161824);
+      border:1px solid var(--med-border,rgba(255,255,255,.95));
+      box-shadow:0 12px 26px -8px var(--med-shadow,rgba(34,24,68,.2)),0 2px 5px rgba(22,24,36,.07),inset 0 1px 0 rgba(255,255,255,.95);
+    }
+    .painting.dark .medallion { background:linear-gradient(155deg,rgba(255,255,255,.14),rgba(255,255,255,.04)); border-color:rgba(216,196,243,.22); box-shadow:0 12px 26px -8px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.22) }
+    .medallion .emblem { width:56%; height:56%; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+    .medallion .emblem.brand-fill { width:58%; height:58%; fill:currentColor; stroke:none }
+    .mini-art { width:100%; display:flex; flex-direction:column; gap:calc(var(--card) * .032) }
+    .mini-row {
+      display:flex; align-items:center; justify-content:space-between; gap:6px;
+      padding:calc(var(--card) * .034) calc(var(--card) * .048); border-radius:calc(var(--card) * .044);
+      background:var(--mini-bg,rgba(255,255,255,.78)); border:1px solid var(--mini-bd,rgba(22,24,36,.08));
+      font:500 clamp(8px,calc(var(--card) * .045),11px)/1.15 var(--mono); color:var(--card-ink);
+      white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    }
+    .painting.dark .mini-row { background:rgba(255,255,255,.08); border-color:rgba(216,196,243,.14); color:#eceff9 }
+    .mini-row.accent { background:rgba(110,68,204,.11); border-color:rgba(110,68,204,.24); color:#4f29a4 }
+    .painting.dark .mini-row.accent { background:rgba(134,247,202,.14); border-color:rgba(134,247,202,.3); color:#9cfad6 }
+    .mini-tag { opacity:.7; font-size:.88em }
+    .mini-bridge { display:flex; align-items:center; justify-content:space-between; gap:5px; padding:calc(var(--card) * .044) calc(var(--card) * .05); border-radius:calc(var(--card) * .048); background:rgba(255,255,255,.82); border:1px solid rgba(22,24,36,.08); font:600 clamp(8px,calc(var(--card) * .045),11px)/1 var(--mono) }
+    .mini-pipe { flex:1; height:2px; border-radius:2px; background:linear-gradient(90deg,var(--brand),var(--mint)) }
+    .mini-gauge { height:6px; border-radius:99px; background:rgba(22,24,36,.1); overflow:hidden }
+    .mini-gauge i { display:block; width:74%; height:100%; border-radius:inherit; background:linear-gradient(90deg,var(--brand),var(--mint)) }
+    .card-foot { display:flex; flex-direction:column; gap:2px; min-width:0 }
+    .card-title { font-size:clamp(11px,calc(var(--card) * .078),17px); font-weight:650; letter-spacing:-.022em; line-height:1.15; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+    .card-note { color:var(--card-sub,#5a586d); font-size:clamp(9px,calc(var(--card) * .051),12px); font-weight:400; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+    @media (max-width:560px) { .card-note { display:none } }
+
+    /* Process & Workflow */
+    .process,.workflow { position:absolute; z-index:4; left:0; width:100%; top:49%; opacity:0; text-align:center; transform:translateY(-50%) }
+    .process h2 { font-size:min(4.3vw,7.8svh); line-height:1.34 }
+    .process h2 span { display:inline-block }
+    .process .line { display:block; white-space:nowrap }
+    .process .muted { color:var(--muted) }
+    .process .principles { font-size:.7em; letter-spacing:-.035em; margin-top:.22em }
+    .principles b { font-weight:500; color:var(--brand) }
+    .chip { display:inline-grid; place-items:center; height:.94em; width:1.04em; border-radius:.24em; margin:0 .17em; position:relative; overflow:hidden; vertical-align:-.11em; background:linear-gradient(145deg,#ffffff,#ede7fb); border:1px solid rgba(110,68,204,.24); box-shadow:0 .08em .24em rgba(87,41,158,.2),inset 0 1px 0 rgba(255,255,255,.9); transform:rotate(-6deg) }
+    .chip svg { width:.84em; height:.84em }
+    .note { max-width:46vw; font-size:clamp(15px,1.15vw,20px); line-height:1.78; color:#525064; margin:22px auto 0; text-wrap:balance; font-weight:400 }
+    .process .pill { margin-top:26px; min-height:48px; font-size:15px }
+    .workflow { top:31% }
+    .steps { display:flex; justify-content:center; gap:clamp(18px,2.6vw,44px); font-size:15px; font-weight:500; color:var(--muted); margin-bottom:clamp(22px,3.5svh,44px) }
+    .steps a { position:relative; padding:10px 0; transition:color .22s }
+    .steps a[aria-current] { color:var(--ink) }
+    .steps a::after { content:''; position:absolute; bottom:0; left:0; right:0; height:2px; background:linear-gradient(90deg,var(--brand),var(--mint)); clip-path:inset(0 100% 0 0); transition:clip-path .35s var(--ease) }
+    .steps a[aria-current]::after { clip-path:inset(0) }
+    .steps small { font:500 .85em var(--mono); margin-right:.45em }
+    .steps a[aria-current] small { color:var(--brand) }
+    .chapters { display:grid; align-items:start }
+    .chapter { grid-area:1/1; opacity:0; visibility:hidden }
+    .chapter[data-active] { opacity:1; visibility:visible; animation:chapter-in .37s var(--ease) }
+    .chapter h3 { font-size:min(4.75vw,8.1svh) }
+    @keyframes chapter-in { from { opacity:.28; filter:blur(4px); transform:translateY(10px) } }
+    .chapter p { margin-top:20px; max-width:44em }
+    .chapter strong { color:var(--brand); font-weight:inherit }
+
+    /* Act 3: Companion Sky with Real 3D WebGL Kada C6 */
+    .sky { position:absolute; z-index:6; inset:0; overflow:hidden; opacity:0; background:linear-gradient(#c6c4e2,#e6d7e4 62%,#f4d6cc) }
+    .lens { position:absolute; inset:-4%; display:grid; place-items:center; isolation:isolate; will-change:transform; transform-origin:50% 50% }
+    .sky-backdrop { position:absolute; z-index:0; inset:-6%; width:112%; height:112%; max-width:none; object-fit:cover; pointer-events:none; user-select:none; transform:translate3d(0,0,0) scale(1.03); filter:saturate(1.06) hue-rotate(-4deg); will-change:transform }
+    .sky-canvas { position:absolute; z-index:1; inset:0; width:100%; height:100%; pointer-events:none; mix-blend-mode:screen; opacity:.66 }
+    .cube-stage { position:absolute; z-index:2; inset:0; display:block; perspective:1200px; pointer-events:none }
+    .cube-rig {
+      position:absolute; z-index:2; left:50%; top:50%; width:min(36vw,440px); aspect-ratio:1;
+      will-change:transform; pointer-events:auto; cursor:pointer;
+      transform:translate3d(-50%,calc(-50% + var(--cube-bob,0px) + var(--cube-rise,0px)),0);
+    }
+    .cube-rig img {
+      display:block; width:100%; height:100%; object-fit:contain;
+      filter:drop-shadow(0 26px 34px rgba(42,24,84,.26)); user-select:none;
+      transition:opacity .32s ease;
+    }
+    .cube-rig[data-3d-ready="true"] img { opacity:0 }
+    .sky-3d-stage { position:absolute; inset:-10%; z-index:2; opacity:0; transition:opacity .36s ease; pointer-events:none }
+    .cube-rig[data-3d-ready="true"] .sky-3d-stage { opacity:1 }
+    .eye-glow {
+      position:absolute; left:50%; top:49.5%; width:24%; aspect-ratio:1; z-index:1;
+      transform:translate(-50%,-50%); border-radius:50%; pointer-events:none;
+      background:radial-gradient(circle,rgba(134,247,202,.46) 0%,rgba(124,75,200,.2) 44%,transparent 76%);
+      filter:blur(14px); opacity:.55; mix-blend-mode:screen; animation:eye-breathe 3.6s ease-in-out infinite;
+    }
+    .cube-shadow {
+      position:absolute; z-index:1; left:50%; top:76%; width:min(24vw,270px); height:clamp(18px,2.8vw,36px);
+      transform:translateX(-50%) scaleX(var(--shadow-scale,1)); transform-origin:center; border-radius:50%;
+      background:radial-gradient(ellipse,rgba(48,30,86,.26),rgba(70,63,77,.1) 46%,transparent 74%);
+      filter:blur(12px); opacity:.34; will-change:transform,opacity;
+    }
+    @keyframes eye-breathe { 0%,100% { opacity:.48; transform:translate(-50%,-50%) scale(.88) } 50% { opacity:.86; transform:translate(-50%,-50%) scale(1.16) } }
+    .sky h2 { font-size:min(4.2vw,7.4svh); line-height:1.18; color:#151725; text-shadow:0 2px 24px rgba(246,240,252,.66) }
+    .corner { position:absolute; display:block; z-index:4 }
+    .corner span { display:inline-block }
+    .corner .soft { color:#45425C }
+    .north { top:15%; left:var(--edge) }
+    .south { bottom:6.5%; right:var(--edge); text-align:right }
+    .veil { position:absolute; inset:0; z-index:8; opacity:0; background:var(--dark) }
+
+    /* Act 4: Manifesto in Obsidian */
+    #manifesto { position:relative; height:340vh; height:340svh; margin-top:-100svh; background:var(--dark); color:var(--white) }
+    .night {
+      background:
+        radial-gradient(ellipse 56% 42% at 22% 24%,rgba(110,68,204,.22),transparent 70%),
+        radial-gradient(ellipse 46% 36% at 82% 76%,rgba(31,186,125,.12),transparent 70%),
+        var(--dark);
+    }
+    .manifest-title { position:absolute; left:6.2vw; top:calc(var(--nav) + 7svh); display:flex; gap:10px; align-items:center; color:var(--grey); letter-spacing:.03em; font-size:14.5px; font-weight:500 }
+    .manifest-title .shine { color:var(--mint-glow); width:18px }
+    .track {
+      display:flex; align-items:center; position:absolute; left:0; top:50%; width:max-content;
+      font-size:min(7.6vw,12.5svh); line-height:1.24; font-weight:600; white-space:nowrap; letter-spacing:-.04em;
+    }
+    .segment { position:relative; display:inline-block; letter-spacing:-.025em }
+    .segment em { color:var(--grey); font-style:normal; font-weight:400 }
+    .dash { color:rgba(216,196,243,.32); margin:0 .4em; font-weight:400 }
+    .sticker {
+      position:absolute; display:flex; align-items:center; gap:.38em; padding:.38em .76em .44em;
+      z-index:1; font-size:.3em; font-family:var(--mono); font-weight:500; letter-spacing:-.02em;
+      background:rgba(216,196,243,.1); color:var(--white); border:1px solid rgba(216,196,243,.28); border-radius:.68em; left:var(--x); top:var(--y);
+      box-shadow:0 10px 24px #04050c90; backdrop-filter:blur(8px);
+      transform:rotate(var(--r)); transform-origin:center; white-space:nowrap;
+    }
+    .sticker svg { width:1em; height:1em }
+    .shine { fill:currentColor; width:1em; height:1em }
+    .segment > .shine { position:absolute; width:.52em; height:.52em; left:var(--x); top:var(--y); color:var(--tone) }
+    .rail { position:absolute; bottom:10%; left:6.2vw; right:6.2vw; display:flex; align-items:center; gap:24px; font:14px var(--mono); color:var(--grey) }
+    .rail b { color:var(--white); font-weight:600 }
+    .rail-line { height:1px; flex:1; background:rgba(255,255,255,.16) }
+    .rail-line span { display:block; height:100%; background:linear-gradient(90deg,var(--lilac),var(--mint-glow)) }
+    .rail a { display:flex; gap:8px; align-items:center; font:500 14.5px var(--display); padding:10px 0; color:var(--white) }
+
+    /* Act 5: Interactive Live Handoff Lab (Input -> Real Hook Injection Slice) */
+    #lab {
+      position:relative; z-index:4; background:var(--dark); color:var(--white);
+      padding:clamp(76px,11svh,128px) 6.2vw clamp(68px,9svh,108px);
+      border-top:1px solid var(--dark-line);
+      overflow:hidden;
+    }
+    #lab::before {
+      content:''; position:absolute; inset:0; pointer-events:none;
+      background:
+        radial-gradient(ellipse 62% 52% at 72% 18%,rgba(110,68,204,.22),transparent 70%),
+        radial-gradient(ellipse 42% 38% at 18% 82%,rgba(31,186,125,.12),transparent 68%),
+        radial-gradient(rgba(216,196,243,.07) 1px,transparent 1px);
+      background-size:100% 100%,100% 100%,26px 26px;
+    }
+    .lab-wrap { position:relative; z-index:1; max-width:1280px; margin:0 auto }
+    .lab-head { display:flex; align-items:flex-end; justify-content:space-between; gap:28px; flex-wrap:wrap; margin-bottom:34px }
+    .lab-head h2 { font-size:clamp(32px,4.1vw,58px); line-height:1.14 }
+    .lab-head h2 span { color:var(--lilac) }
+    .lab-head p { max-width:40ch; color:var(--grey); font-size:16px; line-height:1.68 }
+    .lab-tabs { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:24px }
+    .lab-tab {
+      display:inline-flex; align-items:center; gap:9px; padding:11px 18px; border-radius:999px;
+      font-size:14px; font-weight:500; color:var(--grey);
+      background:rgba(255,255,255,.04); border:1px solid var(--dark-line);
+      transition:all .26s var(--ease);
+    }
+    .lab-tab:hover { color:var(--white); border-color:rgba(216,196,243,.34) }
+    .lab-tab[aria-selected="true"] {
+      color:#fff; background:linear-gradient(135deg,rgba(110,68,204,.46),rgba(110,68,204,.2));
+      border-color:rgba(134,247,202,.52); box-shadow:0 8px 24px -10px rgba(110,68,204,.6);
+    }
+    .lab-tab i { width:7px; height:7px; border-radius:50%; background:var(--mint-glow); opacity:.45 }
+    .lab-tab[aria-selected="true"] i { opacity:1; box-shadow:0 0 10px var(--mint-glow) }
+
+    .lab-grid { display:grid; grid-template-columns:.88fr 1.12fr; gap:20px; align-items:stretch }
+    .lab-pane {
+      background:linear-gradient(160deg,rgba(24,27,42,.92),rgba(16,18,29,.96));
+      border:1px solid var(--dark-line); border-radius:20px; padding:24px;
+      display:flex; flex-direction:column; gap:18px; position:relative; overflow:hidden;
+      box-shadow:0 24px 60px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.06);
+    }
+    .lab-pane.output { border-color:rgba(134,247,202,.28) }
+    .lab-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; font:500 12.5px var(--mono); color:var(--grey); padding-bottom:14px; border-bottom:1px solid rgba(255,255,255,.08) }
+    .lab-badge { display:inline-flex; align-items:center; gap:7px; padding:4px 10px; border-radius:999px; background:rgba(134,247,202,.12); color:var(--mint-glow); font-size:12px }
+    .lab-badge::before { content:''; width:6px; height:6px; border-radius:50%; background:var(--mint-glow); box-shadow:0 0 8px var(--mint-glow) }
+    .lab-source-box {
+      padding:14px 16px; border-radius:14px; background:rgba(110,68,204,.12);
+      border:1px solid rgba(216,196,243,.2); font-size:13.5px; line-height:1.6; color:#e7e2f8;
+    }
+    .lab-source-box strong { display:block; font:600 12px var(--mono); color:var(--lilac); margin-bottom:6px; letter-spacing:.02em }
+    .lab-flow-connector {
+      display:flex; align-items:center; gap:10px; padding:6px 12px;
+      font:500 12px var(--mono); color:var(--mint-glow); opacity:.9;
+    }
+    .lab-flow-connector::before,.lab-flow-connector::after {
+      content:''; flex:1; height:1px; background:linear-gradient(90deg,transparent,rgba(134,247,202,.42),transparent);
+    }
+    .lab-prompt {
+      margin-top:0; padding:16px 18px; border-radius:14px; background:rgba(255,255,255,.045);
+      border:1px solid rgba(255,255,255,.11);
+    }
+    .lab-prompt small { display:block; font:500 11.5px var(--mono); color:var(--grey); margin-bottom:8px }
+    .lab-prompt p { font-size:17px; font-weight:500; color:#fff; line-height:1.5 }
+
+    .lab-blocks { display:flex; flex-direction:column; gap:12px; animation:lab-fade .32s var(--ease) }
+    @keyframes lab-fade { from { opacity:0; transform:translateY(6px) } }
+    .lab-block {
+      padding:13px 15px; border-radius:13px; background:rgba(255,255,255,.035);
+      border:1px solid rgba(255,255,255,.09); font-size:13.5px; line-height:1.62; color:#dde1f2;
+    }
+    .lab-block.hit-skill { border-color:rgba(134,247,202,.32); background:rgba(31,186,125,.08) }
+    .lab-block.hit-pitfall { border-color:rgba(216,196,243,.34); background:rgba(110,68,204,.14) }
+    .lab-block header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:5px; font:600 12px var(--mono) }
+    .lab-block.hit-skill header { color:var(--mint-glow) }
+    .lab-block.hit-pitfall header { color:var(--lilac) }
+    .lab-block.hit-doc header { color:#9ed4ff }
+    .lab-block code { font:500 12px var(--mono); color:#b9c0d9; word-break:break-all }
+    .lab-foot { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:auto; padding-top:10px; border-top:1px solid rgba(255,255,255,.07); font:500 12px var(--mono); color:var(--grey) }
+
+    /* Act 6: Download & Real Client Showcase */
+    #download {
+      background:var(--dark); color:var(--white); position:relative; min-height:100svh;
+      padding:clamp(76px,10svh,112px) 6.2vw 0; display:flex; flex-direction:column; justify-content:space-between;
+      border-top:1px solid var(--dark-line); overflow:hidden;
+    }
+    .launch { flex:1; display:grid; grid-template-columns:.88fr 1.12fr; gap:4vw; width:100%; max-width:1540px; margin:auto; align-items:center; padding:5svh 0 7svh }
+    .pitch { position:relative; z-index:1 }
+    .pitch h2 { font-size:min(4.8vw,7.8svh,96px); line-height:1.18; margin-bottom:.46em }
+    .pitch h2 span { color:var(--grey) }
+    .proof { padding:0; list-style:none; display:flex; flex-direction:column; gap:12px; font-size:clamp(15px,1.12vw,20px); font-weight:400 }
+    .proof li { display:flex; align-items:center; gap:11px; color:#d7daf0 }
+    .proof .ico { color:var(--mint-glow); width:1.1em; stroke-width:2 }
+    .launch .actions { justify-content:flex-start; flex-wrap:wrap; margin-top:34px }
+    .launch .pill { font-size:15px; padding:0 21px; gap:10px }
+    .launch .ghost { color:var(--white); border-color:rgba(216,196,243,.28); background:rgba(255,255,255,.04); box-shadow:none }
+    .launch .copy .terminal { color:var(--mint-glow) }
+    .release { grid-template-columns:minmax(0,1fr) minmax(0,1.04fr); text-align:left }
+    .release h2 { font-size:clamp(36px,4vw,62px); display:flex; align-items:baseline; gap:6px 16px; flex-wrap:wrap; margin-bottom:12px }
+    .release h2 small { color:var(--lilac); font-size:16px; font-weight:500; letter-spacing:0 }
+    .release p { font-size:14px; color:#bcc0d6; line-height:1.65; text-wrap:pretty }
+    .release code { font-family:var(--mono); color:var(--white); font-size:.96em; white-space:nowrap }
+    .packages { margin:22px 0 14px }
+    .package { padding:14px 0; border-top:1px solid var(--dark-line); display:grid; grid-template-columns:auto 1fr; gap:8px 15px; align-items:center }
+    .package:last-child { border-bottom:1px solid var(--dark-line) }
+    .package h3 { font-size:20px; line-height:1.3; letter-spacing:-.02em }
+    .package h3 small { display:block; font-size:13px; color:var(--grey); font-weight:500; letter-spacing:0 }
+    .package p { grid-column:1/-1; font-size:13.5px }
+    .variants,.extras { display:flex; flex-wrap:wrap; align-items:center }
+    .variants { gap:8px; justify-content:flex-end }
+    .variants a { display:grid; grid-template-columns:auto 1fr; gap:1px 11px; align-items:center; flex:1; min-width:max-content; max-width:158px; padding:8px 14px; border-radius:12px; background:#d8c4f312; border:1px solid #d8c4f33d; font-size:15px; font-weight:600 }
+    .variants .ico { grid-row:1/3; color:var(--mint-glow); width:18px }
+    .variants small { grid-column:2; color:#bbc0d7; font-weight:400; font-size:12px; font-variant-numeric:tabular-nums }
+    .variants a:hover { background:#d8c4f324; border-color:var(--lilac) }
+    .extras { gap:0 22px; position:relative; font-size:14px }
+    .extras a,.extras button { display:inline-flex; align-items:center; min-height:42px; gap:6px; color:var(--lilac) }
+    .extras :is(a,button):hover { color:var(--mint-glow); text-decoration:underline; text-underline-offset:4px }
+    .extras .ico { width:1.08em }
+    .release :is(a,button) { scroll-margin-top:calc(var(--nav) + 12px) }
+    .release :focus-visible { outline-color:var(--mint-glow) }
+    #developer-files { margin-top:30px }
+    #developer-files h3 { font-size:18px; margin-bottom:6px }
+    #developer-files .extras { gap:0 20px }
+    #developer-files button { text-decoration:underline; text-underline-offset:4px }
+    @media (max-width:1120px) and (min-width:1021px), (max-width:490px) {
+      .package { grid-template-columns:1fr }
+      .package h3 small { display:inline; margin-left:9px }
+      .variants { justify-content:flex-start }
+      .variants a { max-width:none; gap:0 7px; padding:8px 10px; font-size:14px }
+    }
+    .github { display:inline-flex; gap:8px; align-items:center; padding:11px 4px; font-size:15.5px; color:var(--lilac) }
+    .github .ico { width:15px; transform:rotate(-45deg) }
+
+    /* Framed Real App Showcase */
+    .preview { position:relative; isolation:isolate }
+    .preview::before {
+      content:''; position:absolute; z-index:-1; inset:-24% -18%;
+      background:radial-gradient(ellipse in oklch,rgba(124,75,200,.42) 0%,rgba(31,186,125,.14) 48%,transparent 74%);
+      pointer-events:none; filter:blur(10px);
+    }
+    .app-frame {
+      border-radius:18px; overflow:hidden;
+      background:#161826;
+      border:1px solid rgba(216,196,243,.24);
+      box-shadow:0 42px 100px rgba(0,0,0,.64),0 0 0 1px rgba(255,255,255,.06);
+    }
+    .app-frame-bar {
+      display:flex; align-items:center; justify-content:space-between; padding:10px 16px;
+      background:linear-gradient(180deg,#1c1f30,#161826);
+      border-bottom:1px solid rgba(255,255,255,.07);
+      font:500 12px var(--mono); color:var(--grey);
+    }
+    .app-dots { display:flex; gap:7px }
+    .app-dots i { width:9px; height:9px; border-radius:50%; background:rgba(255,255,255,.18) }
+    .app-dots i:first-child { background:#ff6b6b }
+    .app-dots i:nth-child(2) { background:#f5b841 }
+    .app-dots i:nth-child(3) { background:#3ce89e }
+    .app-live-pill { display:inline-flex; align-items:center; gap:6px; color:var(--mint-glow); font-size:11.5px }
+    .app-live-pill::before { content:''; width:6px; height:6px; border-radius:50%; background:var(--mint-glow) }
+    .app-frame img { display:block; width:100%; height:auto }
+
+    footer { border-top:1px solid var(--dark-line); display:flex; align-items:center; justify-content:space-between; min-height:94px; gap:24px; color:var(--grey); font-size:14px }
+    footer .brand { font-size:22px; color:var(--white) }
+    .back { display:flex; gap:8px; align-items:center; padding:12px 0; color:var(--white) }
+    .back .ico { transform:rotate(180deg) }
+
+    dialog {
+      position:fixed; inset:0; margin:auto; width:min(calc(100% - 32px),500px); max-height:88svh;
+      padding:32px; background:var(--paper); color:var(--ink); border:1px solid rgba(110,68,204,.16); border-radius:24px;
+      box-shadow:0 24px 100px #0006; opacity:0; transform:translateY(10px) scale(.98);
+      transition:opacity .2s,transform .26s var(--ease),display .26s allow-discrete,overlay .26s allow-discrete;
+    }
+    dialog[open] { opacity:1; transform:none }
+    dialog::backdrop { background:#08091280; backdrop-filter:blur(8px); opacity:0; transition:opacity .22s,display .25s allow-discrete,overlay .25s allow-discrete }
+    dialog[open]::backdrop { opacity:1 }
+    @starting-style { dialog[open] { opacity:0; transform:translateY(12px) scale(.98) } dialog[open]::backdrop { opacity:0 } }
+    html:has(dialog[open]) { overflow:hidden }
+    dialog h2 { font-size:26px; padding-right:30px }
+    dialog p { font-weight:400; font-size:15px; margin-top:15px; line-height:1.7; color:#424054 }
+    dialog .code { display:block; overflow-wrap:anywhere; user-select:all; padding:14px 16px; margin:16px 0; border:1px solid rgba(110,68,204,.18); border-radius:12px; background:#fff; font:13px/1.65 var(--mono); color:var(--ink); white-space:pre-wrap }
+    dialog .guide-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:4px }
+    dialog .pill { min-height:44px; padding:0 20px; font-size:14.5px }
+    dialog .guide-link { display:inline-flex; align-items:center; gap:7px; min-height:44px; padding:0 18px; border-radius:999px; border:1px solid rgba(110,68,204,.24); background:#fff; color:var(--brand-deep); font-size:14.5px; font-weight:600; transition:all .24s var(--ease) }
+    dialog .guide-link:hover { background:rgba(110,68,204,.08); border-color:var(--brand) }
+    dialog .guide-link .ico { width:14px; transform:rotate(-45deg) }
+    dialog .guide-note { font-size:13.5px; color:var(--muted); margin-top:16px }
+    .close { display:grid; place-items:center; position:absolute; right:18px; top:18px; width:40px; height:40px; border-radius:50%; background:rgba(22,24,36,.07) }
+    .notice { position:fixed; z-index:60; bottom:20px; left:50%; width:max-content; max-width:90%; padding:12px 22px; border-radius:16px; box-shadow:0 8px 28px rgba(10,10,28,.2); text-align:center; font-size:14px; background:var(--ink); color:var(--white); border:1px solid rgba(216,196,243,.22); transform:translateX(-50%); transition:opacity .25s; pointer-events:none }
+    .notice:empty { opacity:0 }
+
+    @media (hover:hover) and (pointer:fine) {
+      .pill:hover { transform:translateY(-2px); background:#25283a; color:#fff }
+      .pill:active { transform:scale(.965) }
+      .pill.primary:hover { background:linear-gradient(135deg in oklch,#895de6 0%,#6639ca 100%); box-shadow:0 16px 36px -10px rgba(110,68,204,.7) }
+      .ghost:hover { background:#fff; color:var(--ink); border-color:rgba(110,68,204,.34) }
+      .dark-nav .get:hover,.launch .light:hover { background:#fff; color:var(--dark) }
+      .launch .ghost:hover { background:rgba(255,255,255,.1); color:#fff; border-color:rgba(216,196,243,.45) }
+      .pill:hover .arrow { transform:translateX(4px) }
+      .primary:hover .arrow,.hint:hover .ico { transform:translateY(3px) }
+      .steps a:hover,.github:hover { color:var(--brand) }
+      .dark-nav .github:hover,#download .github:hover { color:var(--mint-glow) }
+    }
+
+    /* Snappy non-blanking entrance */
+    @keyframes appear { from { opacity:0; transform:translateY(10px) } }
+    @keyframes deal { from { opacity:0; transform:translate3d(0,32svh,0) rotate(6deg) } to { opacity:1; transform:none } }
+    @media (prefers-reduced-motion:no-preference) {
+      .arrive .hero-pet { animation:appear .45s var(--ease) backwards }
+      .arrive .headline { animation:appear .48s .05s var(--ease) backwards }
+      .arrive .lead { animation:appear .48s .11s var(--ease) backwards }
+      .arrive .sources { animation:appear .48s .16s var(--ease) backwards }
+      .arrive .hero .actions { animation:appear .48s .22s var(--ease) backwards }
+      .arrive .tile:nth-child(-n+6) .painting { animation:deal .65s calc(.08s + var(--order)*.04s) var(--ease) backwards }
+    }
+
+    @media (max-width:1020px) {
+      :root { --edge:28px }
+      .links { font-size:13.5px; gap:18px; padding:4px 16px }
+      .brand { font-size:23px }
+      .get { font-size:13.5px; padding:0 16px; min-height:40px; gap:8px }
+      .note { max-width:60vw }
+      .lab-grid { grid-template-columns:1fr }
+      .launch { grid-template-columns:1fr; gap:44px }
+    }
+    @media (max-width:819px) {
+      :root { --edge:18px; --nav:68px }
+      .navbar { grid-template-columns:1fr auto auto; gap:12px }
+      .get { font-size:13px; min-height:38px; padding:0 14px 0 16px }
+      .brand { gap:7px }
+      .menu { display:grid; width:38px; height:38px; position:relative; margin-right:-6px; place-items:center }
+      .menu::before,.menu::after { content:''; position:absolute; width:20px; height:2px; border-radius:2px; background:currentColor; transform:translateY(-3px); transition:transform .32s var(--ease) }
+      .menu::after { transform:translateY(3px) }
+      .menu-open .menu::before { transform:rotate(45deg) }
+      .menu-open .menu::after { transform:rotate(-45deg) }
+      .links { position:absolute; top:calc(100% + 4px); right:14px; left:14px; background:var(--nav-bg); border-radius:18px; padding:12px 24px; box-shadow:0 16px 46px #14152626; display:grid; gap:0; font-size:15.5px; visibility:hidden; opacity:0; pointer-events:none; transform:translateY(-10px); transition:opacity .2s,transform .28s var(--ease),visibility 0s .25s }
+      .menu-open .links { visibility:visible; opacity:1; transform:none; pointer-events:auto; transition-delay:0s }
+      .links a+a { border-top:1px solid color-mix(in srgb,currentColor 12%,transparent) }
+      .links a::before { left:-12px }
+      .on-sky .links a { color:var(--ink) }
+      .launch { text-align:center }
+      .pitch h2 { font-size:clamp(38px,8.8vw,64px) }
+      .proof { flex-direction:row; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px 16px; font-size:14px }
+      .launch .actions { margin-top:26px; justify-content:center }
+      .preview { width:100% }
+      footer { min-height:84px; font-size:13px; gap:12px }
+      footer .brand { font-size:19px }
+    }
+    @media (max-width:1020px) {
+      .release { max-width:630px; text-align:left; padding-top:3svh }
+      .release h2 { font-size:38px }
+      .release .app-frame-bar { gap:12px; flex-wrap:wrap }
+      .release .app-live-pill { display:none }
+    }
+    @media (max-width:1024px) and (orientation:portrait), (max-width:620px) and (min-height:560px) {
+      :root { --headline:min(16.5vw,8.8svh); --card:min(36vw,18.5svh) }
+      .opening { top:11.5% }
+      .hero-pet { width:82px; height:82px; margin-bottom:10px }
+      .headline { flex-direction:column; align-items:center; line-height:1.08 }
+      .comma { margin-right:-.42em; width:.42em }
+      .lead { margin-top:14px; font-size:15px }
+      .sources { font-size:12.5px; max-width:28em; margin-top:6px }
+      .hero .actions { gap:9px; margin-top:16px }
+      .hero .actions .secondary-jump { display:none }
+      .hero .pill { font-size:13.5px; min-height:44px; padding:0 16px; gap:8px }
+      .copy code { font-size:13px }
+      .hint { bottom:2.5%; font-size:11px }
+      .process h2 { font-size:min(7.8vw,5svh,48px); line-height:1.42 }
+      .note { max-width:min(88%,29em); font-size:14.5px; margin-top:14px; line-height:1.7 }
+      .workflow { top:33% }
+      .steps { font-size:13.5px; gap:4.5vw }
+      .chapter h3 { font-size:min(7.8vw,46px); line-height:1.28 }
+      .chapter p { max-width:88% }
+      .sky h2 { font-size:min(8.2vw,5.4svh) }
+      .cube-rig { width:min(74vw,330px); top:52% }
+      .cube-shadow { top:79%; width:min(52vw,230px) }
+      .track { font-size:min(13vw,7.6svh) }
+      .sticker { font-size:.38em }
+      .lab-pane { padding:18px }
+      .lab-head h2 { font-size:32px }
+      .launch .pill { min-height:44px; padding:0 14px; font-size:13px }
+    }
+    @media (prefers-reduced-motion:reduce) {
+      *,*::before,*::after,dialog::backdrop { animation:none!important; transition:none!important; scroll-behavior:auto!important }
+      #story,#manifesto,.pin { height:auto; margin:0; position:relative; top:auto; pointer-events:auto }
+      .deck { position:relative; height:100svh; overflow:hidden }
+      .process,.workflow,.sky,.track,.manifest-title { position:relative; inset:auto; transform:none; opacity:1 }
+      .process,.workflow { padding:calc(var(--nav) + 30px) var(--edge) 60px }
+      .steps,.veil,.rail,.dash { display:none }
+      .chapters { gap:56px }
+      .chapter { grid-area:auto; opacity:1; visibility:visible }
+      .sky { height:90svh }
+      #manifesto { padding:calc(var(--nav) + 32px) 6.2vw 10svh }
+      .track { width:100%; display:flex; flex-direction:column; align-items:flex-start; gap:1.2em; font-size:clamp(32px,6.4vw,84px); white-space:normal }
+      .segment .sticker { position:relative; inset:auto; width:max-content; margin:.4em 0; transform:none; font-size:max(13px,.32em) }
+      .navbar::before { opacity:1 }
+    }
+  </style>
+  <noscript><style>[data-guide] {display:none!important}</style></noscript>
+</head>
+<body>
+  <svg class="defs" aria-hidden="true">
+    <symbol id="cube" viewBox="0 0 160 160">
+      <g fill="#252730"><rect x="62" y="112" width="15" height="14" rx="3"/><rect x="113" y="112" width="15" height="14" rx="3"/><rect x="49" y="61" width="62" height="38" rx="5"/></g>
+      <g fill="#aeb0ba"><rect x="77" y="48" width="25" height="15" rx="3"/><rect x="57" y="95" width="28" height="15" rx="3"/></g>
+      <path d="M34 30H69V47H88V62H54V91H70V107H34V91H18V48H34Z" fill="#7c4bc8"/>
+      <path d="M103 59H122V76H140V113H73V97H91V59Z" fill="#d7c0f0"/>
+      <g fill="#b9f7ce"><rect x="64" y="72" width="9" height="9" rx="1.3"/><rect x="83" y="72" width="9" height="9" rx="1.3"/></g>
+    </symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v17M5 13l7 7 7-7"/></symbol>
+    <symbol id="sheets" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15.8 5A2 2 0 0 0 13.7 3H5.5A2.5 2.5 0 0 0 3 5.5V14a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="star" viewBox="0 0 32 32"><path d="M16 0C17.5 11.2 20.8 14.5 32 16 20.8 17.5 17.5 20.8 16 32 14.5 20.8 11.2 17.5 0 16 11.2 14.5 14.5 11.2 16 0"/></symbol>
+    <symbol id="agent-codex" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></symbol>
+    <symbol id="agent-claude" viewBox="0 0 24 24"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></symbol>
+    <symbol id="agent-antigravity" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"/></symbol>
+    <symbol id="agent-cursor" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M22.106 5.68L12.5.135a.998.998 0 00-.998 0L1.893 5.68a.84.84 0 00-.419.726v11.186c0 .3.16.577.42.727l9.607 5.547a.999.999 0 00.998 0l9.608-5.547a.84.84 0 00.42-.727V6.407a.84.84 0 00-.42-.726zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59.59 0 00-.295-.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514z"/></symbol>
+    <symbol id="agent-qoder" viewBox="0 0 24 24"><path d="M12 2.4c-5.3 0-9.6 4.3-9.6 9.6s4.3 9.6 9.6 9.6c2.1 0 4-.67 5.55-1.82l2.45 2.45 1.7-1.7-2.4-2.4A9.55 9.55 0 0021.6 12c0-5.3-4.3-9.6-9.6-9.6zm0 3.2a6.4 6.4 0 110 12.8 6.4 6.4 0 010-12.8z"/></symbol>
+    <symbol id="agent-pi" viewBox="0 0 20 20"><path d="M3.1 5.4h13.8M6.1 5.5v8.8m7.8-8.8v8.8M4.3 14.3h3.6m4.2 0h3.6"/></symbol>
+  </svg>
+
+  <nav class="navbar" aria-label="主导航">
+    <a href="#home" class="brand" aria-label="Kada 首页"><svg class="logo" aria-hidden="true"><use href="#cube"/></svg>Kada</a>
+    <div class="links" id="links">
+      <a href="#home" aria-current="location">首页</a>
+      <a href="#story">记忆流转</a>
+      <a href="#companion">3D 伴侣</a>
+      <a href="#lab">检索示例</a>
+      <a href="#download">下载</a>
+    </div>
+    <a href="#download" class="pill get"><span>下载 Mac 版</span><svg class="ico arrow" aria-hidden="true"><use href="#right"/></svg></a>
+    <button class="menu" aria-label="展开导航" aria-controls="links" aria-expanded="false"></button>
+  </nav>
+
+  <main>
+    <section id="story" aria-label="从本机记忆到跨 Agent 中枢">
+      <header id="home" class="hero">
+        <div class="opening">
+          <div class="hero-pet" id="hero-pet" role="button" tabindex="0" aria-label="点击与 3D Kada 互动">
+            <img class="hero-pet-fallback" src="./assets/kada-cube-3d.png" alt="Kada C6 3D 伴侣" decoding="async" draggable="false">
+            <div class="hero-pet-stage" id="hero-3d-stage" aria-hidden="true"></div>
+            <span class="pet-tip">点我戳一下</span>
+          </div>
+          <h1 class="headline" aria-label="先认识你，再干活"><span class="word">先认识你<span class="comma">，</span></span><span class="word">再干活</span></h1>
+          <p class="lead">允许本机读取后，在同一个项目里从 Codex 接到 Claude Code。</p>
+          <p class="sources">Codex<i class="dot-sep">·</i>Claude Code<i class="dot-sep">·</i>Antigravity<i class="dot-sep">·</i>Pi<i class="dot-sep">·</i>Qoder<i class="dot-sep">·</i>Qwen Code</p>
+          <div class="actions">
+            <a class="pill primary" href="#download"><span>下载 Mac 版</span><svg class="ico arrow" aria-hidden="true"><use href="#down"/></svg></a>
+            <a class="pill ghost secondary-jump" href="#lab">看跨工具拦截<svg class="ico arrow" aria-hidden="true"><use href="#right"/></svg></a>
+          </div>
+        </div>
+        <a class="hint" href="#story"><svg class="ico" aria-hidden="true"><use href="#down"/></svg>向下滚动探索</a>
+      </header>
+
+      <div class="pin stage">
+        <div class="deck" aria-hidden="true"></div>
+
+        <section class="process" aria-labelledby="process-title">
+          <h2 id="process-title">
+            <span class="line"><span class="muted">从散落会话</span><i class="chip" aria-hidden="true"><svg viewBox="0 0 160 160"><use href="#cube"/></svg></i><span>到跨工具活记忆</span></span>
+            <span class="line principles">零 Embedding <b>·</b> 会话读取可选 <b>·</b> 本机交接无需密钥</span>
+          </h2>
+          <p class="note">后台监听 6 大本机 AI 工具会话，把踩坑、红线、无损项目文档与 180+ 本地 Skill 织成 Wiki + BM25 图谱。</p>
+          <a class="pill" href="#read">看记忆如何流转<svg class="ico arrow" aria-hidden="true"><use href="#right"/></svg></a>
+        </section>
+
+        <section class="workflow" aria-label="跨 Agent 记忆工作流">
+          <div class="steps">
+            <a href="#read"><small>01</small>实时捕获</a>
+            <a href="#share"><small>02</small>精准注入</a>
+            <a href="#dream"><small>03</small>定时进化</a>
+          </div>
+          <div class="chapters">
+            <div id="read" class="chapter">
+              <h3>A 工具踩坑，<strong>B 工具直接拦截。</strong></h3>
+              <p class="note">授权后约每 30 秒扫描 Codex、Claude Code、Antigravity、Pi、Qoder 与 QwenWork，0 模型费用把纠偏红线实时写入 Wiki。</p>
+            </div>
+            <div id="share" class="chapter">
+              <h3>不用重讲，<strong>直注 Skill 与源码文档。</strong></h3>
+              <p class="note">Okapi BM25 + 1-hop 实体图谱毫秒级命中项目无损文档块与本地 SKILL.md 路径，通过原生 Hooks 与 stdio MCP 静默喂给新对话。</p>
+            </div>
+            <div id="dream" class="chapter">
+              <h3>单开关接入，<strong>越用越懂你。</strong></h3>
+              <p class="note">10 大 AI 工具一工具一总开关，自动合并 Hooks、MCP 与托管块规则。后台定时轻消化，所有变更支持一键回滚 Undo。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="sky" id="companion">
+          <div class="lens">
+            <img class="sky-backdrop" width="1344" height="756" src="./assets/dawn-sky-plate.jpg" alt="晨曦云层" loading="lazy" decoding="async">
+            <canvas class="sky-canvas" aria-hidden="true"></canvas>
+            <div class="cube-stage">
+              <div class="cube-shadow"></div>
+              <div class="cube-rig" id="sky-pet" role="button" tabindex="0" aria-label="点击与 3D Kada 伴侣互动">
+                <img src="./assets/kada-cube-3d.png" width="840" height="840" alt="Kada C6 3D 伴侣" loading="lazy" decoding="async">
+                <div class="sky-3d-stage" id="sky-3d-stage" aria-hidden="true"></div>
+                <span class="eye-glow"></span>
+              </div>
+            </div>
+          </div>
+          <h2>
+            <span class="corner north"><span class="soft">不止是</span><span>知识库</span></span>
+            <span class="corner south"><span>是常驻本机、</span><br><span class="soft">实时护航的</span><span>3D 伙伴</span></span>
+          </h2>
+        </section>
+        <div class="veil" aria-hidden="true"></div>
+      </div>
+    </section>
+
+    <section id="manifesto" aria-labelledby="manifest-title">
+      <div class="pin night">
+        <h2 class="manifest-title" id="manifest-title"><svg class="shine" aria-hidden="true"><use href="#star"/></svg>Kada 原则</h2>
+        <div class="track">
+          <span class="segment"><em>不发</em>问卷<span class="sticker" style="--x:16%;--y:-74%;--r:-9deg;--tone:#d8c4f3">6 工具监听</span></span>
+          <span class="dash">—</span>
+          <span class="segment">纠偏<em>只说一次</em><span class="sticker" style="--x:28%;--y:112%;--r:7deg;--tone:#86f7ca">Qoder → Codex</span><svg class="shine" style="--x:84%;--y:-58%;--tone:#86f7ca" aria-hidden="true"><use href="#star"/></svg></span>
+          <span class="dash">—</span>
+          <span class="segment"><em>零</em> Embedding<span class="sticker" style="--x:8%;--y:-84%;--r:6deg;--tone:#c5e6f6">Wiki + BM25</span></span>
+          <span class="dash">—</span>
+          <span class="segment">无损<em>源码文档</em><span class="sticker" style="--x:14%;--y:114%;--r:-8deg;--tone:#d8c4f3">180+ Skills</span><svg class="shine" style="--x:76%;--y:-60%;--tone:#d8c4f3" aria-hidden="true"><use href="#star"/></svg></span>
+          <span class="dash">—</span>
+          <span class="segment"><em>单开关</em>接入<span class="sticker" style="--x:12%;--y:-76%;--r:-6deg;--tone:#86f7ca">Hooks + MCP</span></span>
+          <span class="dash">—</span>
+          <span class="segment"><em>让每一个新</em> Agent，第一次见面就懂你。<span class="sticker" style="--x:34%;--y:110%;--r:7deg;--tone:#86f7ca">一键 Undo</span><svg class="shine" style="--x:92%;--y:-72%;--tone:#86f7ca" aria-hidden="true"><use href="#star"/></svg></span>
+        </div>
+        <div class="rail">
+          <span aria-hidden="true"><b>01</b> / 06</span><div class="rail-line"><span></span></div>
+          <a href="#lab">看真实拦截效果<svg class="ico" aria-hidden="true"><use href="#down"/></svg></a>
+        </div>
+      </div>
+    </section>
+
+    <section id="lab" aria-labelledby="lab-title">
+      <div class="lab-wrap">
+        <div class="lab-head">
+          <div>
+            <h2 id="lab-title">真机实测：<span>输入 → 实时注入</span></h2>
+          </div>
+          <p>切换下方三个示例，查看本地检索结果。使用云模型或外部客户端时，相关内容可能发送给对应服务。</p>
+        </div>
+
+        <div class="lab-tabs" role="tablist" aria-label="真实拦截场景">
+          <button class="lab-tab" role="tab" aria-selected="true" data-scene="ui"><i></i>Qoder 纠偏 → Codex 拦截</button>
+          <button class="lab-tab" role="tab" aria-selected="false" data-scene="port"><i></i>端口防误杀 + 无损文档块</button>
+          <button class="lab-tab" role="tab" aria-selected="false" data-scene="code"><i></i>工程底线 + 规范 Skill 直注</button>
+        </div>
+
+        <div class="lab-grid">
+          <div class="lab-pane">
+            <div class="lab-bar">
+              <span id="lab-src-label">SOURCE · LIVE MEMORY BUS</span>
+              <span class="lab-badge">0 LLM 成本捕获</span>
+            </div>
+            <div class="lab-source-box">
+              <strong id="lab-capture-from">刚刚捕获自 Qoder · kada</strong>
+              <span id="lab-capture-text">“只要是刷新这个功能和按钮都删除处理，这是之前实现的弊病，UI 设计上本身没必要。”</span>
+            </div>
+            <div class="lab-flow-connector"><span>↓ 实时写入本地 Wiki + BM25 索引</span></div>
+            <div class="lab-prompt">
+              <small id="lab-target-label">下一轮你在 Codex / Claude Code 中提问：</small>
+              <p id="lab-prompt-text">帮我给 kada 页面加个刷新按钮，重新设计前端 UI</p>
+            </div>
+          </div>
+
+          <div class="lab-pane output">
+            <div class="lab-bar">
+              <span>KADA HOOK · UserPromptSubmit 自动注入</span>
+              <span class="lab-badge" id="lab-engine-tag">BM25 + 实体图谱</span>
+            </div>
+            <div class="lab-blocks" id="lab-output"></div>
+            <div class="lab-foot">
+              <span>本机索引 · Markdown</span>
+              <span id="lab-score-meta">命中：2 个 Skill · 1 条跨工具红线 · 1 段无损文档</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" aria-labelledby="launch-title">
+      <div class="launch release">
+        <div class="pitch">
+          <h2 id="launch-title">下载 Kada <small>候选版 0.8.2-rc.1</small></h2>
+          <div id="release-files">
+            <p id="runtime-note">在苹果菜单里打开「关于本机」。M 系列选 Apple 芯片版，Intel 处理器选 Intel 版。</p>
+            <div class="packages">
+              <section class="package">
+                <h3>macOS <small>13.5+ · DMG</small></h3>
+                <div class="variants">
+                  <a data-file="mac-arm64" href="https://github.com/muzizhi7/kada/releases/download/v0.8.2-rc.1/Kada-0.8.2-rc.1-mac-arm64.dmg" download aria-label="下载 Kada Mac Apple 芯片版，97.6 MB"><svg class="ico" aria-hidden="true"><use href="#down"/></svg>Apple 芯片<small>97.6 MB</small></a>
+                  <a data-file="mac-x64" href="https://github.com/muzizhi7/kada/releases/download/v0.8.2-rc.1/Kada-0.8.2-rc.1-mac-x64.dmg" download aria-label="下载 Kada Mac Intel版，99.3 MB"><svg class="ico" aria-hidden="true"><use href="#down"/></svg>Intel<small>99.3 MB</small></a>
+                </div>
+                <p>打开 DMG，将 Kada 拖到「应用程序」，双击启动本地控制台。已内置 Node.js，建议安装 Git。</p>
+                <p id="mac-signature">此版本使用临时签名，未做 Developer ID 发行签名和 Apple 公证。macOS 可能阻止首次启动。</p>
+              </section>
+            </div>
+            <div class="extras">
+              <a data-file="checksums" href="https://github.com/muzizhi7/kada/releases/download/v0.8.2-rc.1/SHA256SUMS.txt" download><svg class="ico" aria-hidden="true"><use href="#down"/></svg>SHA-256 校验清单</a>
+              <a href="https://github.com/muzizhi7/kada/releases/tag/v0.8.2-rc.1">GitHub Release</a>
+              <a href="https://github.com/muzizhi7/kada/blob/v0.8.2-rc.1/docs/USAGE.md">使用说明</a>
+              <a href="https://github.com/muzizhi7/kada/blob/v0.8.2-rc.1/docs/PRIVACY.md">隐私说明</a>
+            </div>
+            <p>本机采集需要授权。云模型与接入的工具可能收到相关内容。</p>
+          </div>
+        </div>
+        <div>
+          <figure class="preview">
+            <div class="app-frame">
+              <div class="app-frame-bar">
+                <span class="app-dots"><i></i><i></i><i></i></span>
+                <span>Kada · 个人记忆中枢</span>
+                <span class="app-live-pill">3D 伴侣 · 实时监听</span>
+              </div>
+              <img width="1160" height="800" src="./assets/kada-app-preview.png" alt="Kada 新版桌面端个人画像、跨工具吸收记录与 3D Kada 伴侣" loading="lazy" decoding="async">
+            </div>
+          </figure>
+          <div id="developer-files">
+            <h3>命令行与源码</h3>
+            <div class="extras">
+              <button data-guide="install" aria-haspopup="dialog">npm 安装说明</button>
+              <a href="https://github.com/muzizhi7/kada/tree/v0.8.2-rc.1">查看源码</a>
+              <button data-guide="github" aria-haspopup="dialog">GitHub 构建指南</button>
+            </div>
+            <p>命令行安装和源码构建需要 Node.js ≥ 24.7.0 和 Git。npm 版本可能与此候选版不同。</p>
+          </div>
+        </div>
+      </div>
+      <footer>
+        <a class="brand" href="#home" aria-label="返回 Kada 首页"><svg class="logo" aria-hidden="true"><use href="#cube"/></svg>Kada</a>
+        <span>© 2026 Kada AI Labs</span>
+        <a class="back" href="#home">回到顶部<svg class="ico" aria-hidden="true"><use href="#down"/></svg></a>
+      </footer>
+    </section>
+  </main>
+
+  <dialog id="guide" aria-labelledby="guide-title">
+    <button class="close" aria-label="关闭"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    <h2 id="guide-title"></h2>
+    <p class="guide-text"></p>
+    <code class="code"></code>
+    <div class="guide-actions">
+      <button class="pill copy" data-copy=""><span class="guide-action"></span><svg class="ico copies" aria-hidden="true"><use href="#sheets"/></svg></button>
+      <a class="guide-link" id="guide-link" href="https://github.com/muzizhi7/kada" target="_blank" rel="noopener noreferrer"><span id="guide-link-label">打开 GitHub</span><svg class="ico" aria-hidden="true"><use href="#right"/></svg></a>
+    </div>
+    <p class="guide-note"></p>
+  </dialog>
+  <div class="notice" role="status" aria-live="polite"></div>
+
+  <script type="application/json" id="kada-downloads">{"version":"0.8.2-rc.1","revision":"f58c0b540f4fbb0ffc5d6806cb0b1d31cbed2a6c","distributionSignaturesVerified":false,"files":[{"id":"mac-arm64","url":"https://github.com/muzizhi7/kada/releases/download/v0.8.2-rc.1/Kada-0.8.2-rc.1-mac-arm64.dmg","bytes":97617241,"sha256":"57361f01eecd4c1f032674a8a413849e607edb705e35f5c9f5adb7d9ace1c6a3"},{"id":"mac-x64","url":"https://github.com/muzizhi7/kada/releases/download/v0.8.2-rc.1/Kada-0.8.2-rc.1-mac-x64.dmg","bytes":99320273,"sha256":"f3fec4d8c03d70cef096d779b9b6b0c9dab7535ae164b9373ad19185401b833e"},{"id":"checksums","url":"https://github.com/muzizhi7/kada/releases/download/v0.8.2-rc.1/SHA256SUMS.txt","bytes":190,"sha256":"7e0fbf8dc9b94b88c200d54a0dcc021291ee24394a5c900c95a270eba885c500"}]}</script>
+  <script src="./assets/kada-3d-widget.js" defer></script>
+  <script>
+    'use strict';
+    const $ = selector => document.querySelector(selector);
+    const all = selector => Array.from(document.querySelectorAll(selector));
+    const body = document.body;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const portrait = matchMedia('(max-width:1024px) and (orientation:portrait), (max-width:620px) and (min-height:560px)');
+    const clamp = x => Math.max(0, Math.min(1, x));
+    const mix = (a,b,t) => a + (b-a)*t;
+    const span = (a,b,x) => clamp((x-a)/(b-a));
+    function smooth(a,b,x) {
+      const t = span(a,b,x);
+      return t*t*(3 - 2*t);
+    }
+
+    // Mount Real 3D WebGL Kada C6 Pets after deferred 3D widget script loads (non-blocking first paint)
+    let hero3d = null, sky3d = null;
+    function initKada3DPets() {
+      if (typeof window.mountKada3D !== 'function' || reduced.matches || location.protocol==='file:') return;
+      const heroPet = $('#hero-pet');
+      const heroStage = $('#hero-3d-stage');
+      hero3d = window.mountKada3D(heroStage, {
+        modelUrl: './assets/kada-3d.glb',
+        cameraZ: 3.7,
+        scale: 1.98,
+        trackWindow: true,
+        clickToPoke: false,
+        onReady: () => heroPet.setAttribute('data-3d-ready', 'true'),
+      });
+      if (hero3d) {
+        const triggerPoke = () => hero3d.poke();
+        heroPet.addEventListener('click', triggerPoke);
+        heroPet.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); triggerPoke(); } });
+      }
+
+      const skyPet = $('#sky-pet');
+      const skyStage = $('#sky-3d-stage');
+      sky3d = window.mountKada3D(skyStage, {
+        modelUrl: './assets/kada-3d.glb',
+        cameraZ: 3.75,
+        scale: 1.98,
+        trackWindow: true,
+        clickToPoke: false,
+        lookStrength: 0.48,
+        onReady: () => skyPet.setAttribute('data-3d-ready', 'true'),
+      });
+      if (sky3d) {
+        sky3d.setActive(false);
+        const pokeSky = () => sky3d.poke();
+        skyPet.addEventListener('click', pokeSky);
+        skyPet.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pokeSky(); } });
+      }
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initKada3DPets, { once: true });
+    else initKada3DPets();
+
+    // 9x9 crisp pixel badges for Manifesto stickers
+    const colors = { k:'#161824', i:'#7c4bc8', m:'#22C98A', p:'#D8C4F3', w:'#F5F3FA' };
+    const icons = [
+      ['.kkkkkk..','.kwwwwkk.','.kwiiwkkk','.kwwwwwwk','.kwkkkkwk','.kwwwwwwk','.kwmmmwwk','.kwwwwwwk','.kkkkkkkk'],
+      ['....i...p','....i....','...iii...','..iiwii..','iiiwwwiii','..iiwii..','...iii...','.p..i....','....i....'],
+      ['...kkk...','.kkwwwkk.','.kwwwmik.','kwwwmmiwk','kwwmkmwwk','kwpmmwwwk','.kpmwwwk.','.kkwwwkk.','...kkk...'],
+      ['.kkkkkkk.','.kiiiiik.','.kiwwiik.','.kiiiiik.','.kiiiiik.','.kiiwiik.','.kiikiik.','.kik.kik.','.kk...kk.'],
+      ['....k....','...kik...','...kpk...','..kipik..','..kipik..','.kiipwwk.','.kiipwwk.','kippwwwwk','kkkkkkkkk'],
+      ['.....kkk.','....kmmmk','...km..mk','..km..mmk','..kkikkk.','.kmm..k..','km..mk...','kmmmk....','.kkk.....']
+    ];
+    function sprite(index) {
+      const paths = {};
+      icons[index % icons.length].forEach((row,y) => [...row].forEach((color,x) => {
+        if (color === '.') return;
+        paths[color] = (paths[color] || '') + 'M'+x+' '+y+'h1.02v1.02h-1.02Z';
+      }));
+      const svg = document.createElementNS($('.defs').namespaceURI,'svg');
+      svg.setAttribute('viewBox','0 0 9 9');
+      svg.setAttribute('shape-rendering','crispEdges');
+      svg.setAttribute('aria-hidden','true');
+      for (const [key,d] of Object.entries(paths)) {
+        const path = document.createElementNS(svg.namespaceURI,'path');
+        path.setAttribute('fill',colors[key]);
+        path.setAttribute('d',d);
+        svg.append(path);
+      }
+      return svg;
+    }
+
+    // 12 Cards synced to the real 2026 Irreplaceable Memory OS capabilities
+    const deck = $('.deck');
+    const memories = [
+      { name:'Codex', file:'Hooks + MCP', note:'下一轮直注踩坑红线', slot:0, kind:'agent', emblem:'agent-codex', filled:true,
+        bg:'linear-gradient(155deg,#ffffff,#ece9f7)', glow:'rgba(110,68,204,.16)', medBg:'linear-gradient(155deg,#ffffff,#f4f1fb)', medInk:'#161824', medShadow:'rgba(22,24,36,.18)', dot:'#6e44cc' },
+      { name:'Claude Code', file:'UserPromptSubmit', note:'Skill 路径与方法论', slot:1, kind:'agent', emblem:'agent-claude', filled:true,
+        bg:'linear-gradient(155deg,#fffaf6,#f5e4d8)', glow:'rgba(217,119,87,.22)', medBg:'linear-gradient(155deg,#fffdfb,#faefe8)', medInk:'#d97757', medShadow:'rgba(217,119,87,.26)', dot:'#d97757' },
+      { name:'Cursor', file:'stdio MCP', note:'零配置直连记忆库', slot:2, kind:'agent', emblem:'agent-cursor', filled:true, dark:true,
+        bg:'linear-gradient(155deg,#1d2033,#10121e)', glow:'rgba(134,247,202,.18)', medInk:'#f4f6fc', dot:'#86f7ca' },
+      { name:'Antigravity', file:'会话实时采集', note:'自动吸收协作偏好', slot:3, kind:'agent', emblem:'agent-antigravity', filled:true,
+        bg:'linear-gradient(155deg,#f4f8ff,#e2ecff)', glow:'rgba(43,109,246,.18)', medBg:'linear-gradient(155deg,#ffffff,#eff5ff)', medInk:'#2b6df6', medShadow:'rgba(43,109,246,.24)', dot:'#2b6df6' },
+      { name:'Qoder', file:'跨工具监听', note:'纠偏同步到全工具', slot:4, kind:'agent', emblem:'agent-qoder', filled:true,
+        bg:'linear-gradient(155deg,#f2fbf7,#ddf4ea)', glow:'rgba(31,186,125,.2)', medBg:'linear-gradient(155deg,#ffffff,#eefaf4)', medInk:'#159966', medShadow:'rgba(21,153,102,.22)', dot:'#1fba7d' },
+      { name:'Pi', file:'.pi/AGENTS.md', note:'技能与工作流直通', slot:5, kind:'agent', emblem:'agent-pi', filled:false,
+        bg:'linear-gradient(155deg,#f9f6ff,#eae2fa)', glow:'rgba(110,68,204,.18)', medBg:'linear-gradient(155deg,#ffffff,#f4efff)', medInk:'#532ca8', medShadow:'rgba(83,44,168,.2)', dot:'#6e44cc' },
+      { name:'跨工具总线', file:'LiveMemoryBus', note:'0 费用 30s 增量捕错', slot:6, kind:'bus',
+        bg:'linear-gradient(155deg,#f6f3ff,#e7defb)', glow:'rgba(110,68,204,.2)', dot:'#6e44cc' },
+      { name:'Wiki + BM25', file:'零 Embedding', note:'1-hop 实体图谱召回', slot:7, kind:'wiki', dark:true,
+        bg:'linear-gradient(155deg,#1d1b33,#11121e)', glow:'rgba(134,247,202,.2)', dot:'#86f7ca' },
+      { name:'无损文档块', file:'CLAUDE/README', note:'命令与端口零压缩', slot:8, kind:'chunks',
+        bg:'linear-gradient(155deg,#f3faf7,#e0f3eb)', glow:'rgba(31,186,125,.18)', dot:'#1fba7d' },
+      { name:'本地 Skill 路由', file:'180+ SKILL.md', note:'按意图直注精确路径', slot:9, kind:'skills',
+        bg:'linear-gradient(155deg,#f8f5ff,#ebe4fa)', glow:'rgba(110,68,204,.18)', dot:'#6e44cc' },
+      { name:'单开关接入', file:'10 大 AI 工具', note:'Hooks+MCP+规则合一', slot:10, kind:'switch',
+        bg:'linear-gradient(155deg,#f2f8fc,#e2eef7)', glow:'rgba(43,109,246,.16)', dot:'#2b6df6' },
+      { name:'定时自我消化', file:'可回滚 Undo', note:'越用越懂你', slot:11, kind:'digest',
+        bg:'linear-gradient(155deg,#fbf6f2,#f1e5dc)', glow:'rgba(217,119,87,.2)', dot:'#d97757' }
+    ];
+    function makeEl(tag, cls, text) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+    function makeMiniRow(texts, accent, tagText) {
+      const row = makeEl('div', 'mini-row' + (accent ? ' accent' : ''));
+      row.append(makeEl('span', '', texts));
+      if (tagText) row.append(makeEl('span', 'mini-tag', tagText));
+      return row;
+    }
+    function buildCardHero(item) {
+      if (item.kind === 'agent') {
+        const med = makeEl('div', 'medallion');
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('class', 'emblem' + (item.filled ? ' brand-fill' : ''));
+        svg.setAttribute('aria-hidden', 'true');
+        const use = document.createElementNS(ns, 'use');
+        use.setAttribute('href', '#' + item.emblem);
+        svg.append(use);
+        med.append(svg);
+        return med;
+      }
+      const art = makeEl('div', 'mini-art');
+      if (item.kind === 'bus') {
+        const bridge = makeEl('div', 'mini-bridge');
+        bridge.append(makeEl('span', '', 'Qoder'), makeEl('i', 'mini-pipe'), makeEl('span', '', 'Codex'));
+        art.append(bridge, makeMiniRow('✓ 实时捕获纠偏', true));
+        return art;
+      }
+      if (item.kind === 'wiki') {
+        art.append(makeMiniRow('Okapi BM25', true, '1-hop'), makeMiniRow('0 向量库 · 纯明文', false));
+        return art;
+      }
+      if (item.kind === 'chunks') {
+        art.append(makeMiniRow('README · 3301 端口', false), makeMiniRow('111 段无损原文', true));
+        return art;
+      }
+      if (item.kind === 'skills') {
+        art.append(makeMiniRow('oil-ui-pro/SKILL.md', true), makeMiniRow('empirical-engineering', false));
+        return art;
+      }
+      if (item.kind === 'switch') {
+        art.append(makeMiniRow('Hooks + MCP + 规则', false), makeMiniRow('1 键总开关生效', true));
+        return art;
+      }
+      const gauge = makeEl('div', 'mini-gauge');
+      gauge.append(makeEl('i'));
+      art.append(makeMiniRow('增量消化 · 6h 周期', false), gauge, makeMiniRow('↩ 随时一键 Undo', true));
+      return art;
+    }
+    const cards = memories.map((item,i) => {
+      const el = makeEl('div', 'tile');
+      el.style.setProperty('--order',[3,1,0,2,4,5][i] || 0);
+      const painting = makeEl('div', 'painting' + (item.dark ? ' dark' : ''));
+      painting.style.setProperty('--card-bg', item.bg);
+      painting.style.setProperty('--card-glow', item.glow);
+      painting.style.setProperty('--card-dot-color', item.dot);
+      if (item.medBg) painting.style.setProperty('--med-bg', item.medBg);
+      if (item.medInk) painting.style.setProperty('--med-ink', item.medInk);
+      if (item.medShadow) painting.style.setProperty('--med-shadow', item.medShadow);
+
+      const top = makeEl('div', 'card-top');
+      top.append(makeEl('span', 'card-file', item.file), makeEl('span', 'card-dot'));
+      const heroWrap = makeEl('div', 'card-hero');
+      heroWrap.append(buildCardHero(item));
+      const foot = makeEl('div', 'card-foot');
+      foot.append(makeEl('span', 'card-title', item.name), makeEl('span', 'card-note', item.note));
+      painting.append(top, heroWrap, foot);
+      el.append(painting);
+      const fine = matchMedia('(hover:hover) and (pointer:fine)');
+      el.addEventListener('pointermove', (ev) => {
+        if (!fine.matches || reduced.matches) return;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return;
+        const px = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+        const py = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
+        el.classList.add('is-hover');
+        painting.style.setProperty('--mx', (px * 100).toFixed(1) + '%');
+        painting.style.setProperty('--my', (py * 100).toFixed(1) + '%');
+        painting.style.setProperty('--rx', ((0.5 - py) * 16).toFixed(2) + 'deg');
+        painting.style.setProperty('--ry', ((px - 0.5) * 18).toFixed(2) + 'deg');
+        painting.style.setProperty('--lift', '-10px');
+        painting.style.setProperty('--sc', '1.05');
+      });
+      const resetTilt = () => {
+        el.classList.remove('is-hover');
+        painting.style.setProperty('--rx', '0deg');
+        painting.style.setProperty('--ry', '0deg');
+        painting.style.setProperty('--lift', '0px');
+        painting.style.setProperty('--sc', '1');
+      };
+      el.addEventListener('pointerleave', resetTilt);
+      el.addEventListener('click', () => {
+        const map = { agent: item.name === 'Qoder' || item.name === 'Codex' || item.name === 'Claude Code' ? 'ui' : 'port', bus: 'ui', wiki: 'port', chunks: 'port', skills: 'ui', switch: 'code', digest: 'code' };
+        const scene = map[item.kind] || 'ui';
+        renderLab(scene);
+        jump('lab', true);
+      });
+      deck.append(el);
+      return {el, slot:item.slot, pose:null};
+    });
+
+    // Interactive Live Handoff Lab (structured DOM rendering, zero innerHTML)
+    const labScenes = {
+      ui: {
+        from: '刚刚捕获自 Qoder · kada',
+        captured: '“只要是刷新这个功能和按钮都删除处理，这是之前实现的弊病，UI 设计上本身没必要。”',
+        target: '下一轮你在 Codex / Claude Code 中提问：',
+        prompt: '帮我给 kada 页面加个刷新按钮，重新设计前端 UI',
+        meta: '命中：2 个本地 Skill · 1 条跨工具红线 · 1 段无损文档',
+        blocks: [
+          { cls: 'hit-skill', head: '[Kada 命中本地 Skill · 可按路径直接读取]', tag: 'score 5.8', parts: [{ code: 'oil-ui-pro → ~/.claude/skills/oil-ui-pro/SKILL.md' }, { br: true }, { code: 'frontend-coding-guidelines → ~/.codex/skills/frontend-coding-guidelines/SKILL.md' }] },
+          { cls: 'hit-pitfall', head: '[跨工具实时红线 · 来自 Qoder → 自动拦截 Codex]', tag: 'score 26.4', parts: [{ text: '(踩坑·kada) 不要添加刷新按钮，类似冗余刷新控件全部删除；界面追求平静、结构化、一步可执行。' }] },
+          { cls: 'hit-doc', head: '[无损项目文档块 · kada/README.md]', tag: '原文直注', parts: [{ text: 'Kada 的本地控制台使用 React 和 Vite。修改界面后运行 npm run build 重新构建 dist，再验证页面。' }] }
+        ]
+      },
+      port: {
+        from: '索引自本机项目文档与运行记录 · dataops-agent-pi',
+        captured: '无损切分 CLAUDE.md / CODINGSTANDARD.md / README.md（111 段原文），不靠大模型压缩丢命令。',
+        target: '新开一个完全陌生的 Agent 会话提问：',
+        prompt: 'dataops-agent-pi 跑一下 3301 端口隔离测试',
+        meta: '命中：2 个本地 Skill · 1 条运行规范 · 2 段无损文档',
+        blocks: [
+          { cls: 'hit-skill', head: '[Kada 命中本地 Skill · 工程实验与评审]', tag: 'score 4.8', parts: [{ code: 'empirical-engineering → ~/.codex/skills/empirical-engineering/SKILL.md' }, { br: true }, { code: 'review-agent → ~/.codex/skills/.system/review-agent/SKILL.md' }] },
+          { cls: 'hit-pitfall', head: '[Wiki 运行规范 · 实体 1-hop 命中 dataops-agent-pi]', tag: 'score 37.8', parts: [{ text: 'http://127.0.0.1:3301 是正在运行的真实数据 next dev 实例，严禁直接杀进程或污染数据，验证请使用隔离端口。' }] },
+          { cls: 'hit-doc', head: '[无损项目文档块 · README.md · 开发与测试]', tag: '原文直注', parts: [{ text: '测试前先确认端口是否已占用。独立测试使用单独的工作目录和端口，结束后只停止这次测试启动的服务。' }] }
+        ]
+      },
+      code: {
+        from: '蒸馏自多工具历史协作纠偏 · 全局工程底线',
+        captured: '跨 Python / Java / TypeScript 项目沉淀的强约束偏好，所有新会话自动对齐代码品味。',
+        target: '在任意新工具里要求写一个配置读取工具函数：',
+        prompt: '给模型配置加个默认兜底值，防止 settings 为空报错',
+        meta: '命中：2 个规范 Skill · 2 条全局工程底线',
+        blocks: [
+          { cls: 'hit-skill', head: '[Kada 命中本地 Skill · 代码规范直达]', tag: 'score 5.2', parts: [{ code: 'python-coding-guidelines → ~/.codex/skills/python-coding-guidelines/SKILL.md' }, { br: true }, { code: 'vercel-react-best-practices → ~/.agents/skills/vercel-react-best-practices/SKILL.md' }] },
+          { cls: 'hit-pitfall', head: '[工程底线 · 自动阻断静默兜底]', tag: '高置信度', parts: [{ text: '严禁添加无契约依据的 ' }, { code: 'settings.X or 硬编码默认值' }, { text: ' 掩盖真实配置错误；写新逻辑前先查找仓库已有函数复用。' }] },
+          { cls: 'hit-doc', head: '[协作边界 · 改动范围约束]', tag: '高置信度', parts: [{ text: '只改点名模式内的代码，顺手处理同类处后即停；常规小改动直接落地汇报，不做冗余全量检查。' }] }
+        ]
+      }
+    };
+    const labTabs = all('.lab-tab');
+    function renderLab(key) {
+      const s = labScenes[key] || labScenes.ui;
+      $('#lab-capture-from').textContent = s.from;
+      $('#lab-capture-text').textContent = s.captured;
+      $('#lab-target-label').textContent = s.target;
+      $('#lab-prompt-text').textContent = s.prompt;
+      $('#lab-score-meta').textContent = s.meta;
+      const out = $('#lab-output');
+      out.replaceChildren(...s.blocks.map(b => {
+        const block = makeEl('div', 'lab-block ' + b.cls);
+        const header = makeEl('header');
+        header.append(makeEl('span', '', b.head), makeEl('span', '', b.tag));
+        const content = makeEl('div');
+        for (const p of b.parts) {
+          if (p.br) content.append(document.createElement('br'));
+          else if (p.code) content.append(makeEl('code', '', p.code));
+          else if (p.text) content.append(document.createTextNode(p.text));
+        }
+        block.append(header, content);
+        return block;
+      }));
+      out.style.animation = 'none';
+      void out.offsetWidth;
+      out.style.animation = '';
+      labTabs.forEach(t => t.setAttribute('aria-selected', String(t.dataset.scene === key)));
+    }
+    labTabs.forEach(btn => btn.addEventListener('click', () => renderLab(btn.dataset.scene)));
+    renderLab('ui');
+
+    // Scroll Narrative Choreography
+    const story = $('#story'), stage = $('.stage'), hero = $('.hero'), process = $('.process');
+    const workflow = $('.workflow'), chapters = all('.chapter'), steps = all('.steps a');
+    const sky = $('.sky'), lens = $('.lens'), veil = $('.veil'), corners = all('.corner span');
+    const skyBackdrop = $('.sky-backdrop'), skyCanvas = $('.sky-canvas'), skyCtx = skyCanvas.getContext('2d');
+    const cubeRig = $('.cube-rig'), cubeShadow = $('.cube-shadow');
+    const manifest = $('#manifesto'), track = $('.track'), rail = $('.rail-line span');
+    const labSec = $('#lab'), launch = $('#download'), nav = $('.navbar'), links = all('.links a'), menu = $('.menu');
+    const stickers = all('.sticker'), sparks = all('.segment > .shine');
+    const counter = $('.rail b'), segments = all('.segment');
+    const stops = {story:.215,read:.453,share:.543,dream:.63,companion:.824};
+    const processLines = all('.process .line,.process p,.process a');
+    stickers.forEach((s,i) => s.prepend(sprite(i)));
+
+    let W,H,C,navHeight,mobile,storyRange,manifestTop,manifestRange,labTop,downloadTop,trackRun,cubeSize;
+    let frame = 0, lastFrame = 0, ambientFrame = 0, fast = true, current = '', phase = -1, dayMotion = true, ambientActive = false;
+    let cubeOpen = 0, cubeFocus = 0, cubeRise = 70;
+    let canvasDpr = 1;
+    let decorations = [], centers = [];
+    const point = (x,y,r,s=1,o=1) => [x,y,r,s,o];
+    const blend = (a,b,t) => a.map((v,i) => mix(v,b[i],t));
+    const position = node => node.getBoundingClientRect().top + window.scrollY;
+    const zoomedOut = () => matchMedia('(max-height:550px) and (orientation:landscape)').matches;
+
+    function arc(slot,radius,baseline,scale,spacing) {
+      const angle = slot * 2 * Math.asin(spacing*C*scale/(radius*2));
+      return point(W*.5 + radius*Math.sin(angle),baseline + radius*(1-Math.cos(angle)),angle*180/Math.PI,scale);
+    }
+    function layoutCards() {
+      const short = zoomedOut();
+      const fanRadius = mobile ? W*1.6 : Math.max(W*1.48,C*8.2);
+      const row = H*(mobile ? .785 : short ? .775 : .755);
+      const scatter = mobile
+        ? [[.05,.251,-15],[.5,.206,6],[.95,.244,15],[.045,.791,-16],[.514,.846,-6],[.953,.785,13]]
+        : [[.134,.278,-15],[.052,.564,11],[.221,.842,-9],[.799,.835,12],[.948,.554,-10],[.866,.281,16]];
+      cards.forEach((c,i) => {
+        c.fan = i<6 ? arc(i-2.5,fanRadius,row,1,mobile ? 1.17 : 1.125) : point(W*.5,H*1.3,0,.85,0);
+        const [x,y,angle] = scatter[i] || [.5,1.2,0];
+        const spread = mobile ? Math.min(.86,H*.156/(C*1.23)) : Math.min(1.02,H*.244/(C*1.18));
+        c.scatter = point(W*x,H*y,angle,spread*(i%3===1 ? .95:1),i<6 ? 1:0);
+        c.pile = point(W/2 + (i%3-1)*C*.063,H*.536+((i*7)%5-2)*C*.031,(i%2 ? -1:1)*(4+i*1.23),mobile ? 1.08:1.04);
+      });
+    }
+    function targetPose(c,i,p) {
+      if (p<=0) return c.fan;
+      const delay = (i%4)*.004;
+      if (p<.28) return blend(c.fan,c.scatter,smooth(.005+delay,(mobile ? .112 : .142)+delay,p));
+      if (p<.37) return blend(c.scatter,c.pile,smooth(.283+delay,.358+delay,p));
+      const unfold = smooth(.369+delay,.448+delay,p);
+      if (c.slot<0) return blend(c.pile,point(W*.5,H*.77,0,.8,0),unfold);
+      const travel = span(.45,.64,p);
+      const slot = c.slot - mix(mobile ? .7 : 1.72,mobile ? 8.3 : 7.28,travel);
+      const wheel = arc(slot,mobile ? W*1.32 : W*.76,H*(mobile ? .683 : .697),mobile ? 1.16 : 1.13,1.19);
+      wheel[4] = 1-smooth(59,78,Math.abs(wheel[2]));
+      const leave = smooth(.635+delay,.73+delay,p);
+      wheel[1] += H*leave*.66;
+      wheel[2] -= leave*9;
+      wheel[4] *= 1-leave;
+      return blend(c.pile,wheel,unfold);
+    }
+    function paintDeck(p,dt,snap) {
+      if (p>.75) { deck.style.visibility = 'hidden'; return false; }
+      deck.style.visibility = '';
+      let moving = false;
+      cards.forEach((c,i) => {
+        const target = targetPose(c,i,p);
+        const lag = 1 - Math.pow(1-(.17+(i%4)*.018),dt/16.67);
+        const pose = !c.pose || snap || p===0 ? target : blend(c.pose,target,lag);
+        const [x,y,r,s,o] = pose;
+        moving ||= pose.some((v,k) => Math.abs(v-target[k])>(k<3 ? .13 : .002));
+        c.pose = pose;
+        c.el.style.opacity = o.toFixed(3);
+        c.el.style.pointerEvents = o > .35 ? 'auto' : 'none';
+        if (o>.001) c.el.style.transform='translate3d('+x.toFixed(2)+'px,'+y.toFixed(2)+'px,0) translate(-50%,-50%) rotate('+r.toFixed(2)+'deg) scale('+s.toFixed(4)+')';
+        c.el.style.zIndex = p>.28 && p<.43 ? String(12-i) : 'auto';
+      });
+      return moving;
+    }
+    function setCurrent(nodes,index) {
+      nodes.forEach((a,i) => i===index ? a.setAttribute('aria-current','location') : a.removeAttribute('aria-current'));
+    }
+    function drawDay(p,y) {
+      const exit = 1 - smooth(H*.021,H*.137,y);
+      hero.style.opacity = exit;
+      hero.inert = exit<.4;
+      hero3d?.setActive(exit > .05);
+      const reveal = smooth(mobile ? .115 : .082,.168,p), leave = smooth(.25,.283,p);
+      process.style.opacity = reveal*(1-leave);
+      process.style.transform = 'translateY('+(-50-(leave*7))+'%)';
+      process.inert = reveal*(1-leave)<.64;
+      processLines.forEach((el,i) => {
+        const t = smooth(.08+i*.009,.144+i*.009,p);
+        el.style.opacity=t;
+        el.style.transform='translateY('+(1-t)*26+'px)';
+        el.style.filter=t>=1 ? 'none':'blur('+(1-t)*6+'px)';
+      });
+      const cycle = smooth(.401,.448,p)*(1-smooth(.635,.671,p));
+      workflow.style.opacity=cycle;
+      workflow.inert = cycle<.68;
+      workflow.style.transform='translateY('+(-50+(1-cycle)*16)+'%)';
+      const page = p<.497 ? 0 : p<.588 ? 1:2;
+      if (phase!==page) {
+        phase=page;
+        setCurrent(steps,page);
+        chapters.forEach((el,i)=>el.toggleAttribute('data-active',i===page));
+      }
+    }
+
+    const cloudWisps = [
+      {x:.08,y:.25,s:.22,a:.13,drift:1.1}, {x:.33,y:.18,s:.18,a:.1,drift:-.7}, {x:.62,y:.31,s:.28,a:.12,drift:.8},
+      {x:.86,y:.2,s:.2,a:.1,drift:-.5}, {x:.22,y:.62,s:.24,a:.09,drift:.45}, {x:.71,y:.67,s:.22,a:.1,drift:-.75}
+    ];
+    const skyMotes = Array.from({length:14},(_,i)=>({x:(i*0.173+.12)%1,y:(i*0.097+.18)%1,r:1.2+(i%3)*.65,phase:i*.83}));
+    function resizeSkyCanvas() {
+      const rect = sky.getBoundingClientRect();
+      const width = Math.max(1,Math.round(rect.width || W || 1));
+      const height = Math.max(1,Math.round(rect.height || H || 1));
+      canvasDpr = Math.min(2,window.devicePixelRatio || 1);
+      skyCanvas.width = Math.round(width * canvasDpr);
+      skyCanvas.height = Math.round(height * canvasDpr);
+      skyCanvas.style.width = width+'px';
+      skyCanvas.style.height = height+'px';
+      skyCtx.setTransform(canvasDpr,0,0,canvasDpr,0,0);
+      renderAmbientSky(0);
+    }
+    function renderAmbientSky(now=0) {
+      const w=sky.clientWidth || W || 1, h=sky.clientHeight || H || 1, t=now/1000;
+      skyCtx.setTransform(canvasDpr,0,0,canvasDpr,0,0);
+      skyCtx.clearRect(0,0,w,h);
+      const sunX=w*(.72+Math.sin(t*.07)*.04), sunY=h*(.18+Math.cos(t*.06)*.02);
+      const sun=skyCtx.createRadialGradient(sunX,sunY,0,sunX,sunY,Math.max(w,h)*.62);
+      sun.addColorStop(0,'rgba(255,248,255,.26)'); sun.addColorStop(.44,'rgba(224,206,255,.12)'); sun.addColorStop(1,'rgba(224,206,255,0)');
+      skyCtx.fillStyle=sun;
+      skyCtx.fillRect(0,0,w,h);
+      for(const c of cloudWisps){
+        const drift=((t*.009*c.drift)%1)*w;
+        const x=((c.x*w+drift+w*1.4)%(w*1.4))-w*.2;
+        const y=c.y*h+Math.sin(t*.12+c.y*8)*h*.014, s=c.s*w;
+        skyCtx.save();
+        skyCtx.translate(x,y);
+        skyCtx.scale(1,.44);
+        const glow=skyCtx.createRadialGradient(0,0,0,s*.12,0,s*.68);
+        glow.addColorStop(0,`rgba(255,248,255,${(c.a*1.15).toFixed(3)})`); glow.addColorStop(.52,`rgba(235,224,252,${(c.a*.56).toFixed(3)})`); glow.addColorStop(1,'rgba(235,224,252,0)');
+        skyCtx.fillStyle=glow;
+        skyCtx.beginPath();
+        skyCtx.ellipse(0,0,s*.72,s*.28,0,0,Math.PI*2);
+        skyCtx.fill();
+        skyCtx.restore();
+      }
+      for(const mote of skyMotes){
+        const x=((mote.x+Math.sin(t*.08+mote.phase)*.035+1)%1)*w;
+        const y=((mote.y-t*.008*(.4+(mote.phase%1))+Math.sin(t*.1+mote.phase)*.015+10)%1)*h;
+        const a=.22+.15*Math.sin(t*.9+mote.phase);
+        skyCtx.beginPath(); skyCtx.arc(x,y,mote.r,0,Math.PI*2); skyCtx.fillStyle=`rgba(195,255,230,${Math.max(.05,a).toFixed(3)})`; skyCtx.fill();
+      }
+    }
+    function updateSkyAmbient(now) {
+      const t=now/1000;
+      const bob=Math.sin(t*.85)*8;
+      cubeRig.style.setProperty('--cube-bob',bob.toFixed(2)+'px');
+      cubeShadow.style.setProperty('--shadow-scale',(1-Math.sin(t*.85)*.1).toFixed(3));
+      cubeShadow.style.opacity=(.3-Math.sin(t*.85)*.05).toFixed(3);
+      skyBackdrop.style.transform='translate3d('+(Math.sin(t*.12)*14+cubeFocus*W*.014).toFixed(2)+'px,'+(Math.cos(t*.09)*4+cubeFocus*H*.016).toFixed(2)+'px,0) scale(1.04)';
+    }
+    function ambientLoop(now) {
+      if(!ambientActive || document.hidden || reduced.matches){
+        ambientActive=false; ambientFrame=0;
+        if(!document.hidden) renderAmbientSky(0);
+        return;
+      }
+      renderAmbientSky(now);
+      updateSkyAmbient(now);
+      ambientFrame=requestAnimationFrame(ambientLoop);
+    }
+    function setAmbientState(p,black) {
+      const active=p>.62 && black<1 && !reduced.matches && !document.hidden;
+      sky3d?.setActive(active);
+      if(active && !ambientActive){ ambientActive=true; ambientFrame=requestAnimationFrame(ambientLoop) }
+      if(!active && ambientActive){ ambientActive=false; if(ambientFrame) cancelAnimationFrame(ambientFrame); ambientFrame=0; renderAmbientSky(0); }
+    }
+    function drawSky(p,now=performance.now()) {
+      const open = smooth(.655,.789,p);
+      const black = smooth(.926,.979,p);
+      const fade = smooth(.978,1,p);
+      stage.style.opacity = 1-fade;
+      veil.style.opacity = black;
+      sky.style.opacity = smooth(.644,.683,p);
+      sky.style.visibility = p>.644 && black<1 ? 'visible':'hidden';
+      cubeOpen=open;
+      cubeFocus=smooth(.84,.98,p);
+      cubeRise=mix(42,-10,open);
+      sky3d?.setScroll(mix(-0.42, 0.14, open), mix(0.08, -0.04, cubeFocus));
+      const bob=(!ambientActive || reduced.matches) ? 0 : Math.sin(now/1000*.85)*8;
+      cubeRig.style.setProperty('--cube-bob',bob.toFixed(2)+'px');
+      cubeRig.style.setProperty('--cube-rise',cubeRise.toFixed(2)+'px');
+      setAmbientState(p,black);
+      if (p<=.644 || black>=1) return;
+      const cropX = (mobile?29:39)*(1-open);
+      const cropY = (mobile?39:34)*(1-open);
+      sky.style.clipPath='inset('+cropY+'% '+cropX+'% round '+(1-open)*Math.min(W*.07,52)+'px)';
+      const focus = cubeFocus;
+      const scale = .54+.46*open + (mobile?9.5:7.2)*Math.pow(focus,2.3);
+      const cubeLeft=W*.5-cubeSize*.5, cubeTop=H*.5-cubeSize*.5+cubeRise;
+      const screenX=cubeLeft+cubeSize*.5, screenY=cubeTop+cubeSize*.5;
+      const dx=(W*.5-screenX)*scale*focus, dy=(H*.5-screenY)*scale*focus;
+      lens.style.transform='translate3d('+dx.toFixed(2)+'px,'+dy.toFixed(2)+'px,0) scale('+scale.toFixed(4)+')';
+      corners.forEach((word,i) => {
+        const amount = smooth(.705+i*.006,.766+i*.006,p)*(1-smooth(.972,.998,p));
+        word.style.opacity=amount;
+        word.style.transform='translateY('+(1-amount)*.45+'em)';
+      });
+    }
+    function drawManifest(y) {
+      const t = span(manifestTop+H*.13,manifestTop+manifestRange-H*.11,y);
+      const x = W*.062-trackRun*t;
+      track.style.transform='translate3d('+x+'px,-50%,0)';
+      rail.style.clipPath='inset(0 '+(1-t)*100+'% 0 0)';
+      const index = centers.filter(value => x+value<W*.25).length;
+      const value = '0'+Math.min(6,1+index);
+      if (counter.textContent!==value) counter.textContent=value;
+      for (const d of decorations) {
+        const enter = Math.min(smooth(manifestTop-H*.075,manifestTop+H*.085,y),1-smooth(W*.76,W*1.02,d.x+x));
+        const amount = enter===0 ? 0 : 1+2.6*Math.pow(enter-1,3)+1.6*Math.pow(enter-1,2);
+        d.el.style.opacity = Math.min(1,enter*2);
+        d.el.style.transform='rotate(calc(var(--r,0deg) + '+((1-enter)*-20)+'deg)) scale('+(0.48+.52*amount)+')';
+      }
+    }
+    function draw(now) {
+      frame=0;
+      const y = Math.max(0,scrollY);
+      const p = clamp(y/storyRange);
+      const dt = Math.max(1,Math.min(64,now-lastFrame || 16.67));
+      lastFrame = now;
+      let moving = false;
+      if (dayMotion) {
+        if (p<.76 || fast || deck.style.visibility!=='hidden') {
+          drawDay(p,y);
+          moving=paintDeck(p,dt,fast);
+        }
+        drawSky(p,now);
+        if (p>.94 || fast) drawManifest(y);
+      }
+      const dark = (dayMotion ? p>.897 : false) || y>=manifestTop-navHeight*.5;
+      body.classList.toggle('reel-nav',dayMotion && p>.897 && p<.979);
+      const companion = dayMotion ? p>.693 : y>position(sky)-H*.4;
+      body.classList.toggle('dark-nav',dark);
+      body.classList.toggle('on-sky',companion && !dark);
+      body.classList.toggle('nav-fill',!dayMotion || y>labTop-navHeight);
+      const active = y>downloadTop-H*.46 ? 'download' : y>labTop-H*.46 ? 'lab' : companion ? 'companion' :
+        (dayMotion ? p>.089 : y>H*.72) ? 'story':'home';
+      if (current!==active) {
+        current=active;
+        setCurrent(links,links.findIndex(link=>link.hash==='#'+active));
+      }
+      fast=false;
+      if (moving) schedule();
+    }
+    function schedule() { if (!frame) frame=requestAnimationFrame(draw) }
+    function measure() {
+      dayMotion = !reduced.matches;
+      mobile = portrait.matches;
+      W = deck.clientWidth;
+      H = deck.clientHeight;
+      C = parseFloat(getComputedStyle(cards[0].el).width);
+      navHeight=nav.offsetHeight;
+      cubeSize=mobile ? Math.min(W*.74,330) : Math.min(W*.36,440);
+      resizeSkyCanvas();
+      storyRange = Math.max(1,story.offsetHeight-H);
+      manifestTop = position(manifest);
+      manifestRange = Math.max(1,manifest.offsetHeight-H);
+      labTop = position(labSec);
+      downloadTop = position(launch);
+      trackRun=Math.max(track.offsetWidth-W*.876,0);
+      centers = segments.slice(1).map(el=>el.offsetLeft);
+      decorations = [...stickers,...sparks].map(el => ({el,x:el.parentElement.offsetLeft + el.offsetLeft + el.offsetWidth*.5}));
+      layoutCards();
+      if (!dayMotion) {
+        [hero,stage,process,workflow,lens,veil,track,rail,...corners,...chapters,...processLines,...stickers,...sparks].forEach(el=>{
+          for (const property of ['opacity','transform','visibility','clip-path','filter']) el.style.removeProperty(property);
+          el.inert=false;
+        });
+        for (const property of ['opacity','visibility','clip-path']) sky.style.removeProperty(property);
+        paintDeck(0,16,true);
+      }
+      if (frame) cancelAnimationFrame(frame);
+      fast=true;
+      draw(performance.now());
+    }
+    function setMenu(open) {
+      body.classList.toggle('menu-open',open);
+      menu.setAttribute('aria-expanded',open);
+    }
+    function jump(id,animate) {
+      const el=document.getElementById(id);
+      if (!el) return;
+      let top=position(el);
+      if (id==='home') top=0;
+      else if (id==='manifesto') top=manifestTop+(dayMotion ? H*.105:0);
+      else if (dayMotion && id in stops) top=storyRange*stops[id];
+      else if (!dayMotion && id==='story') top=position(process);
+      else if (!dayMotion && ['read','share','dream'].includes(id)) top-=navHeight+24;
+      window.scrollTo({top,behavior:animate && dayMotion?'smooth':'instant'});
+      if (!animate) fast=true;
+      schedule();
+    }
+    menu.addEventListener('click',()=>setMenu(!body.classList.contains('menu-open')));
+    document.addEventListener('click',event=>{
+      if (!menu.contains(event.target)) setMenu(false);
+      const link=event.target.closest('a[href^="#"]');
+      if (!link || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      const id=link.hash.slice(1);
+      if (location.hash!==link.hash) history.pushState(null,'',link.hash);
+      jump(id,true);
+    });
+    document.addEventListener('keydown',e=>{ if (e.key==='Escape' && body.classList.contains('menu-open')) { setMenu(false); menu.focus(); } });
+    addEventListener('scroll',schedule,{passive:true});
+    addEventListener('resize',()=>{ setMenu(false); measure() },{passive:true});
+    document.addEventListener('visibilitychange',()=>{ schedule(); if(document.hidden){ ambientActive=false; if(ambientFrame) cancelAnimationFrame(ambientFrame); ambientFrame=0; sky3d?.setActive(false); hero3d?.setActive(false); } });
+    reduced.addEventListener('change',()=>{ body.classList.remove('arrive'); measure(); jump(current,false); });
+
+    measure();
+    if (location.hash) {
+      jump(location.hash.slice(1),false);
+    } else if (scrollY===0 && dayMotion) {
+      body.classList.add('arrive');
+      setTimeout(() => body.classList.remove('arrive'), 900);
+    }
+
+    // Guide dialog & copy feedback
+    const guide=$('#guide'), notice=$('.notice');
+    const guides={
+      install:[
+        '安装 Kada',
+        '准备 Node.js ≥ 24.7.0 和 Git。在终端运行以下命令，打开本机控制台。',
+        'npm install -g @kada-ai/kada\nkada ui',
+        '复制安装命令',
+        '如已用 npx 预览，先运行 npx @kada-ai/kada stop --yes。允许本机会话后，在「连接」检查并接入工具。使用云模型或外部工具可能发送上下文。',
+        'https://github.com/muzizhi7/kada/blob/v0.8.2-rc.1/docs/PRIVACY.md',
+        '隐私与撤销'
+      ],
+      github:[
+        'Kada · GitHub',
+        '从源码构建本机控制台，需要 Node.js ≥ 24.7.0 和 Git。',
+        'git clone --branch v0.8.2-rc.1 --depth 1 https://github.com/muzizhi7/kada.git\ncd kada && npm ci && npm run build && npm run harness -- ui',
+        '复制构建命令',
+        '此命令会检出 v0.8.2-rc.1 对应的源码。',
+        'https://github.com/muzizhi7/kada',
+        '打开仓库'
+      ]
+    };
+    let trigger=null, notification=0;
+    function present(data,button) {
+      trigger=button;
+      const [title,text,command,action,note,href,linkLabel]=data;
+      $('#guide-title').textContent=title;
+      $('.guide-text').textContent=text;
+      $('.code').textContent=command;
+      $('.guide-action').textContent=action;
+      $('.guide-note').textContent=note;
+      const link=$('#guide-link');
+      link.href=href || 'https://github.com/muzizhi7/kada';
+      $('#guide-link-label').textContent=linkLabel || '打开 GitHub';
+      const copy=guide.querySelector('.copy');
+      copy.dataset.copy=command;
+      delete copy.dataset.copied;
+      guide.showModal();
+    }
+    all('[data-guide]').forEach(button=>button.addEventListener('click',()=>present(guides[button.dataset.guide],button)));
+    $('.close').addEventListener('click',()=>guide.close());
+    guide.addEventListener('click',event=>{
+      if (event.target!==guide) return;
+      const r=guide.getBoundingClientRect();
+      if (event.clientX<r.left || event.clientX>r.right || event.clientY<r.top || event.clientY>r.bottom) guide.close();
+    });
+    guide.addEventListener('close',()=>trigger?.focus({preventScroll:true}));
+    function announce(text) {
+      clearTimeout(notification);
+      notice.textContent=text;
+      notification=setTimeout(()=>notice.textContent='',3200);
+    }
+    async function copyText(value) {
+      try { await navigator.clipboard.writeText(value); return true; }
+      catch {
+        const f=document.createElement('textarea'); f.value=value; f.style.cssText='position:fixed;opacity:0';
+        (guide.open?guide:body).append(f); f.select();
+        const ok=document.execCommand('copy'); f.remove(); return ok;
+      }
+    }
+    all('[data-copy]').forEach(button=>{
+      button.insertAdjacentHTML('beforeend','<span class="done" aria-hidden="true"><svg class="ico"><use href="#tick"/></svg>已复制</span>');
+      let timeout;
+      button.addEventListener('click',async()=>{
+        const value=button.dataset.copy;
+        if (await copyText(value)) {
+          button.dataset.copied='true';
+          clearTimeout(timeout);
+          timeout=setTimeout(()=>delete button.dataset.copied,1800);
+          if (!guide.open) announce('已复制命令：' + value);
+        }
+      });
+    });
+  </script>
+</body>
+</html>
