@@ -53,4 +53,4 @@ $file = Get-Item release-files/*-win-x64.zip
 
 ## 外部模型验收
 
-推送到修复分支时，仅在最后一条提交说明含 `[model-check]` 时运行 GitHub Models 验证。使用任务自带的临时令牌和两个固定的合成交接样例，核对文件路径、待办代号和测试执行状态。构建后可先运行 `node scripts/check-model-handoff.mjs --offline` 检查两条 Hook 内容与隔离。该命令不请求模型。
+构建后运行 `node scripts/check-model-handoff.mjs` 检查固定样例的项目隔离。添加 `--json` 输出两组虚构项目交接记录。只向选定的测试模型发送每组的 `system` 和 `messages`，用 `expected` 核对模型返回的文件路径、待办代号及测试执行状态。脚本不读取本机会话、访问模型或导出密钥。

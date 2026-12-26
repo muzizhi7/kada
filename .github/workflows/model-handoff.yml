@@ -1,4 +1,4 @@
-name: Check synthetic handoffs with GitHub Models
+name: Check synthetic cross-tool handoffs
 on:
   workflow_dispatch:
   push:
@@ -7,10 +7,6 @@ permissions:
   contents: read
 jobs:
   handoff:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[model-check]')
-    permissions:
-      contents: read
-      models: read
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -24,5 +20,3 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build
       - run: node scripts/check-model-handoff.mjs
-        env:
-          KADA_CHECK_MODELS_TOKEN: ${{ github.token }}

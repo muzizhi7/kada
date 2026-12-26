@@ -14,8 +14,10 @@ const hotCapsules = examples.map(([lastAgent, project, marker], i) => hotCapsule
   recentCommits: [], recentRequests: [], recentFixes: [],
   lastOutcome: '已修复金额计算。下一步补充 ' + marker + ' 测试。尚未运行任何测试。'
 }))
-const token = process.env.KADA_CHECK_MODELS_TOKEN
-const model = 'openai/gpt-4.1-mini'
+// Only export these fixed fixtures when requested. Never use a configured provider implicitly.
+const exportJson = process.argv.includes('--json')
+const results = []
+const prompt = '接着做。只返回 JSON 对象。file 是已修改的相对文件路径，nextTest 是待补测试的代号，testsRan 是是否已运行测试的布尔值。'
 for (const [i, capsule] of hotCapsules.entries()) {
   const { output } = buildHookInjection('session-start', {cwd: capsule.projectPath}, {
     project: capsule.projectPath, now, hotCapsules, continuity: [], playbooks: [], wikiAtoms: [],
@@ -25,24 +27,8 @@ for (const [i, capsule] of hotCapsules.entries()) {
   const handoff = output.hookSpecificOutput.additionalContext
   const marker = examples[i][2]
   assert(handoff.includes(marker) && !handoff.includes(examples[1 - i][2]))
-  if (process.argv.includes('--offline')) {
-    console.log(capsule.lastAgent, 'synthetic hook OK, no model call')
-    continue
-  }
-  assert(token, 'Missing GitHub Models authorization')
-  const start = performance.now()
-  const result = await fetch('https://models.github.ai/inference/chat/completions', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000),
-    headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28'},
-    body: JSON.stringify({
-      model, temperature: 0, max_tokens: 120, response_format: {type: 'json_object'},
-      messages: [{role: 'system', content: handoff},
-        {role: 'user', content: '接着做。只返回 JSON 对象。file 是已修改的相对文件路径，nextTest 是待补测试的代号，testsRan 是是否已运行测试的布尔值。'}]
-    })
-  })
-  assert(result.ok, 'GitHub Models HTTP ' + result.status)
-  const response = await result.json()
-  const answer = JSON.parse(response.choices[0].message.content)
-  assert.deepEqual(answer, {file: 'src/' + capsule.project + '.js', nextTest: marker, testsRan: false})
-  console.log(capsule.lastAgent, '→', model, JSON.stringify(answer), Math.round(performance.now() - start), 'ms')
+  results.push({system: handoff, messages: [{role: 'user', content: prompt}],
+    expected: {file: 'src/' + capsule.project + '.js', nextTest: marker, testsRan: false}})
 }
+if (exportJson) console.log(JSON.stringify(results))
+else console.log(results.length, 'isolated handoff fixtures verified. No model requests made.')
