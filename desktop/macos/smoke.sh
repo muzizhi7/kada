@@ -1,7 +1,10 @@
 #!/bin/bash
 # Exercise the bundled executable and full UI login without opening a user's browser.
 set -euo pipefail
-[ "$#" = 1 ] || { echo 'usage: smoke.sh Kada.app|Kada.dmg' >&2; exit 1; }
+[ "$#" = 1 ] || { [ "$#" = 2 ] && [ "$2" = --inspect-arm64 ]; } || {
+  echo 'usage: smoke.sh Kada.app|Kada.dmg [--inspect-arm64]' >&2
+  exit 1
+}
 umask 077
 temp=$(mktemp -d "${TMPDIR:-/tmp}/kada-smoke.XXXXXXXX")
 temp=$(cd "$temp" && pwd -P)
@@ -30,6 +33,14 @@ fi
 codesign --verify --strict --deep "$app"
 root="$app/Contents/Resources/kada"
 node="$root/runtime/node"
+if [ "$#" = 2 ]; then
+  lipo -verify_arch arm64 "$app/Contents/MacOS/Kada"
+  lipo -verify_arch arm64 "$node"
+  test -s "$root/dist/cli.js"
+  test -s "$root/dist/ui/index.html"
+  echo 'ARM64 app, bundled Node, assets and code seal verified. No launch on this host.'
+  exit 0
+fi
 mkdir "$temp/home" "$temp/stubs" "$temp/tmp"
 cat > "$temp/stubs/open" <<'OPEN'
 #!/bin/sh

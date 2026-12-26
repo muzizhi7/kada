@@ -27,6 +27,18 @@ sh desktop/windows/build-cross.sh
 
 编译工具和参考程序集只在构建时使用，不随产品分发。交叉编译后仍需在目标系统验证。
 
+## 为 Windows 发布版签名
+
+在有 Windows SDK 和发行证书的受控 Windows 主机上操作。先编译，再签名，最后将同一个已签名的 `KadaPet.exe` 放入两个架构的压缩包。重新编译会改变文件内容，需要重新签名和验证。
+
+在签名账户的 Windows 证书库中配置带代码签名用途的有效证书和可用私钥。为该进程设置 `KADA_WINDOWS_CERT_THUMBPRINT`，值为证书的 40 位十六进制指纹。不要将私钥文件、密码或密钥服务凭据写入仓库。默认使用 `CurrentUser\My`，机器证书可加 `-StoreLocation LocalMachine`。
+
+```powershell
+./desktop/windows/sign.ps1 -Path ./desktop/windows/build/KadaPet.exe
+```
+
+脚本用 [Windows SDK SignTool](https://learn.microsoft.com/windows/win32/seccrypto/signtool) 对副本签名，文件摘要与 RFC 3161 时间戳摘要均为 SHA-256。签名阶段需允许访问时间戳服务，默认使用 DigiCert，也可用 `-TimestampUrl` 指定服务。仅在签名、证书指纹和时间戳校验通过后才替换原文件。普通候选构建不访问签名证书。
+
 ## 已接入能力
 
 - 普通对话、任务说明与预算确认、交付查看，以及暂停/恢复/取消。
@@ -41,14 +53,15 @@ sh desktop/windows/build-cross.sh
 
 `KADA_WINDOWS_DATA_DIR` 可以覆盖数据目录，必须是绝对路径。`KADA_WINDOWS_PORT` 只在生成新配置时使用。生产默认仍为 `%LocalAppData%/KadaWindows/data`。默认进程互斥锁与已安装旧版一致，隔离测试则按数据路径生成互斥锁。
 
-从已解压的完整目录，在新的 PowerShell 会话中运行以下命令。选用未占用的端口，数据目录使用空目录或尚未创建的路径。
+在对应架构的 Windows 环境解压完整 ZIP，从仓库根目录使用 PowerShell 7.2 或以上版本运行以下命令。请把路径换成解压后的目录。ARM64 机器改用 `-Architecture arm64`。验证发行版时加 `-RequireSignature`，若设置了 `KADA_WINDOWS_CERT_THUMBPRINT`，脚本也会核对发行证书指纹。
 
 ```powershell
-$env:KADA_WINDOWS_DATA_DIR = Join-Path $env:TEMP ("kada-test-" + [guid]::NewGuid())
-$env:KADA_WINDOWS_PORT = "24317"
-$test = Start-Process -FilePath ".\KadaPet.exe" -ArgumentList "--self-test" -PassThru -Wait
-if ($test.ExitCode -ne 0) { throw "Kada self-test failed ($($test.ExitCode))" }
-Get-Content (Join-Path $env:KADA_WINDOWS_DATA_DIR "windows-pet-selftest.log")
+./desktop/windows/verify.ps1 -PackageDirectory C:\test\Kada -Architecture x64 -ReportPath C:\test\x64.json
 ```
 
-自检启动隔离后台，核对授权默认值、一次性登录与工作台、无需模型的提醒、费用、收件箱已读撤销和全天安静保护，并绘制离屏截图。结束后通过鉴权接口关闭隔离后台。日志和图片写入该隔离数据目录。退出码 2 表示未指定隔离目录、目录非空或互斥锁已被占用。
+验证脚本在运行前检查主机、内置 Node 的架构和两项测试参数。旧版缺少 `--window-test` 时会直接拒绝，避免打开正常桌面或浏览器。两次测试使用单独的临时数据目录，结束后清理。
+
+- `--self-test` 启动隔离后台，核对授权默认值、一次性登录与工作台、无需模型的提醒、费用、收件箱已读撤销和全天安静保护，并绘制离屏截图。结束后通过鉴权接口关闭后台。默认限时 180 秒，可用 `-TimeoutSeconds` 调整。
+- `--window-test` 打开真实 WinForms 伙伴窗口并绘制。脚本检查系统返回的主窗口句柄和窗口自身记录的句柄是否匹配，随后请求关闭并等待正常退出。此项不启动托盘、WebView2 和外部浏览器，不覆盖网页交互。
+
+`-ReportPath` 可选。所有检查成功后写出架构、主程序 SHA-256 和签名核验结果。仅在指定 `-RequireSignature` 并通过验签时，报告中的 `signed` 字段才为 `true`。

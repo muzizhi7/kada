@@ -8,11 +8,12 @@ Kada.app 通过自带的 Node.js 运行现有 `kada ui`，在默认浏览器打�
 /Applications/Kada.app/Contents/Resources/kada/bin/kada stop --yes --no-env-file
 ```
 
-## 从同一个 npm 包构建
+## 构建预览包
 
 在仓库根目录使用 macOS、Xcode 命令行工具及项目支持的 Node.js。以下命令将产物放到新建临时目录。
 
 ```sh
+unset KADA_MAC_SIGN_IDENTITY KADA_NOTARY_PROFILE
 out=$(mktemp -d)
 npm ci --ignore-scripts
 npm run build
@@ -20,7 +21,28 @@ npm pack --ignore-scripts --pack-destination "$out"
 node scripts/package-desktop.mjs --files "$out" --targets mac-arm64,mac-x64
 ```
 
-`build.sh` 接收目标架构、只含生产代码和依赖的预组装目录、未占用的输出路径。预组装目录需要包含 `runtime/node` 和同版本的 `dist`、`node_modules`、`package.json`、授权文件及说明。脚本通过临时签名验证本机包的完整性。**未做 Developer ID 签名或 Apple 公证**，来自网络的应用可能被 macOS 阻止。公开分发前需要相应的签名、公证及联网下载验收。
+`build.sh` 接收目标架构、只含生产代码和依赖的预组装目录、未占用的输出路径。预组装目录需要包含 `runtime/node` 和同版本的 `dist`、`node_modules`、`package.json`、授权文件及说明。两个环境变量都未设置时只作本机临时签名。预览镜像包含测试版提示，来自网络的应用可能被 macOS 阻止。
+
+## Developer ID 发行签名与公证
+
+在装有 Xcode 并开启 Gatekeeper 的 macOS 上构建。钥匙串需要包含有效的 **Developer ID Application** 证书与对应私钥，另需一个可用的 `notarytool` 钥匙串配置。Apple Development 和 Developer ID Installer 均不适用。参照 Apple 的[发行代码签名说明](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac)和[公证工作流](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)准备。可通过 `security find-identity -v -p codesigning` 查找完整证书名称或 40 位 SHA-1 指纹，通过 `xcrun notarytool store-credentials` 在本机交互式保存公证凭据。请勿将私钥、密码或 App Store Connect 密钥存入仓库。
+
+以下命令在新的输出目录构建两个架构，并将每个签名后的 DMG 提交给 Apple。请在已获授权的发行环境运行。将引号内的两个示例值替换成本机的身份与配置名。
+
+```sh
+out=$(mktemp -d)
+npm ci --ignore-scripts
+npm run build
+npm pack --ignore-scripts --pack-destination "$out"
+KADA_MAC_SIGN_IDENTITY='Developer ID Application: Example (TEAMID1234)' \
+KADA_NOTARY_PROFILE='kada-notary' \
+node scripts/package-desktop.mjs --files "$out" --targets mac-arm64,mac-x64
+```
+
+- 仅设置一项、传入空值、证书不存在或名称有歧义时直接报错。可用指纹选择唯一证书。发行模式要求完整 DMG，禁止使用 `--app-only`。
+- 脚本先签名原生模块和内嵌 Node，再签名应用。使用 Hardened Runtime 和安全时间戳，按 [TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) 核验证书链。仅给 Node 开启 JIT，Intel 版 V8 额外需要可执行内存例外。不会沿用上游 Node 的调试权限。
+- 脚本对最外层 DMG 签名，等待公证结果，收到 `Accepted` 后将票据装订到 DMG，再验证装订、签名、镜像及 Gatekeeper 的镜像打开和应用执行评估。全部通过才交付该架构的文件。请对装订后的最终文件计算下载校验值。
+- 超时或拒绝后，使用构建输出中的提交 ID 运行 `xcrun notarytool log <提交ID> --keychain-profile <配置名>` 查看详情。超时后 Apple 仍可能在处理，可用 `xcrun notarytool info` 查询。两份包都通过后再更新下载页，另从实际下载地址在干净电脑上验收首次打开。
 
 ## 隔离验证
 

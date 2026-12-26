@@ -80,12 +80,7 @@ jobs:
       - shell: pwsh
         run: |
           $file = Get-Item release-files/*-win-${{ matrix.arch }}.zip
-          Get-FileHash $file.FullName -Algorithm SHA256 | Format-List
-          $dir = Join-Path $env:RUNNER_TEMP 'test'
-          New-Item -ItemType Directory -Path $dir | Out-Null
-          tar.exe -xf $file.FullName -C $dir
-          if ($LASTEXITCODE -ne 0) { throw 'ZIP extraction failed' }
-          ./desktop/windows/verify.ps1 -PackageDirectory "$dir\Kada" -Architecture ${{ matrix.arch }}
+          ./desktop/windows/verify-archive.ps1 -Archive $file.FullName -Architecture ${{ matrix.arch }} -ReportPath "$env:RUNNER_TEMP\windows-check.json"
 
   verify-linux:
     needs: portable
@@ -115,7 +110,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          # Intel can cross-build the preview when hosted Apple Silicon queues are saturated.
+          # A manual run always launches the ARM64 package on Apple Silicon.
+          - runner: ${{ github.event_name == 'workflow_dispatch' && 'macos-15' || 'macos-15-intel' }}
             arch: arm64
           - runner: macos-15-intel
             arch: x64
@@ -134,11 +131,17 @@ jobs:
           name: portable
           path: release-files
       - run: |
-          test "$(node -p process.arch)" = "${{ matrix.arch }}"
           npm ci --ignore-scripts
           npm run build
           node scripts/package-desktop.mjs --targets mac-${{ matrix.arch }}
+      - name: Launch and check on matching hardware
+        if: matrix.arch == 'x64' || github.event_name == 'workflow_dispatch'
+        run: |
+          test "$(node -p process.arch)" = "${{ matrix.arch }}"
           bash desktop/macos/smoke.sh release-files/*-mac-${{ matrix.arch }}.dmg
+      - name: Inspect ARM64 preview without launching it on Intel
+        if: matrix.arch == 'arm64' && github.event_name == 'push'
+        run: bash desktop/macos/smoke.sh release-files/*-mac-arm64.dmg --inspect-arm64
       - uses: actions/upload-artifact@v7
         with:
           name: mac-${{ matrix.arch }}

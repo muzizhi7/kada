@@ -5,6 +5,14 @@ fail() { echo "Kada: $*" >&2; exit 1; }
 [ "$#" = 3 ] || { [ "$#" = 4 ] && [ "$4" = --app-only ]; } || fail 'usage: build.sh arm64|x64 PAYLOAD OUT.dmg|OUT.app [--app-only]'
 case "$1" in arm64) arch=arm64 ;; x64) arch=x86_64 ;; *) fail 'expected arm64 or x64' ;; esac
 here=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=desktop/macos/signing.sh
+source "$here/signing.sh"
+release=no
+if [ "${KADA_MAC_SIGN_IDENTITY+x}${KADA_NOTARY_PROFILE+x}" != '' ]; then
+  [ "$#" = 3 ] || fail 'Distribution signing requires the complete DMG.'
+  prepare_release
+  release=yes
+fi
 payload=$(cd "$2" && pwd -P)
 target=$3
 [ ! -e "$target" ] && [ ! -L "$target" ] || fail "output exists: $target"
@@ -25,7 +33,13 @@ version=$(plutil -extract version raw -o - "$payload/package.json")
 
 mkdir -p "$(dirname "$target")"
 temp=$(mktemp -d "${TMPDIR:-/tmp}/kada-mac.XXXXXXXX")
-trap 'rm -rf "$temp"' EXIT
+mounted=no
+# shellcheck disable=SC2329  # Called by the EXIT trap.
+cleanup() {
+  if [ "$mounted" = yes ]; then hdiutil detach -quiet "$temp/mount" || return; fi
+  rm -rf "$temp"
+}
+trap cleanup EXIT
 stage="$temp/image"
 app="$stage/Kada.app"
 resources="$app/Contents/Resources"
@@ -73,16 +87,23 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$icon" -o "$resources/Kada.icns"
-# Keep the upstream Node signature intact. Ad hoc signing is for local validation only.
-codesign --sign - --timestamp=none "$app"
+if [ "$release" = yes ]; then
+  sign_app "$app" "$temp" "$arch"
+else
+  codesign --sign - --timestamp=none "$app"
+fi
 codesign --verify --strict --deep "$app"
 if [ "$#" = 4 ]; then
   mv "$app" "$target"
 else
   ln -s /Applications "$stage/Applications"
   cp "$here/Read Me.txt" "$stage/Read Me.txt"
+  if [ "$release" = no ]; then
+    printf '\n这是本机临时签名的测试版，未通过 Apple 公证。若系统阻止启动，请改用 npm 入口。\n' >> "$stage/Read Me.txt"
+  fi
   hdiutil create -quiet -srcfolder "$stage" -volname "Kada $version" -format UDZO -fs HFS+ "$temp/Kada.dmg"
   hdiutil verify -quiet "$temp/Kada.dmg"
+  if [ "$release" = yes ]; then notarize_dmg "$temp/Kada.dmg" "$temp"; fi
   mv "$temp/Kada.dmg" "$target"
 fi
 printf 'Kada %s, %s, macOS %s+  %s\n' "$version" "$arch" "$minimum" "$target"

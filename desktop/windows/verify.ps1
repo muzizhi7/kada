@@ -93,7 +93,11 @@ function Invoke-IsolatedCheck([string]$Flag) {
         } elseif (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
             throw "Kada self-test timed out after $TimeoutSeconds seconds."
         }
-        if ($process.ExitCode -ne 0) { throw "$Flag failed with exit code $($process.ExitCode)." }
+        if ($process.ExitCode -ne 0) {
+            $logFile = Join-Path $data 'windows-pet-selftest.log'
+            if (Test-Path -LiteralPath $logFile) { Get-Content -LiteralPath $logFile }
+            throw "$Flag failed with exit code $($process.ExitCode)."
+        }
         if ($Flag -eq '--self-test') {
             $log = Get-Content -LiteralPath (Join-Path $data 'windows-pet-selftest.log')
             if (-not ($log -match '^PASS one-time login') -or -not ($log -match '^PASS mascot') -or ($log -match '^FAIL')) {

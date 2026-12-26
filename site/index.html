@@ -866,7 +866,7 @@
                   <a data-file="mac-arm64" download>Apple 芯片</a>
                   <a data-file="mac-x64" download>Intel</a>
                 </div>
-                <p>将 Kada 拖入「应用程序」，双击启动本地控制台。使用临时签名，未经 Apple 公证，系统可能阻止启动。<span data-needs="mac-x64">Intel 版已用 Rosetta 测试。</span></p>
+                <p>将 Kada 拖入「应用程序」，双击启动本地控制台。<span id="mac-signature">临时签名，未经 Apple 公证，系统可能阻止启动。</span></p>
               </section>
               <section class="package">
                 <h3>Windows <small>ZIP</small></h3>
@@ -874,7 +874,7 @@
                   <a data-file="win-x64" download>x64</a>
                   <a data-file="win-arm64" download>ARM64</a>
                 </div>
-                <p>解压到固定目录，运行 <code>KadaPet.exe</code>。<span data-needs="win-x64">x64 需 .NET Framework 4.8。</span><span data-needs="win-arm64">ARM64 需 Windows 11 和 .NET Framework 4.8.1。</span>未签名，待实机验证。</p>
+                <p>解压到固定目录，运行 <code>KadaPet.exe</code>。<span data-needs="win-x64">x64 需 .NET Framework 4.8。</span><span data-needs="win-arm64">ARM64 需 Windows 11 和 .NET Framework 4.8.1。</span><span id="win-signature">未签名，仅供测试。</span></p>
               </section>
               <section class="package">
                 <h3>Linux <small>glibc · tar.gz</small></h3>
@@ -882,7 +882,7 @@
                   <a data-file="linux-x64" download>x64</a>
                   <a data-file="linux-arm64" download>ARM64</a>
                 </div>
-                <p>解压后进入 Kada 目录，运行 <code>./kada ui</code>。需要图形桌面、浏览器和 <code>xdg-open</code>。已在 Debian 容器测试。</p>
+                <p>解压后进入 Kada 目录，运行 <code>./kada ui</code>。需要图形桌面、浏览器和 <code>xdg-open</code>。</p>
               </section>
             </div>
             <div class="extras"><a data-file="checksums" download>SHA-256 校验清单</a></div>

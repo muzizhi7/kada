@@ -22,10 +22,25 @@ node scripts/package-site.mjs
 
 官网构建需要六个桌面文件及一个 npm 包，支持 `--files <输入目录> --out <新目录>`。它还从当前 Git 提交生成两个源码压缩包，计算九个文件的 SHA-256，在 `downloads.json` 中记录提交、文件大小与摘要，并将相同清单写入页面。若进行发行签名或公证，请在生成官网前完成，随后重新验证最终文件。
 
+## 使用发行签名
+
+1. 在受控 Windows 主机上按 [Windows 发行签名](../desktop/windows/README.md) 编译并对 `KadaPet.exe` 签名。将签名后的程序和同一次检出的 `windows-host.mjs` 放入上文的 Windows 构建目录。
+2. 在 Mac 钥匙串配置好 [Developer ID 和公证凭据](../desktop/macos/README.md)。按上文准备 npm 包，在执行 `package-desktop.mjs` 时同时设置 `KADA_MAC_SIGN_IDENTITY` 与 `KADA_NOTARY_PROFILE`。该步骤会将签名后的 DMG 交给 Apple 公证。公证和装订均成功后保留原始输出。
+3. 将最终两个 Windows ZIP 分别交给对应架构的可信 Windows 测试机，在同一提交的仓库根目录用 PowerShell 7.2+ 执行以下命令。ARM64 机器上把 `x64` 换成 `arm64`。设置 `KADA_WINDOWS_CERT_THUMBPRINT` 可以进一步限定发行证书。
+
+```powershell
+$file = Get-Item release-files/*-win-x64.zip
+./desktop/windows/verify-archive.ps1 -Archive $file.FullName -Architecture x64 -RequireSignature -ReportPath reports/win-x64.json
+```
+
+4. 通过可信通道把 `win-x64.json` 和 `win-arm64.json` 放入 Mac 的 `reports/`，只使用本次验收过程生成的报告。报告本身没有数字签名。使用 `node scripts/package-site.mjs --signed-reports reports` 生成发行站点。脚本重新核对两个 ZIP 和内含程序的 SHA-256，验证两份 DMG 的 Developer ID 签名、公证票据和 Gatekeeper 结果。任一步不匹配都会停止。签名后重新打包会改变摘要，需要再次验收。
+
+不带 `--signed-reports` 的构建始终保留预览提示。不要向仓库或构件上传凭据、证书私钥或钥匙串文件。
+
 ## 验收和部署
 
 - macOS 按 [隔离验证](../desktop/macos/README.md) 挂载 DMG 并运行对应架构的应用。默认构建只有临时签名，未做 Developer ID 签名和公证。
-- Windows 先解压，再按 [隔离验证](../desktop/windows/README.md) 运行 `KadaPet.exe --self-test`。默认构建没有发行签名。公开分发前需检查两个架构的实际安装、系统提示和桌面交互。
+- Windows 先解压，再按 [隔离验证](../desktop/windows/README.md) 运行 `verify.ps1` 检查后台和原生窗口。默认构建没有发行签名。公开分发前需检查两个架构的实际安装、系统提示和桌面交互。
 - Linux 在对应架构的 glibc 系统运行 `sh scripts/smoke-linux.sh release-site/downloads/*-linux-x64.tar.gz` 或替换为 `arm64`。测试用替代命令接收登录地址，另需在桌面环境检查浏览器唤起。
-- 手动触发的 [GitHub Actions](../.github/workflows/downloads.yml) 生成 `kada-website` 构件，并在构建机本机架构的 macOS、Windows x64 和两个 Linux 架构执行自检。工作流不发布网站或 GitHub Release。
+- [GitHub Actions](../.github/workflows/downloads.yml) 支持手动触发，推送到 `fix/release-readiness` 时也会运行。Windows 和 Linux 分别在 x64、ARM64 运行机解压检查。推送时由 Intel Mac 构建两份 DMG，启动 Intel 版并静态检查 ARM64 版的架构、资源和签名。手动触发时还会在 Apple 芯片上启动 ARM64 版。对外发布前需在对应芯片上验收实际下载文件。各项检查通过后生成 `kada-website` 预览构件。工作流不使用签名凭据，不发布网站或 GitHub Release。
 - 通过验收后，静态站点根目录应包含 `index.html`、`assets/`、`downloads.json` 和 `downloads/`。托管服务需要允许最大的单个 DMG 及全部文件的总大小。部署后逐项检查下载，核对 `downloads/SHA256SUMS.txt`，避免缓存将页面和包指向不同版本。
