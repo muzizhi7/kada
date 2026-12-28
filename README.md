@@ -63,9 +63,7 @@
 
 ## 快速开始
 
-一行 `npx` 打开本地控制台（需 Node.js `24.7+`），也提供免装 Node 的 macOS / Windows 桌面客户端。
-
-### 本地控制台（推荐）
+### 本地控制台（推荐，需 Node.js `24.7+`）
 
 ```bash
 # 免安装直接启动
@@ -76,16 +74,12 @@ npm install -g @kada-ai/kada
 kada ui
 ```
 
-打开后可以顺着做三件事：**在「画像 / 项目」确认你的档案 → 去「连接」打开要接入的工具开关 → 去「自动更新」按需开启定时整理**。默认把状态存在 `~/.kada`（若当前目录已有 `harness.config.json` 或 `.harness` 则沿用）。
+### 桌面客户端
 
-### 桌面客户端（macOS / Windows）
+不想配 Node.js，可以直接去 [GitHub Releases](https://github.com/muzizhi7/kada/releases) 下载桌面版，开箱即用：
 
-直接前往 [GitHub Releases](https://github.com/muzizhi7/kada/releases) 下载对应平台版本，无需额外配置 Node.js：
-
-- **macOS**：提供 `.dmg` 安装镜像与 `.zip` 免安装便携版（支持 Apple Silicon 与 Intel）。
-- **Windows**：提供 `-setup.exe` 安装程序与 `.zip` 免安装便携版（解压双击 `KadaPet.exe` 即可运行）。
-
-> 如需从源码自行编译桌面壳，详见 [桌面伴侣说明](./docs/desktop-pet.md) 与 [Windows 客户端说明](./desktop/windows/README.md)。
+- **macOS**（Apple Silicon / Intel）：`.dmg` 安装包 / `.zip` 便携版
+- **Windows**（x64）：`-setup.exe` 安装包 / `.zip` 便携版
 
 <details>
 <summary>常用 CLI 命令（环境发现、记忆整理、或搭配 Pi 1.4.0 跑长任务）</summary>
