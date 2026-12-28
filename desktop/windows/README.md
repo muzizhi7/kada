@@ -2,11 +2,15 @@
 
 原生 WinForms 客户端复用 Kada 的本机鉴权 API。执行、记忆、预算和恢复仍由现有 Pi 路径提供。宠物造型和默认数据位置沿用原 Windows 适配版。
 
-## 编译
+## 编译与打包
 
-在 Windows PowerShell 中执行 `./build.ps1`。使用系统已有的 .NET Framework C# 编译器，不新增 NuGet 依赖。产物目录默认是 `build/`。
+- **仅编译桌面壳**：在 Windows PowerShell 中执行 `.\desktop\windows\build.ps1`（使用系统自带 `.NET Framework` C# 编译器，自动嵌入 `kada.ico`，产物在 `build/`）。
+- **一键打包 `.exe` 安装程序与 `.zip` 便携包**：在仓库根目录执行 `.\desktop\windows\package.ps1`，脚本会自动完成前端/后端构建、编译 `KadaPet.exe`、安装精简生产 `node_modules`、内置 `runtime\node.exe`、运行隔离自检 `--self-test`，并输出到 `desktop\windows\release\`：
+  - `Kada-<版本>-windows-x64-setup.exe`（需已安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php)，可用 `winget install JRSoftware.InnoSetup` 安装；推送 `v*` tag 时 GitHub Actions 会自动构建发布）
+  - `Kada-<版本>-windows-x64.zip`（绿色免安装便携包，内置 `node.exe`，解压双击 `KadaPet.exe` 即可运行）
+  - `SHA256SUMS.txt`
 
-完整运行目录还需包含同一次构建的 `dist/`、锁定版本的 `node_modules/`、`package.json` 及 `runtime/node.exe`。先在仓库根目录运行 `npm run build`。不要把本机凭据或用户状态复制到发布包。
+不要把本机凭据或用户状态复制到发布包。
 
 ## 已接入能力
 

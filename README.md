@@ -1,106 +1,112 @@
 <div align="center">
 
-![Kada — 让每个 AI 工具，一开场就懂你和你的项目](./assets/readme/hero.png)
+![Kada — 别让不认识你的 Agent 替你干活](./assets/readme/hero.png)
 
-<p align="center">
-  <a href="https://www.npmjs.com/package/@kada-ai/kada"><img src="https://img.shields.io/npm/v/@kada-ai/kada?style=flat-square&color=7040BF&label=npm" alt="npm @kada-ai/kada" /></a>
-  <a href="#打开之后是什么体验"><img src="https://img.shields.io/badge/Experience-Cross--Tool_Live_Context-7040BF?style=flat-square" alt="Cross-Tool Live Context" /></a>
-  <a href="#技术原理简单说"><img src="https://img.shields.io/badge/Memory-Engine_Wiki_%2B_BM25-53299A?style=flat-square" alt="Engine Wiki and BM25" /></a>
-  <a href="#ecosystem"><img src="https://img.shields.io/badge/Works_with-10%2B_Local_AI_Tools-1F8A4D?style=flat-square" alt="Works with 10+ Local AI Tools" /></a>
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-4E5261?style=flat-square" alt="License: MIT" /></a>
-  <a href="./README.en.md"><img src="https://img.shields.io/badge/Docs-English-3B4050?style=flat-square" alt="English README" /></a>
-</p>
+**你不希望把项目交给一个根本不认识你的陌生 Agent。**
 
-**不要再把项目背景、工程规范和刚改到一半的代码，在 Codex、Claude Code、Cursor、Antigravity 之间复制来复制去。**  
-Kada 在本机默默把这些零散过程整理成 **单仓工程 Wiki** 与 **实时热现场**——下次打开任何工具，你只需要说一句**「接着做」**。
-
-[English](./README.en.md) · [解决什么问题](#为什么你需要-kada) · [真实界面](#打开之后是什么体验) · [技术原理](#技术原理简单说) · [一分钟上手](#quickstart) · [支持的工具](#ecosystem)
+简体中文 | [English](./README.en.md)
 
 </div>
 
----
+每次打开一个新 AI 工具、或者新开一段对话，它都像第一天共事的陌生人：不知道你是谁、平时怎么写代码、哪些坑不能踩、手头正在做哪几个项目，也不知道你五分钟前在另一个工具里刚改过哪行代码。
 
-## 为什么你需要 Kada？
+所以我做了 **Kada** —— 一个跑在自己电脑上的本地 Memory 中枢，专门解决三件事：
 
-同时用多个 AI 编程工具时，最耗心力的从来不是写提示词，而是**每次重头介绍一遍**——Kada 正是为彻底抹平这件事而生：
-
-- **切工具，不用从零交底**：刚在 Codex 排完接口 bug，想切 Claude Code 写单测或用 Antigravity 接着改 UI？Kada 自动把你当前的分支、`git diff` 改动符号和上一轮刚验证的结论带着走，换工具直接续上。
-- **工程 Wiki 自己长出来**：不必再手写又长又乱、跨项目互相污染的 `AGENTS.md` / `CLAUDE.md`。Kada 从 Git 提交热度、决策记录与日常对话里，自动给每个仓库攒出结构化的**工程 Wiki**（核心模块、高频文件、坑点避雷、常用命令）。
-- **越用越懂你的工作习惯**：你偏好的技术栈、代码底线与界面品味会定期自动消化、合并旧结论，不再每次新开窗口都得把规矩重念一遍。
-
-| 你现在的痛点 | 之前只能这样凑合 | **装了 Kada 之后** |
-| :--- | :--- | :--- |
-| **换个 AI 接着改** | 复制上一轮对话、翻文件路径、重讲报错 | Hook 自动在提示瞬间带入热现场，**说一句「接着做」即可** |
-| **记住项目规矩** | 全局规则越写越长，新项目还经常串台 | **按仓库隔离的 Wiki**，走到哪个目录就精准带哪份记忆 |
-| **越堆越杂的老记忆** | 手删半天，或者留着过时结论误导 AI | **定时自动整理 (`memory dream`)**，冲突自动替换且**随时可撤销** |
+1. **让新 Agent 一开场就认识你**：自动把你的身份背景、编程习惯、工程方法论和在做的项目整理成档案，新工具接入就能零磨合干活。
+2. **跨工具 Memory 实时共享**：把你在 Codex、Claude Code、Cursor、Antigravity 等工具里刚改的代码现场、修好的报错和项目 Wiki 实时串起来，切工具不用人肉复制。
+3. **后台定时自我消化**：按周期自动检查本机新增变动、合并重复记忆、淘汰过时结论并同步给各工具，不用手动维护又长又乱的规则文件。
 
 ---
 
-## 打开之后是什么体验？
+## 1. 让新 Agent 一开场就认识你
 
-装好后只需正常写代码，Kada 在后台安静运作；随时打开本地控制台，每个仓库自动攒好的现场与工程档案一目了然：
+比起每次新开窗口都把自己的技术栈、代码红线和项目结构重讲一遍，Kada 会先从你本机的历史会话、配置和仓库里，替你把「你是谁」和「你在做什么」整理清楚：
 
-- **左侧导航与实体筛选**：在「画像 / 方法论 / 项目 Wiki / 自动更新 / 连接」之间一步直达，支持按技术栈与关联仓库快速检索。
-- **实时热现场**：自动记录最近哪个工具在哪个分支改了哪些文件（`M auth/jwt.ts`），切去别的工具直接续写。
-- **架构热点与可执行命令**：从 Git 提交与文档中自动沉淀核心模块、高频改动文件与常用 `dev / build / test` 命令，随取随用或一键复制整份档案。
+- **四维个人画像**：按「技术背景」「产品与审美」「协作节奏」「工程底线」四个维度沉淀你的个人特点。
+- **四类工程方法论（Playbooks）**：把「前端与 UI」「技术栈与架构」「AI 协作」「工程与验收」分别整理成 **平时做法** 和 **明确避免**，让 Agent 少走弯路。
+- **项目版图 + 单仓工程 Wiki**：自动扫描各个仓库的核心模块、高频改动文件、环境变量键名和 `dev / build / test` 命令。每个项目独立一份档案，在哪个仓库干活就只喂哪个仓库的上下文，互不串台。
+- **开箱交底**：在控制台一键同步到 `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` 等规则文件，或者点顶栏 **「复制介绍」** 直接贴给任何新对话。
 
-![Kada 本地控制台真实窗口：左侧导航、单仓工程 Wiki、实时热现场与架构热点档案](./assets/readme/showcase.png)
+![Kada 本地控制台界面：单仓工程 Wiki、实时热现场与可执行命令](./assets/readme/showcase.png)
 
 ---
 
-## 技术原理（简单说）
+## 2. 跨工具 Memory 实时共享
 
-Kada 不依赖黑盒式的云端向量检索，而是围绕**「结构化、确定性、可回滚」**设计了一套轻量本地流水线：
+在 Codex 刚定位完一个 Bug，转头额度用完想换 Claude Code 写修复；或者在 Cursor 改完接口，切 Antigravity 补单测——代码还在同一个目录，可刚才改了哪个符号、修好了什么报错、为什么放弃第一种解法，全留在了上一个窗口里。
 
-![Kada 工作流程：本地工作现场 → 编译单仓 Wiki 与 BM25 实体图谱 → 实际 Hook 上下文直投](./assets/readme/workflow.svg)
+Kada 在后台把这些记忆实时打通：
 
-1. **增量采集，不打扰开发**：每 30 秒静默扫描本机会话与仓库 `git` 状态，提取真实修法、实验结论与改动符号，绝不执行外部插件脚本。
-2. **Wiki + Okapi BM25 + 实体图谱**：比起模糊的文本向量，工程问题往往需要精准命中具体的**文件路径、报错关键词与命令**——Kada 用结构化单仓 Wiki 配合 BM25 + 一跳实体图谱及 `SKILL.md` 路由完成毫秒级精准定位。
-3. **无感注入 + 定时自我消化**：通过原生 Hook 与 `stdio MCP` 按需注入并保留每次投喂回执；`memory dream` 会定期合并重复条目、淘汰过期内容，敏感凭证落盘前自动脱敏，任何调整都可用 `memory undo` 一键回退。
+![Kada 工作流程：刚才在 Codex 采集现场 → Kada 本地编译单仓 Wiki 与 BM25 图谱 → 切去 Claude Code 或 Cursor 自动注入上下文](./assets/readme/workflow.png)
+
+- **每 30 秒静默追踪「热现场」**：后台增量看一眼 Codex、Claude Code、Antigravity、Pi、Qoder、QwenWork 的最近会话和仓库 `git diff`，自动提取当前分支、改动文件和刚验证通过的修法。
+- **提问瞬间自动带入**：Claude Code 和 Codex 通过原生 **Hook** 在会话开始或发消息时自动注入相关上下文并留存投喂回执；Cursor、Antigravity、Gemini CLI 等工具通过本地 **`stdio MCP`** 按需查询。
+- **Wiki + BM25 + 实体图谱精准召回**：工程查记忆最怕糊掉精确的文件路径、环境变量和报错关键字。Kada 在本机用 **Okapi BM25 + 一跳实体图谱 + `SKILL.md` 路由** 毫秒级精准定位，命中哪条带哪条。
+
+---
+
+## 3. 定时自我消化，越用越准
+
+让某个 Agent 临时「帮我读一遍文件整理一下记忆」，只能管这一次——过两周需求变了、写法改了，旧规则还在误导新对话。
+
+- **按周期后台自动整理**：在控制台 **「自动更新」** 打开定时开关（支持 **每 1 / 6 / 12 / 24 小时**），Kada 会定期检查本机是否有新会话和新改动——**没有新增变动时不调模型**；有变动时自动合并重复条目、用新结论替代旧说法。
+- **自动刷新各工具，改错了随时撤销**：整理完成后可自动同步更新已挂载的各工具配置；每次更新都保留变更明细，不满意随时点 **「撤销上次」**（或执行 `kada memory undo`）一键退回。
+- **底层定时任务支持**：除定时消化记忆外，CLI 与桌面客户端底层还内置了持久化的定时提醒、夜间记忆整理（`dream`）和周期任务调度，支持漏跑合并与预算上限。
+
+| 以前只能这样 | **用 Kada 之后** |
+| :--- | :--- |
+| 每次换工具或开新对话，从头介绍自己、习惯和项目背景 | 新 Agent 通过画像、方法论与单仓 Wiki **一开场就认识你** |
+| 在 Codex / Claude / Cursor 之间手动复制文件路径和报错栈 | **30 秒实时热现场 + Hook / MCP**，切工具直接接着改 |
+| 全局 `AGENTS.md` 越堆越厚、跨项目串台，老规矩没人清理 | **按仓库隔离 + 定时自我消化**，自动去重替旧、随时 `undo` |
 
 ---
 
 <a id="quickstart"></a>
 
-![01 · 一分钟本地跑起来：拉起服务并打开工具开关，之后一切在后台默默运转](./assets/readme/section-quickstart.svg)
+## 怎么用上
 
-### 安装并打开控制台
+一行 `npx` 打开本地控制台（需 Node.js `24.7+`），也提供 macOS / Windows 桌面客户端。
+
+### 本地控制台（推荐）
 
 ```bash
-# 直接运行（需要 Node.js >= 24.7.0）
+# 免安装直接启动
 npx @kada-ai/kada ui
 
-# 或全局安装后随处使用 kada 命令
+# 或者全局装一次，以后随处都能敲 kada
 npm install -g @kada-ai/kada
 kada ui
 ```
 
-启动后即可完成最关键的三件事：**扫出本机已有项目 → 切换到「连接」打开 Claude Code / Codex 等工具开关 → 回到编辑器正常对话，感受自动续接上下文**。
+打开后可以顺着做三件事：**在「画像 / 项目」确认你的档案 → 去「连接」打开要接入的工具开关 → 去「自动更新」按需开启定时整理**。默认把状态存在 `~/.kada`（若当前目录已有 `harness.config.json` 或 `.harness` 则沿用）。
+
+### 桌面客户端（macOS / Windows）
+
+- **macOS**：去 [GitHub Releases](https://github.com/muzizhi7/kada/releases)（`v0.8.2-rc.1`）下载 `.dmg`（Apple 芯片 / Intel），或者拉源码跑 `npm run pet`。
+- **Windows**：发布页构建支持一键安装程序 `Kada-<版本>-windows-x64-setup.exe` 与免安装便携包 `Kada-<版本>-windows-x64.zip`（已内置 Node 运行时，用户无需额外装 Node.js）；也可在本机一条命令打包生成（详情看 [Windows 说明](./desktop/windows/README.md)）：
+
+```powershell
+git clone https://github.com/muzizhi7/kada.git
+cd kada && npm ci
+.\desktop\windows\package.ps1
+```
 
 <details>
-<summary>常用 CLI 命令、从源码运行与可选 Pi 1.4.0 长任务</summary>
+<summary>常用 CLI 命令（环境发现、记忆整理、或搭配 Pi 1.4.0 跑长任务）</summary>
 
 ```bash
-# 只读查看本机已发现的 AI 工具、Skills 与记忆条目
-kada discover
-kada memory list
+kada discover                    # 只读查看本机已有的 AI 工具和 Skills
+kada memory list                 # 列出当前整理出的记忆
+kada memory sync codex --yes     # 把档案与规则同步进 Codex
+kada memory dream --yes          # 手动跑一次记忆合并与冲突清理
+kada memory undo                 # 撤销上一次记忆修改或同步
 
-# 命令行同步规则、触发一次记忆整理，或随时撤回修改
-kada memory sync codex --yes
-kada memory dream --yes
-kada memory undo
+kada serve                       # 只在后台跑服务
+kada demo                        # 运行无密钥的离线脚本演示
 
-# 仅运行后台守护进程，或启动离线仿真演示
-kada serve
-kada demo
-
-# 可选：搭配 Pi 1.4.0 执行交互对话或后台长任务
+# 可选：通过 Pi 1.4.0 执行交互对话或后台长任务（需配置模型 API Key）
 kada chat
 kada run "目标描述" --workspace /path/to/repo --yes
-
-# 如需从源码本地构建运行（包括桌面 3D 伴侣 `npm run pet`）
-git clone https://github.com/muzizhi7/kada.git
-cd kada && npm ci && npm run harness -- ui
 ```
 
 </details>
@@ -109,36 +115,40 @@ cd kada && npm ci && npm run harness -- ui
 
 <a id="ecosystem"></a>
 
-![02 · 工具接入矩阵与安全边界：通过 Hook 自动注入、stdio MCP 检索与无损规则同步打通 10 大本地 AI 工具](./assets/readme/section-ecosystem.svg)
+## 支持哪些 AI 工具
 
-### 支持接入的工具
+在控制台打开开关就能连上，写入配置时会完整保留你原本写好的内容。
 
-在控制台 **「连接」** 页中可按需要单独开关，写入外部配置时保留原有内容，随时可撤回：
+| 工具 | 自动注入（Hook） | MCP (`stdio`) | 规则文件同步 |
+| :--- | :---: | :---: | :---: |
+| **Claude Code** | `settings.json` | `.claude.json` | `CLAUDE.md` |
+| **Codex** | `hooks.json` | `config.toml` | `AGENTS.md` |
+| **Antigravity** | — | `mcp_config.json` | `AGENTS.md` |
+| **Cursor** | — | `mcp.json` | `kada-profile.mdc` |
+| **Gemini CLI** | — | `settings.json` | `GEMINI.md` |
+| **Qwen Code / Qoder** | — | `settings.json` | `QWEN.md` / `AGENTS.md` |
+| **Pi / Copilot / OpenCode** | — | 按对应协议接入 | `AGENTS.md` / `copilot-instructions.md` |
 
-| 工具 | 自动注入（Hook） | MCP 按需查询 (`stdio`) | 规则文件同步 | 说明 |
-| :--- | :---: | :---: | :---: | :--- |
-| **Claude Code** | `settings.json` | `.claude.json` | `CLAUDE.md` | 新开对话或提问时自动带入热现场与避坑记录 |
-| **Codex** | `hooks.json` | `config.toml` | `AGENTS.md` | 同步工程底线、热点文件地图与单仓 Wiki |
-| **Antigravity** | — | `mcp_config.json` | `AGENTS.md` | 通过 MCP 按需检索单仓 Wiki 与近期进展 |
-| **Cursor** | — | `mcp.json` | `kada-profile.mdc` | 按工作区隔离同步项目规范与踩坑要点 |
-| **Gemini CLI** | — | `settings.json` | `GEMINI.md` | 同步通用开发习惯与项目深度上下文 |
-| **Qwen Code / Qoder** | — | `settings.json` | `QWEN.md` / `AGENTS.md` | 共享跨工具排障流与单仓上下文 |
-| **Pi / Copilot / OpenCode** | — | 按对应协议接入 | `AGENTS.md` / `copilot-instructions.md` | 无损更新托管规则区段 |
+- **隐私与本地边界**：后台仅监听 `127.0.0.1` 并凭本地随机 `token` 校验；扫描配置与仓库时**绝不执行任何第三方插件脚本**；API Key、Token 和私钥在落盘及同步前会自动拦截脱敏（详见 [隐私与安全白皮书](./docs/PRIVACY.md)）。
+- **可选任务执行层**：如需让 Kada 直接代为改代码或跑长任务，底层基于 [Pi 1.4.0](https://github.com/earendil-works/pi)；未经 `--yes` 确认的写操作默认先列计划与预算等你确认。
 
-### 隐私、安全与执行边界
+---
 
-- **纯本机回环 + 密钥自动脱敏**：服务仅监听 `127.0.0.1` 并由本地随机 `token` 鉴权；所有 API Key、Token 与私钥在落盘及同步前自动脱敏，扫描配置时绝不运行第三方脚本（详见 [PRIVACY.md](./docs/PRIVACY.md)）。
-- **可控的 Pi 1.4.0 执行层**：如需让 Kada 直接代为修改代码或跑长任务，底层基于 [Pi 1.4.0](https://github.com/badlogic/pi-mono) 运行；写操作未经 `--yes` 明确授权前默认进入确认准备态，支持预算限制与随时暂停。
+## 为什么做 Kada
+
+模型和 AI 工具更新得太快了，今天哪家顺手就换哪家。但我不想每次换一个客户端，就把任务交给一个完全不认识我的陌生 Agent，再把做过的项目、踩过的坑和自己的编程习惯重新交代一遍。
+
+你的经验、规矩和写到一半的现场，本来就该留在自己手里，跟着人走，还会自己慢慢更新。
 
 ---
 
 ## 文档与协议
 
-| 文档 | 适合何时查阅 |
+| 文档 | 内容 |
 | :--- | :--- |
-| [使用指南](./docs/USAGE.md) | 查看控制台各个面板、CLI 参数、Hook 挂载与规则同步说明 |
-| [记忆桥接与 Wiki 设计](./docs/memory-bridge.md) | 了解热现场采集、工程 Wiki 编译、BM25 召回与定时整理机制 |
-| [隐私与安全白皮书](./docs/PRIVACY.md) | 查阅敏感字段脱敏规则、只读发现边界与本地 `token` 鉴权说明 |
-| [桌面伴侣](./docs/desktop-pet.md) · [Windows 桌面端](./desktop/windows/README.md) · [架构规格](./SPEC.md) | 了解 3D 桌面伴侣联动、Windows 客户端打包与整体状态机设计 |
+| [使用指南](./docs/USAGE.md) | 控制台各页面用法、CLI 命令与 Hook / MCP 配置细节 |
+| [记忆桥接与 Wiki 设计](./docs/memory-bridge.md) | 热现场提取、单仓 Wiki 编译、BM25 图谱召回与定时整理机制 |
+| [隐私与安全白皮书](./docs/PRIVACY.md) | 脱敏规则、只读扫描边界与本地 `token` 鉴权说明 |
+| [桌面伴侣](./docs/desktop-pet.md) · [Windows 客户端](./desktop/windows/README.md) · [架构规格](./SPEC.md) | macOS / Windows 桌面客户端编译与状态机设计 |
 
-基于 [MIT License](./LICENSE) 开源（含源代码与 `docs/brand` / `assets/readme` 品牌视觉资产） · [English README](./README.en.md)
+基于 [MIT License](./LICENSE) 开源
