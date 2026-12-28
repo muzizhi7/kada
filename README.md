@@ -107,7 +107,7 @@ kada run "目标描述" --workspace /path/to/repo --yes
 
 支持 **Codex、Claude Code、Antigravity、Cursor、Gemini CLI、Qwen Code、Qoder、Pi、Copilot、OpenCode**。在控制台打开开关即可接入（Hook 自动注入 / `stdio MCP` / 规则文件同步），写入时保留你原有配置，随时可撤回。
 
-所有数据、索引与检索均运行在本地 `127.0.0.1`，扫描时不执行第三方脚本，密钥与 Token 落盘前自动脱敏。
+所有数据、索引与检索均运行在本地，扫描时不执行第三方脚本，密钥与 Token 落盘前自动脱敏。
 
 ---
 
