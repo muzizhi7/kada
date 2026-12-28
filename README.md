@@ -61,11 +61,9 @@ Kada 在后台把这些记忆实时打通：
 
 ---
 
-<a id="quickstart"></a>
+## 快速开始
 
-## 怎么用上
-
-一行 `npx` 打开本地控制台（需 Node.js `24.7+`），也提供 macOS / Windows 桌面客户端。
+一行 `npx` 打开本地控制台（需 Node.js `24.7+`），也提供免装 Node 的 macOS / Windows 桌面客户端。
 
 ### 本地控制台（推荐）
 
@@ -82,14 +80,12 @@ kada ui
 
 ### 桌面客户端（macOS / Windows）
 
-- **macOS**：去 [GitHub Releases](https://github.com/muzizhi7/kada/releases)（`v0.8.2-rc.1`）下载 `.dmg`（Apple 芯片 / Intel），或者拉源码跑 `npm run pet`。
-- **Windows**：发布页构建支持一键安装程序 `Kada-<版本>-windows-x64-setup.exe` 与免安装便携包 `Kada-<版本>-windows-x64.zip`（已内置 Node 运行时，用户无需额外装 Node.js）；也可在本机一条命令打包生成（详情看 [Windows 说明](./desktop/windows/README.md)）：
+直接前往 [GitHub Releases](https://github.com/muzizhi7/kada/releases) 下载对应平台版本，无需额外配置 Node.js：
 
-```powershell
-git clone https://github.com/muzizhi7/kada.git
-cd kada && npm ci
-.\desktop\windows\package.ps1
-```
+- **macOS**：提供 `.dmg` 安装镜像与 `.zip` 免安装便携版（支持 Apple Silicon 与 Intel）。
+- **Windows**：提供 `-setup.exe` 安装程序与 `.zip` 免安装便携版（解压双击 `KadaPet.exe` 即可运行）。
+
+> 如需从源码自行编译桌面壳，详见 [桌面伴侣说明](./docs/desktop-pet.md) 与 [Windows 客户端说明](./desktop/windows/README.md)。
 
 <details>
 <summary>常用 CLI 命令（环境发现、记忆整理、或搭配 Pi 1.4.0 跑长任务）</summary>
@@ -113,24 +109,11 @@ kada run "目标描述" --workspace /path/to/repo --yes
 
 ---
 
-<a id="ecosystem"></a>
+## 支持的工具
 
-## 支持哪些 AI 工具
+支持 **Codex、Claude Code、Antigravity、Cursor、Gemini CLI、Qwen Code、Qoder、Pi、Copilot、OpenCode**。在控制台打开开关即可接入（Hook 自动注入 / `stdio MCP` / 规则文件同步），写入时保留你原有配置，随时可撤回。
 
-在控制台打开开关就能连上，写入配置时会完整保留你原本写好的内容。
-
-| 工具 | 自动注入（Hook） | MCP (`stdio`) | 规则文件同步 |
-| :--- | :---: | :---: | :---: |
-| **Claude Code** | `settings.json` | `.claude.json` | `CLAUDE.md` |
-| **Codex** | `hooks.json` | `config.toml` | `AGENTS.md` |
-| **Antigravity** | — | `mcp_config.json` | `AGENTS.md` |
-| **Cursor** | — | `mcp.json` | `kada-profile.mdc` |
-| **Gemini CLI** | — | `settings.json` | `GEMINI.md` |
-| **Qwen Code / Qoder** | — | `settings.json` | `QWEN.md` / `AGENTS.md` |
-| **Pi / Copilot / OpenCode** | — | 按对应协议接入 | `AGENTS.md` / `copilot-instructions.md` |
-
-- **隐私与本地边界**：后台仅监听 `127.0.0.1` 并凭本地随机 `token` 校验；扫描配置与仓库时**绝不执行任何第三方插件脚本**；API Key、Token 和私钥在落盘及同步前会自动拦截脱敏（详见 [隐私与安全白皮书](./docs/PRIVACY.md)）。
-- **可选任务执行层**：如需让 Kada 直接代为改代码或跑长任务，底层基于 [Pi 1.4.0](https://github.com/earendil-works/pi)；未经 `--yes` 确认的写操作默认先列计划与预算等你确认。
+所有数据、索引与检索均运行在本地 `127.0.0.1`，扫描时不执行第三方脚本，密钥与 Token 落盘前自动脱敏。
 
 ---
 
@@ -142,13 +125,4 @@ kada run "目标描述" --workspace /path/to/repo --yes
 
 ---
 
-## 文档与协议
-
-| 文档 | 内容 |
-| :--- | :--- |
-| [使用指南](./docs/USAGE.md) | 控制台各页面用法、CLI 命令与 Hook / MCP 配置细节 |
-| [记忆桥接与 Wiki 设计](./docs/memory-bridge.md) | 热现场提取、单仓 Wiki 编译、BM25 图谱召回与定时整理机制 |
-| [隐私与安全白皮书](./docs/PRIVACY.md) | 脱敏规则、只读扫描边界与本地 `token` 鉴权说明 |
-| [桌面伴侣](./docs/desktop-pet.md) · [Windows 客户端](./desktop/windows/README.md) · [架构规格](./SPEC.md) | macOS / Windows 桌面客户端编译与状态机设计 |
-
-基于 [MIT License](./LICENSE) 开源
+[使用指南](./docs/USAGE.md) · [设计文档](./docs/memory-bridge.md) · [隐私说明](./docs/PRIVACY.md) · [MIT License](./LICENSE)

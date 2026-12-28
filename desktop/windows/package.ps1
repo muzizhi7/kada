@@ -49,6 +49,31 @@ try {
 }
 Remove-Item -LiteralPath (Join-Path $StageDir 'package-lock.json') -Force -ErrorAction SilentlyContinue
 
+# 4b. Safe runtime-only trimming (NEVER touch .js/.mjs/.cjs/.json/.node/.wasm; keep LICENSE/NOTICE/SKILL.md)
+Write-Host '[kada-win] Trimming non-runtime files from dist and node_modules ...'
+Get-ChildItem -LiteralPath (Join-Path $StageDir 'dist') -Recurse -File -Filter '*.map' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+$nmDir = Join-Path $StageDir 'node_modules'
+$pruneDirNames = @('test', 'tests', '__tests__', 'example', 'examples', '.github', 'benchmark', 'benchmarks')
+Get-ChildItem -LiteralPath $nmDir -Recurse -Directory -ErrorAction SilentlyContinue |
+  Where-Object { ($pruneDirNames -contains $_.Name.ToLowerInvariant()) -and ($_.FullName -notmatch '[\\/]dist[\\/]') } |
+  Sort-Object { $_.FullName.Length } -Descending |
+  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath $nmDir -Recurse -File -ErrorAction SilentlyContinue |
+  Where-Object {
+    $n = $_.Name.ToLowerInvariant()
+    $ext = $_.Extension.ToLowerInvariant()
+    if ($n -like 'license*' -or $n -like 'notice*' -or $n -eq 'skill.md') { return $false }
+    return (
+      $ext -eq '.map' -or
+      $ext -eq '.tsbuildinfo' -or
+      $n.EndsWith('.d.ts') -or
+      $n.EndsWith('.d.mts') -or
+      $n.EndsWith('.d.cts') -or
+      $ext -eq '.md' -or
+      $ext -eq '.markdown'
+    )
+  } | Remove-Item -Force -ErrorAction SilentlyContinue
+
 # 5. Bundle portable Node.js runtime so end users do not need Node pre-installed
 $nodeExe = (Get-Command node -ErrorAction Stop).Source
 $runtimeDir = Join-Path $StageDir 'runtime'
