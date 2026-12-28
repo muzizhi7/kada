@@ -76,7 +76,7 @@ kada ui
 
 ### 桌面客户端
 
-不想配 Node.js，可以直接去 [GitHub Releases](https://github.com/muzizhi7/kada/releases) 下载桌面版，开箱即用：
+直接前往 [GitHub Releases](https://github.com/muzizhi7/kada/releases) 下载对应系统的桌面版，开箱即用：
 
 - **macOS**（Apple Silicon / Intel）：`.dmg` 安装包 / `.zip` 便携版
 - **Windows**（x64）：`-setup.exe` 安装包 / `.zip` 便携版
