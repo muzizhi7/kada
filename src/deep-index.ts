@@ -1,3 +1,4 @@
+import { normalizePathKey } from "./project-key.js";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -39,8 +40,8 @@ export type DeepIndexData = {
 const docChunkSchema = z.strictObject({
   id: z.string().min(4).max(32),
   project: z.string().min(1).max(120),
-  projectPath: z.string().min(1).max(320),
-  file: z.string().min(1).max(360),
+  projectPath: z.string().min(1).max(4096),
+  file: z.string().min(1).max(4096),
   fileName: z.string().min(1).max(80),
   heading: z.string().min(1).max(120),
   content: z.string().min(12).max(900),
@@ -189,7 +190,7 @@ export class DeepIndexStore {
         const chunks = splitMarkdownIntoChunks(raw, rel);
         for (const ch of chunks) {
           if (perProject >= 18 || docChunks.length >= 550) break;
-          const id = chunkId([proj.name.toLowerCase(), rel, ch.heading, ch.content.slice(0, 80)]);
+          const id = chunkId([normalizePathKey(proj.path), rel, ch.heading, ch.content.slice(0, 80)]);
           if (seenChunkIds.has(id)) continue;
           seenChunkIds.add(id);
           const entities = extractEntities(`${ch.heading} ${ch.content}`, proj.name);

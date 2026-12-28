@@ -24,7 +24,7 @@ export type ProviderOption = {
 
 export type Portrait = {
   decision: "allowed" | "pending" | "skipped" | "disabled";
-  selection: { guidance: boolean; memory: boolean };
+  selection: { guidance: boolean; memory: boolean; sessions: boolean; modelSessions: boolean };
   models: string[];
   providers?: ProviderOption[];
   model?: string;
@@ -199,6 +199,7 @@ export type ContinuityData = {
   entries: ContinuityEntry[];
 };
 export type McpMountStatus = {
+  warning?: string;
   target: "codex" | "claude" | "pi" | "qwen" | "qoder" | "gemini" | "antigravity" | "cursor" | "copilot" | "opencode";
   name: string;
   file: string;
@@ -206,6 +207,7 @@ export type McpMountStatus = {
   mounted: boolean;
 };
 export type HookMountStatus = {
+  warning?: string;
   target: "claude" | "codex" | "qwen" | "qoder" | "gemini";
   name: string;
   file: string;
@@ -213,6 +215,7 @@ export type HookMountStatus = {
   installed: boolean;
 };
 export type UnifiedToolItem = {
+  warnings?: string[];
   target: McpMountStatus["target"];
   name: string;
   detected: boolean;
@@ -311,6 +314,8 @@ export type HookReceipt = {
   project?: string;
   query?: string;
   injectedCapsule?: string;
+  capsuleId?: string;
+  sourceAgent?: string;
   injectedSkills: string[];
   injectedCount: number;
   latencyMs: number;
@@ -509,6 +514,7 @@ export type Brief = {
 };
 export type TaskView = Omit<Task, "automation"> & {
   interaction: "chat" | "goal";
+  handoffSummary?: boolean;
   reply: { timestamp: number; text: string } | null;
   brief: Brief | null;
   briefDigest: string | null;

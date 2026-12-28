@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { createProvider, InMemoryCredentialStore, type Api, type Model, type Models, type Provider } from "@earendil-works/pi-ai";
+import { createProvider, InMemoryCredentialStore, type Api, type Model, type Models, type MutableModels, type Provider } from "@earendil-works/pi-ai";
 import { z } from "zod";
 import type { Config, ModelRef } from "./config.js";
 import type { LocalDiscovery } from "./discovery.js";
@@ -141,15 +141,15 @@ export class Portrait {
     this.keyFile = join(config.dataDir, "desktop-model.json");
     this.models = supplied ?? cloudModels(this.credentials);
   }
-  private registerModel(providerId: string, modelId: string, baseUrl?: string, name?: string): ModelRef {
-    const existing = this.models.getProvider(providerId);
-    const openaiDriver = this.models.getProvider("openrouter") ?? this.models.getProvider("deepseek") ?? this.models.getProvider("openai");
+  private registerModel(providerId: string, modelId: string, baseUrl?: string, name?: string, registry: Models = this.models): ModelRef {
+    const existing = registry.getProvider(providerId);
+    const openaiDriver = registry.getProvider("openrouter") ?? registry.getProvider("deepseek") ?? registry.getProvider("openai");
     const driver: Provider | undefined = providerId === "custom" ? openaiDriver : existing ?? openaiDriver;
     if (!driver) throw new Error("当前环境缺少可用模型驱动");
     const template = (existing?.getModels()[0] ?? openaiDriver?.getModels().find(m => m.api === "openai-completions") ?? openaiDriver?.getModels()[0]) as Model<Api> | undefined;
     if (!template) throw new Error("未找到可用的协议模板");
-    const existingModel = this.models.getModel(providerId, modelId);
-    const effectiveBase = baseUrl ?? this.endpoints[providerId] ?? existingModel?.baseUrl ?? existing?.baseUrl ?? template.baseUrl;
+    const existingModel = registry.getModel(providerId, modelId);
+    const effectiveBase = baseUrl ?? existingModel?.baseUrl ?? existing?.baseUrl ?? template.baseUrl;
     const useCustomOpenAi = providerId === "custom" || (baseUrl !== undefined && existing?.baseUrl !== baseUrl);
     const nextModel: Model<Api> = existingModel && !useCustomOpenAi
       ? existingModel
@@ -180,9 +180,7 @@ export class Portrait {
           },
         },
       };
-      const mutable = this.models as Models & { setProvider?: (provider: Provider) => void };
-      if (!mutable.setProvider) throw new Error("当前模型集合不支持动态注册");
-      mutable.setProvider(createProvider({
+      (registry as MutableModels).setProvider(createProvider({
         id: providerId,
         name: existing?.name ?? (providerId === "custom" ? "自定义接口 (OpenAI 兼容)" : providerId),
         baseUrl: effectiveBase,
@@ -196,15 +194,21 @@ export class Portrait {
       }));
     }
     const ref: ModelRef = { provider: providerId, modelId };
-    this.choices.set(idOf(ref), ref);
+    if (registry === this.models) this.choices.set(idOf(ref), ref);
     return ref;
   }
+  private savedKey(provider: string, baseUrl?: string) {
+    if (this.endpoints[provider] === baseUrl) return this.keys[provider];
+    if (this.keys[provider] && !isLoopbackUrl(baseUrl)) throw new Error("接口地址已变更，请为新地址填写 API Key");
+    return undefined;
+  }
   private async fetchProviderModels(providerId: string, apiKey?: string, baseUrlOverride?: string): Promise<Array<{ id: string; name: string }>> {
-    const provider = this.models.getProvider(providerId);
+    const registry = !baseUrlOverride && this.endpoints[providerId] ? cloudModels(this.credentials) : this.models;
+    const provider = registry.getProvider(providerId);
     const meta = featuredProviders.find(p => p.id === providerId);
-    const base = normalizeBaseUrl(baseUrlOverride) ?? this.endpoints[providerId] ?? provider?.baseUrl ?? meta?.defaultBaseUrl;
+    const base = baseUrlOverride ?? provider?.baseUrl ?? meta?.defaultBaseUrl;
     if (!base) throw new Error("请先填写接口地址（例如 https://api.openai.com/v1）");
-    const effectiveKey = apiKey || this.keys[providerId];
+    const effectiveKey = apiKey || this.savedKey(providerId, baseUrlOverride);
     if (!effectiveKey && !isLoopbackUrl(base)) throw new Error("请先填写 API Key 再拉取最新模型");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
@@ -221,7 +225,7 @@ export class Portrait {
       } else {
         if (effectiveKey) headers.Authorization = `Bearer ${effectiveKey}`;
       }
-      const response = await fetch(endpoint, { headers, signal: controller.signal });
+      const response = await fetch(endpoint, { headers, signal: controller.signal, redirect: "error" });
       if (!response.ok) throw new Error(`拉取模型失败（HTTP ${response.status}），请检查接口地址或密钥`);
       const body = await response.json() as {
         data?: Array<Record<string, unknown>>;
@@ -273,7 +277,8 @@ export class Portrait {
           await this.credentials.modify(provider, async () => ({ type: "api_key", key: apiKey }));
         }
         for (const entry of this.customModels) {
-          this.registerModel(entry.provider, entry.id, entry.baseUrl ?? this.endpoints[entry.provider], entry.name);
+          // One saved key per provider. Do not reactivate a previous endpoint with its replacement key.
+          if (entry.baseUrl === this.endpoints[entry.provider]) this.registerModel(entry.provider, entry.id, entry.baseUrl, entry.name);
         }
         const slash = saved.selected.indexOf("/");
         if (slash > 0) {
@@ -292,6 +297,21 @@ export class Portrait {
       this.configured = !!this.supplied || !!await this.models.checkAuth(ref.provider).catch(() => undefined);
       if (this.configured || this.supplied) this.choices.set(idOf(ref), ref);
     }
+    if (this.consent?.selection.modelSessions && this.consent.modelDestination !== this.modelDestination()) {
+      await this.clearModelConsent();
+    }
+  }
+  private modelDestination() {
+    const ref = this.config.model;
+    if (!ref || !this.configured) return undefined;
+    return digest(JSON.stringify([idOf(ref), this.endpoints[ref.provider] ?? this.models.getModel(ref.provider, ref.modelId)?.baseUrl]));
+  }
+  private async clearModelConsent() {
+    if (!this.consent?.selection.modelSessions) return;
+    const next = { ...this.consent, selection: { ...this.consent.selection, modelSessions: false } };
+    delete next.modelDestination;
+    await writeConsent(this.config.dataDir, next);
+    this.consent = next;
   }
   private async install(ref: ModelRef, apiKey: string) {
     await this.credentials.modify(ref.provider, async () => ({ type: "api_key", key: apiKey }));
@@ -317,7 +337,7 @@ export class Portrait {
     });
     return {
       decision: this.enabled ? this.consent?.decision ?? "pending" : "disabled",
-      selection: this.consent?.selection ?? { guidance: true, memory: true },
+      selection: this.consent?.selection ?? selection.parse({ guidance: true, memory: true }),
       models: [...this.choices.keys()],
       providers,
       model: this.configured && this.config.model ? idOf(this.config.model) : undefined,
@@ -331,9 +351,9 @@ export class Portrait {
       })) : undefined,
     };
   }
-  private async complete(ref: ModelRef, content: string, signal: AbortSignal, apiKey?: string, maxTokens?: number) {
-    const model = this.models.getModel(ref.provider, ref.modelId)!;
-    const result = await this.models.completeSimple(model, { messages: [{ role: "user", content, timestamp: Date.now() }] },
+  private async complete(ref: ModelRef, content: string, signal: AbortSignal, apiKey?: string, maxTokens?: number, registry: Models = this.models) {
+    const model = registry.getModel(ref.provider, ref.modelId)!;
+    const result = await registry.completeSimple(model, { messages: [{ role: "user", content, timestamp: Date.now() }] },
       { signal, maxTokens: maxTokens ?? (apiKey ? 32 : this.analysis ? 2400 : 1200), maxRetries: this.analysis && !apiKey ? 2 : 0, ...(apiKey ? { apiKey } : {}) });
     if (result.stopReason !== "stop" && !(apiKey && result.stopReason === "length")) {
       throw new Error(result.stopReason === "length" ? "模型回复超长被截断，请重试" : "模型未完成回复");
@@ -518,7 +538,15 @@ export class Portrait {
     return this.changes.run(async () => {
       const job = this.job;
       const a = this.analysis;
-      if (a) {
+      if (this.enabled && input.action === "skip") {
+        this.close();
+        this.analysis = undefined;
+        this.job = undefined;
+        const consent: Consent = { decision: "skipped", selection: selection.parse({ guidance: false, memory: false }) };
+        await writeConsent(this.config.dataDir, consent);
+        this.consent = consent;
+        this.config.discovery = false;
+      } else if (a) {
         if (input.action === "discard" || (input.action === "ack" && a.state === "ready")) {
           a.controller.abort(); this.analysis = undefined;
         } else if (input.action === "pause" && a.state === "running") {
@@ -530,7 +558,8 @@ export class Portrait {
       } else if (this.enabled && !job && input.action === "understand") {
         const model = this.config.model;
         if (!model || !this.configured || input.model !== idOf(model)) throw new Error("请检查当前模型设置");
-        const consent: Consent = { decision: "allowed", selection: this.consent?.selection ?? { guidance: true, memory: true } };
+        const consent: Consent = this.consent?.decision === "allowed" ? this.consent :
+          { decision: "allowed", selection: selection.parse({ guidance: true, memory: true }) };
         await writeConsent(this.config.dataDir, consent);
         this.consent = consent; this.config.discovery = true;
         this.analysis = { model, state: "running", completed: 0, processed: 0, controller: new AbortController() };
@@ -559,15 +588,17 @@ export class Portrait {
         const baseUrl = normalizeBaseUrl(input.baseUrl);
         if (parsedProvider.data === "custom" && !baseUrl) throw new Error("自定义接口需要填写接口地址（例如 https://api.site/v1）");
         const rawKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
-        const resolvedKey = rawKey || this.keys[parsedProvider.data] || (isLoopbackUrl(baseUrl) ? "local" : "");
+        const resolvedKey = rawKey || this.savedKey(parsedProvider.data, baseUrl) || (isLoopbackUrl(baseUrl) ? "local" : "");
         const parsedKey = key.safeParse(resolvedKey);
         if (!parsedKey.success) throw new Error("请填写有效的 API Key");
+        // Testing a replacement endpoint must not redirect active tasks or background digests.
+        const trial = !this.supplied && (baseUrl || this.endpoints[parsedProvider.data]) ? cloudModels(this.credentials) : this.models;
         const ref = this.supplied
           ? this.choices.get(idOf({ provider: parsedProvider.data, modelId: parsedModel.data }))
-          : this.registerModel(parsedProvider.data, parsedModel.data, baseUrl);
+          : this.registerModel(parsedProvider.data, parsedModel.data, baseUrl, undefined, trial);
         if (!ref) throw new Error("请选择支持的模型并检查密钥");
         try {
-          await this.complete(ref, "Reply OK", AbortSignal.timeout(12000), parsedKey.data);
+          await this.complete(ref, "Reply OK", AbortSignal.timeout(12000), parsedKey.data, undefined, trial);
         } catch { throw new Error("连接失败，请检查模型名称、接口地址、网络或 API Key"); }
         const keys = { ...this.keys, [ref.provider]: parsedKey.data };
         const endpoints = { ...this.endpoints };
@@ -577,20 +608,33 @@ export class Portrait {
           { provider: ref.provider, id: ref.modelId, ...(baseUrl ? { baseUrl } : {}) },
           ...this.customModels.filter(m => !(m.provider === ref.provider && m.id === ref.modelId)),
         ].slice(0, 64);
+        // A session grant must not follow a destination change, even across restarts.
+        await this.clearModelConsent();
         await atomicJson(this.keyFile, { selected: idOf(ref), keys, endpoints, customModels });
         this.keys = keys;
         this.endpoints = endpoints;
         this.customModels = customModels;
+        if (trial !== this.models) {
+          (this.models as MutableModels).setProvider(trial.getProvider(ref.provider)!);
+          this.choices.set(idOf(ref), ref);
+        }
         await this.install(ref, parsedKey.data);
-      } else if (this.enabled && (input.action === "allow" || input.action === "skip")) {
-        if (job || (this.config.discovery && input.action === "skip")) throw new Error("请先完成当前整理");
+      } else if (this.enabled && input.action === "allow") {
+        if (job) throw new Error("请先完成当前整理");
         const chosen = selection.parse(input.selection ?? { guidance: true, memory: true });
-        if (!chosen.guidance && !chosen.memory) throw new Error("请至少选择一类来源");
-        const consent: Consent = { decision: input.action === "allow" ? "allowed" : "skipped", selection: chosen };
+        if (!chosen.guidance && !chosen.memory && !chosen.sessions) throw new Error("请至少选择一类来源");
+        const modelDestination = chosen.modelSessions ? this.modelDestination() : undefined;
+        if (chosen.modelSessions && !modelDestination) throw new Error("请先配置对话模型");
+        const model = this.config.model;
+        if (chosen.modelSessions && input.model !== undefined && (!model || input.model !== idOf(model) || input.baseUrl !== this.endpoints[model.provider])) {
+          throw new Error("当前模型已变更，请刷新后重新选择权限");
+        }
+        const consent: Consent = { decision: "allowed", selection: chosen, modelDestination };
         await writeConsent(this.config.dataDir, consent);
         this.consent = consent;
-        this.config.discovery = consent.decision === "allowed";
-        if (this.config.discovery) await discovery.load(true);
+        this.config.discovery = true;
+        // Recompute active facts immediately so offline hooks cannot use a stale source selection.
+        await discovery.memory.refresh(await discovery.load(true));
       } else if (!this.config.discovery) throw new Error("请先启用本机记忆");
       else if (input.action === "discard") { this.close(); this.job = undefined; }
       else if (input.action === "pause" && job?.state === "running") { this.close(); job.state = "paused"; }

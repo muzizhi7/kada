@@ -1,3 +1,5 @@
+import { normalizePathKey, sameProjectPath } from "./project-key.js";
+export { normalizePathKey } from "./project-key.js";
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,7 +15,7 @@ const execFileAsync = promisify(execFile);
 export const hotCapsuleSchema = z.strictObject({
   id: z.string().regex(/^[a-f0-9]{16}$/),
   project: z.string().min(1).max(120),
-  projectPath: z.string().max(400).optional(),
+  projectPath: z.string().max(4096).optional(),
   lastAgent: z.string().min(1).max(40),
   updatedAt: z.number(),
   branch: z.string().max(80).optional(),
@@ -159,7 +161,11 @@ export class HotCapsuleStore {
     try {
       const raw = await readJson<unknown>(this.file);
       const parsed = hotStoreSchema.safeParse(raw);
-      if (parsed.success) return parsed.data;
+      // Old label-based cache entries could contain sessions from multiple repos.
+      if (parsed.success) return {
+        ...parsed.data,
+        capsules: parsed.data.capsules.filter(c => c.projectPath && c.id === digest(normalizePathKey(c.projectPath)).slice(0, 16)),
+      };
     } catch { /* fresh */ }
     return { version: 1, updatedAt: 0, capsules: [] };
   }
@@ -177,24 +183,23 @@ export class HotCapsuleStore {
       // Skip random-hash demo/scratch folders (e.g. QwenWork templates or Qoder hex temp dirs)
       if (/^[a-f0-9]{8,}$/i.test(s.projectLabel) || /^[a-z0-9]{12,}$/i.test(s.projectLabel)) continue;
       if (s.project && /\/\.qwenworkcn\/|\/task-workspaces\//i.test(normalizePathKey(s.project) + "/")) continue;
-      if (!s.project && now - s.updatedAt > 2 * 86_400_000) continue;
-      const key = s.projectLabel.toLowerCase();
+      if (!s.project || s.project.length > 4096) continue;
+      const key = normalizePathKey(s.project);
       const list = byProject.get(key) ?? [];
       list.push(s);
       byProject.set(key, list);
     }
 
     const sortedGroups = [...byProject.values()]
+      .map(sessions => sessions.sort((a, b) => b.updatedAt - a.updatedAt))
       .sort((a, b) => (b[0]?.updatedAt ?? 0) - (a[0]?.updatedAt ?? 0))
       .slice(0, maxCapsules);
 
     const capsules: HotCapsule[] = [];
     for (const group of sortedGroups) {
       const latest = group[0]!;
-      const projectPath = group.find(g => g.project)?.project;
-      const git = projectPath
-        ? await gitInspect(projectPath)
-        : { dirtyCount: 0, dirtyFiles: [], editedSymbols: [], recentCommits: [] };
+      const projectPath = latest.project!;
+      const git = await gitInspect(projectPath);
 
       const recentRequests = latest.userTurns
         .map(t => redact(t).replace(/\s+/g, " ").trim())
@@ -212,7 +217,7 @@ export class HotCapsuleStore {
       const verifiedFindings = group
         .flatMap(g => g.findings ?? [])
         .map(f => redact(f).replace(/\s+/g, " ").trim())
-        .filter(s => s.length >= 18 && !s.includes("[凭据内容已省略]"))
+        .filter(s => s.length > 0 && !s.includes("[凭据内容已省略]"))
         .slice(0, 3)
         .map(s => (s.length > 230 ? s.slice(0, 229) + "…" : s));
 
@@ -221,9 +226,9 @@ export class HotCapsuleStore {
         : undefined;
 
       capsules.push(hotCapsuleSchema.parse({
-        id: digest(latest.projectLabel.toLowerCase()).slice(0, 16),
+        id: digest(normalizePathKey(projectPath)).slice(0, 16),
         project: latest.projectLabel.slice(0, 120),
-        ...(projectPath ? { projectPath: projectPath.slice(0, 400) } : {}),
+        projectPath,
         lastAgent: PROVIDER_NAMES[latest.provider] ?? latest.provider,
         updatedAt: latest.updatedAt || now,
         ...(git.branch ? { branch: git.branch } : {}),
@@ -244,31 +249,8 @@ export class HotCapsuleStore {
   }
 }
 
-/** Cross-platform canonical path key (POSIX forward slashes; lowercased for Windows drive paths). */
-export function normalizePathKey(p: string): string {
-  const posix = p.replaceAll("\\", "/").replace(/\/+$/, "");
-  return /^[a-z]:\//i.test(posix) ? posix.toLowerCase() : posix;
-}
-
-export function matchHotCapsule(capsules: HotCapsule[], cwd?: string, query?: string): HotCapsule | undefined {
-  if (!capsules.length) return undefined;
-  const cwdNorm = cwd ? normalizePathKey(cwd) : undefined;
-  const cwdLabel = cwdNorm?.split("/").filter(Boolean).at(-1)?.toLowerCase();
-  const queryLower = (query ?? "").toLowerCase();
-
-  // If the user explicitly names a project in their prompt, prefer that project over cwd!
-  if (queryLower.length >= 3) {
-    const byQuery = capsules.find(c => c.project.length >= 3 && queryLower.includes(c.project.toLowerCase()));
-    if (byQuery) return byQuery;
-  }
-  if (cwdNorm) {
-    const exact = capsules.find(c =>
-      (c.projectPath && normalizePathKey(c.projectPath) === cwdNorm)
-      || (cwdLabel && c.project.toLowerCase() === cwdLabel),
-    );
-    if (exact) return exact;
-  }
-  return undefined;
+export function matchHotCapsule(capsules: HotCapsule[], cwd?: string, _query?: string): HotCapsule | undefined {
+  return capsules.find(c => sameProjectPath(c.projectPath, cwd));
 }
 
 export function formatHotCapsuleForHook(c: HotCapsule, now = Date.now()): string {
@@ -299,7 +281,7 @@ export function formatHotCapsuleForHook(c: HotCapsule, now = Date.now()): string
     const outNorm = (c.lastOutcome ?? "").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
     const f0Norm = f0.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
     if (!outNorm || !f0Norm.slice(0, 16) || !outNorm.includes(f0Norm.slice(0, 16))) {
-      lines.push(`- 已验证结论/排除项：${f0.slice(0, 140)}`);
+      lines.push(`- 会话结论：${f0.slice(0, 140)}`);
     }
   }
   if (c.recentFixes.length) {
@@ -331,7 +313,7 @@ export function formatHotCapsuleCopyPack(c: HotCapsule): string {
     lines.push("## 上一工具最新结果", c.lastOutcome, "");
   }
   if (c.verifiedFindings.length) {
-    lines.push("## 已验证结论与已排除方案（不要重复踩或重测）", ...c.verifiedFindings.map(f => `- ${f}`), "");
+    lines.push("## 会话结论与排除项（请核实）", ...c.verifiedFindings.map(f => `- ${f}`), "");
   }
   if (c.recentFixes.length) {
     lines.push("## 刚刚踩过并修好的具体报错（请沿用，不要重复踩）", ...c.recentFixes.map(f => `- ${f}`), "");

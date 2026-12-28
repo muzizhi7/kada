@@ -1,9 +1,12 @@
+import { normalizePathKey, sameProjectPath } from "./project-key.js";
 import { join } from "node:path";
 import { parse as parseJsonc, type ParseError } from "jsonc-parser";
 import { z } from "zod";
 import type { LocalDiscovery } from "./discovery.js";
 import { ContinuityStore, type ContinuityEntry } from "./memory-continuity.js";
 import { DeepIndexStore } from "./deep-index.js";
+import { readConsent, requireLocalSessions, sessionAccess } from "./memory-consent.js";
+import { readHookContext } from "./memory-hook-context.js";
 import { LiveMemoryBus } from "./memory-bus.js";
 import { RepoAnatomyStore } from "./repo-anatomy.js";
 import { runDreamPass } from "./memory-dream.js";
@@ -11,9 +14,13 @@ import { SYNC_TARGET_LIST, syncProfileBlock, type PortfolioGroup, type Reference
 import { PLAYBOOK_TOPICS, PlaybookStore, playbookTitle, type PlaybookItem, type PlaybookTopic } from "./memory-playbooks.js";
 import { MemoryWikiStore, type AtomKind, type UpsertAtomInput } from "./memory-wiki.js";
 import { digest as shaDigest, explicit, memoryKey, projectClue, type Proposal } from "./memory-policy.js";
-import { harvestLocalSessions, type HarvestedSession, type ProjectSummary, type ReferenceSignal, type SkillUsageSignal, type TasteSignal } from "./session-harvester.js";
+import { harvestLocalSessions, type HarvestResult, type HarvestedSession, type ProjectSummary, type ReferenceSignal, type SkillUsageSignal, type TasteSignal } from "./session-harvester.js";
 import { fingerprint, redact, type UserFact, type UserMemory } from "./user-memory.js";
 import { atomicJson, readJson, SerialQueue } from "./util.js";
+
+function emptyHarvest(): HarvestResult {
+  return { sessions: [], projects: [], tasteSignals: [], skillUsage: [], references: [], fingerprint: "", scannedFiles: 0, providers: {} };
+}
 
 export type DigestChangeItem = {
   kind: "promote" | "evolve" | "consolidate" | "continuity" | "playbook" | "forget";
@@ -101,7 +108,7 @@ const portfolioSchema = z.strictObject({
 
 const repoSchema = z.strictObject({
   name: z.string().min(1).max(100),
-  path: z.string().min(1).max(300),
+  path: z.string().min(1).max(4096),
   stack: z.array(z.string().max(40)).max(8),
   description: z.string().max(200).optional(),
   scripts: z.array(z.string().max(100)).max(8).optional(),
@@ -333,7 +340,30 @@ function parseAiDigestOutput(raw: string): ParsedAiDigest {
   return { promote, evolve, consolidate, continuity, playbookUpdates, wikiAtoms, forget };
 }
 
-function parseProjectWikiOutput(raw: string, pathByName: Map<string, string>): UpsertAtomInput[] {
+// A model returns display names, not trusted workspace paths. Resolve only names
+// that identify a single project across all sources submitted to this pass.
+function uniqueProjectPaths(projects: ProjectSummary[], sessions: HarvestedSession[], facts: UserFact[]) {
+  const names = new Map<string, string | undefined>();
+  const register = (name: string, path?: string) => {
+    const key = name.toLowerCase();
+    if (!names.has(key)) names.set(key, path);
+    else if (!sameProjectPath(names.get(key), path)) names.set(key, undefined);
+  };
+  for (const p of projects) register(p.name, p.path);
+  for (const s of sessions) register(s.projectLabel, s.project);
+  for (const f of facts) if (f.scope === "project" && f.project) register(formatProjectLabel(f.project), f.project);
+  return names;
+}
+
+function scopedContinuity(items: ParsedAiDigest["continuity"], sessions: HarvestedSession[], paths: ReturnType<typeof uniqueProjectPaths>) {
+  return items.flatMap(item => {
+    const projectPath = paths.get(item.project.toLowerCase());
+    const source = sessions.find(s => sameProjectPath(s.project, projectPath));
+    return source && projectPath ? [{ ...item, projectPath, updatedAt: source.updatedAt }] : [];
+  });
+}
+
+function parseProjectWikiOutput(raw: string, pathByName: ReturnType<typeof uniqueProjectPaths>): UpsertAtomInput[] {
   const root = asRecord(extractJsonObject(raw));
   if (!root) return [];
   const validKinds = new Set<string>(["decision", "pitfall", "architecture", "runbook"]);
@@ -351,6 +381,7 @@ function parseProjectWikiOutput(raw: string, pathByName: Map<string, string>): U
       .map(s => asStr(s).slice(0, 40)).filter(Boolean).slice(0, 4);
     const confidence = rec?.confidence === "high" || rec?.confidence === "low" ? rec.confidence : "medium";
     const projectPath = pathByName.get(project.toLowerCase());
+    if (!projectPath) continue;
     out.push({
       kind: kind as AtomKind,
       project,
@@ -372,7 +403,8 @@ function buildProjectWikiPrompt(
 ): string {
   const sessionsByProj = new Map<string, Array<{ agent: string; turns: string[]; outcome?: string }>>();
   for (const s of sessions) {
-    const key = s.projectLabel.toLowerCase();
+    if (!s.project) continue;
+    const key = normalizePathKey(s.project);
     const list = sessionsByProj.get(key) ?? [];
     if (list.length < 3) {
       list.push({
@@ -386,13 +418,13 @@ function buildProjectWikiPrompt(
   const factsByProj = new Map<string, string[]>();
   for (const f of existingProjectFacts) {
     if (!f.project) continue;
-    const lbl = formatProjectLabel(f.project).toLowerCase();
+    const lbl = normalizePathKey(f.project);
     const list = factsByProj.get(lbl) ?? [];
     if (list.length < 6) list.push(redact(f.text).slice(0, 220));
     factsByProj.set(lbl, list);
   }
   const repoEvidence = projects.slice(0, 18).map(p => {
-    const key = p.name.toLowerCase();
+    const key = normalizePathKey(p.path);
     return {
       project: p.name,
       stack: p.stack,
@@ -768,6 +800,7 @@ export class MemoryDigest {
   private loaded = false;
   private running = false;
   private controller?: AbortController;
+  private warm?: ReturnType<typeof setTimeout>;
 
   constructor(
     private readonly dataDir: string,
@@ -783,19 +816,33 @@ export class MemoryDigest {
     this.liveBus = new LiveMemoryBus(dataDir, this.wiki);
   }
 
+  readHookContext() { return readHookContext(this.dataDir); }
+
+  private async complete(prompt: string, signal: AbortSignal, includesSessions: boolean) {
+    if (includesSessions && (!this.state.includeSessions || !(await sessionAccess(this.dataDir)).model)) {
+      throw new Error("会话授权已变更，请重新整理");
+    }
+    signal.throwIfAborted();
+    const result = await this.deps.complete!(prompt, signal);
+    signal.throwIfAborted();
+    return result;
+  }
+
   /** Start background zero-LLM cross-agent correction capture and ensure deep lossless doc/skill/anatomy index exists. */
   startLiveWatch(): void {
+    if (this.liveBus.watching) return;
     this.liveBus.start(async () => {
       const inv = await this.discovery.load().catch(() => undefined);
       return inv?.home;
     }, 30_000);
-    const warm = setTimeout(() => {
+    this.warm = setTimeout(() => {
       void this.ensureDeepIndex().catch(() => {});
     }, 1500);
-    warm.unref?.();
+    this.warm.unref?.();
   }
 
   async ensureDeepIndex(force = false): Promise<{ docChunks: number; skills: number; repos: number; updatedAt: number }> {
+    await requireLocalSessions(this.dataDir);
     const [existing, existingAnatomy] = await Promise.all([
       this.deepIndex.read(),
       this.repoAnatomy.read(),
@@ -820,6 +867,7 @@ export class MemoryDigest {
       maxSessions: 28,
       knownSkills: activeSkills.map(s => s.name),
     });
+    await requireLocalSessions(this.dataDir);
     const [rebuilt, anatomy] = await Promise.all([
       this.deepIndex.rebuild({
         projects: harvested.projects,
@@ -878,6 +926,7 @@ export class MemoryDigest {
         });
       }
     }
+    await requireLocalSessions(this.dataDir);
     if (deterministicAtoms.length) {
       await this.wiki.upsertAtoms(deterministicAtoms).catch(() => {});
       await this.wiki.compileWiki({
@@ -923,6 +972,7 @@ export class MemoryDigest {
 
   async configure(raw: unknown): Promise<DigestStatus> {
     const patch = configPatch.parse(raw);
+    if (patch.includeSessions === false) this.controller?.abort();
     return this.queue.run(async () => {
       await this.ensureLoaded();
       const now = Date.now();
@@ -980,6 +1030,7 @@ export class MemoryDigest {
   async run(options: { force?: boolean; workspace?: string; now?: number } = {}): Promise<DigestStatus> {
     return this.queue.run(async () => {
       await this.ensureLoaded();
+      if ((await readConsent(this.dataDir))?.decision === "skipped") throw new Error("本机记忆已停用");
       const now = options.now ?? Date.now();
       const intervalMs = this.state.intervalHours * 3_600_000;
       const aiReady = Boolean(this.state.useAi && this.deps.complete && this.deps.aiAvailable?.());
@@ -994,24 +1045,12 @@ export class MemoryDigest {
         const inventory = await this.discovery.load();
         const value: UserMemory = await this.discovery.memory.refresh(inventory, options.workspace);
         const active = value.facts.filter(f => f.state === "active" && !f.overview && f.category !== "environment");
-        const includeSessions = this.state.includeSessions !== false;
+        const access = await sessionAccess(this.dataDir);
+        const includeSessions = this.state.includeSessions && (aiReady ? access.model : access.local);
         const harvested = includeSessions
-          ? await harvestLocalSessions(inventory.home, { maxSessions: 10, now }).catch(() => ({
-              sessions: [] as HarvestedSession[],
-              projects: [] as ProjectSummary[],
-              tasteSignals: [] as TasteSignal[],
-              fingerprint: "",
-              scannedFiles: 0,
-              providers: {},
-            }))
-          : {
-              sessions: [] as HarvestedSession[],
-              projects: [] as ProjectSummary[],
-              tasteSignals: [] as TasteSignal[],
-              fingerprint: "",
-              scannedFiles: 0,
-              providers: {},
-            };
+          ? await harvestLocalSessions(inventory.home, { maxSessions: 10, now }).catch(emptyHarvest)
+          : emptyHarvest();
+        signal.throwIfAborted();
         if (harvested.projects.length > 0) {
           this.state.discoveredProjects = harvested.projects.length;
           this.state.discoveredRepos = harvested.projects.slice(0, 32);
@@ -1056,12 +1095,10 @@ export class MemoryDigest {
         const activeById = new Map(active.map(f => [f.id, f]));
 
         const projectCounts = new Map<string, number>();
-        const labelToProjectKey = new Map<string, string>();
+        const labelToProjectKey = uniqueProjectPaths(harvested.projects, harvested.sessions, active);
         for (const f of active) {
           if (f.scope === "project" && f.project) {
             if (f.origin === "imported") projectCounts.set(f.project, (projectCounts.get(f.project) ?? 0) + 1);
-            labelToProjectKey.set(formatProjectLabel(f.project).toLowerCase(), f.project);
-            labelToProjectKey.set(f.project.toLowerCase(), f.project);
           }
         }
         const denseProjects = [...projectCounts.entries()]
@@ -1126,41 +1163,28 @@ export class MemoryDigest {
         };
 
         const candidates = this.selectCandidates(active);
-        const sessionPathByLabel = new Map<string, { path?: string; updatedAt: number }>();
-        for (const s of harvested.sessions) {
-          const k = s.projectLabel.toLowerCase();
-          if (!sessionPathByLabel.has(k)) sessionPathByLabel.set(k, { path: s.project, updatedAt: s.updatedAt });
-        }
-        const existingPlaybooks = (await this.playbooks.read()).playbooks;
+        const existingPlaybooks = includeSessions ? (await this.playbooks.read()).playbooks : [];
         if (aiReady && (candidates.length > 0 || harvested.sessions.length > 0)) {
           const prompt = buildDigestPrompt(existingGlobal, existingPendingPromotes, candidates, denseProjects, harvested.sessions, existingPlaybooks);
           const timeout = AbortSignal.timeout(60_000);
           const merged = AbortSignal.any([signal, timeout]);
           let parsed: ParsedAiDigest;
           try {
-            parsed = parseAiDigestOutput(await this.deps.complete!(prompt, merged));
+            parsed = parseAiDigestOutput(await this.complete(prompt, merged, includeSessions));
           } catch {
             // One automatic retry with an explicit strict-JSON reminder if the model emitted unescaped quotes.
             const retryPrompt = prompt + "\n\n【重要重试提示】上一次输出的 JSON 存在语法错误，请务必输出严格合法的 JSON（所有文本值内一律用「」代替英文双引号）。";
-            parsed = parseAiDigestOutput(await this.deps.complete!(retryPrompt, merged));
+            parsed = parseAiDigestOutput(await this.complete(retryPrompt, merged, includeSessions));
           }
           for (const item of parsed.promote) stagePromote(item.text, item.domain, item.reason ?? "高区分度跨项目认知与习惯");
           for (const item of parsed.evolve) stageEvolve(item.id, item.text, item.reason ?? "根据新记忆演化更新已有规则");
           for (const item of parsed.consolidate) stageCard(item.project, item.text, item.reason ?? "由零散项目线索折叠而成");
-          for (const item of parsed.continuity) {
-            const matchedSession = sessionPathByLabel.get(item.project.toLowerCase());
-            plannedContinuity.push({
-              project: item.project,
-              ...(matchedSession?.path ? { projectPath: matchedSession.path } : {}),
-              lastAgent: item.lastAgent,
-              summary: item.summary,
-              decisions: item.decisions,
-              nextSteps: item.nextSteps,
-              updatedAt: matchedSession?.updatedAt ?? now,
-            });
-          }
+          plannedContinuity.push(...scopedContinuity(parsed.continuity, harvested.sessions, labelToProjectKey));
           for (const item of parsed.playbookUpdates) plannedPlaybookUpdates.push(item);
-          for (const item of parsed.wikiAtoms) plannedWikiAtoms.push(item);
+          for (const item of parsed.wikiAtoms) {
+            const projectPath = labelToProjectKey.get(item.project.toLowerCase());
+            if (projectPath || item.project === "global") plannedWikiAtoms.push({ ...item, projectPath });
+          }
           for (const item of parsed.forget) stageForget(item.id, item.reason ?? "冗余或已过时碎片");
         } else if (candidates.length > 0) {
           for (const fact of candidates) {
@@ -1349,6 +1373,7 @@ export class MemoryDigest {
   async rebuildProfile(options: { now?: number } = {}): Promise<DigestStatus> {
     return this.queue.run(async () => {
       await this.ensureLoaded();
+      if ((await readConsent(this.dataDir))?.decision === "skipped") throw new Error("本机记忆已停用");
       const now = options.now ?? Date.now();
       const intervalMs = this.state.intervalHours * 3_600_000;
       const aiReady = Boolean(this.deps.complete && this.deps.aiAvailable?.());
@@ -1363,11 +1388,14 @@ export class MemoryDigest {
         const value = await this.discovery.memory.refresh(inventory);
         const active = value.facts.filter(f => f.state === "active" && !f.overview && f.category !== "environment");
         const activeSkills = inventory.skills.filter(s => !s.disabled);
-        const harvested = await harvestLocalSessions(inventory.home, {
-          maxSessions: 14,
-          now,
-          knownSkills: activeSkills.map(s => s.name),
-        });
+        const includeSessions = this.state.includeSessions && (await sessionAccess(this.dataDir)).model;
+        const harvested = includeSessions
+          ? await harvestLocalSessions(inventory.home, { maxSessions: 14, now, knownSkills: activeSkills.map(s => s.name) })
+          : emptyHarvest();
+        signal.throwIfAborted();
+        if (!active.length && !harvested.sessions.length && !harvested.projects.length) {
+          throw new Error("暂无可用于更新画像的资料，请先添加规则或在「连接」中设置来源");
+        }
 
         const existingGlobal = active.filter(f => f.scope === "global" && f.domain !== "life");
         const prefFacts = active.filter(f => f.category === "preferences" && f.scope === "project");
@@ -1411,24 +1439,24 @@ export class MemoryDigest {
         );
         const projectFacts = active.filter(f => f.scope === "project" && f.project);
         const projectWikiPrompt = buildProjectWikiPrompt(harvested.projects, harvested.sessions, projectFacts);
-        const pathByName = new Map<string, string>(harvested.projects.map(p => [p.name.toLowerCase(), p.path]));
+        const pathByName = uniqueProjectPaths(harvested.projects, harvested.sessions, projectFacts);
         const timeout = AbortSignal.timeout(75_000);
         const merged = AbortSignal.any([signal, timeout]);
         const runCore = async (): Promise<ParsedDeepSynthesis> => {
           try {
-            return parseDeepSynthesisOutput(await this.deps.complete!(prompt, merged));
+            return parseDeepSynthesisOutput(await this.complete(prompt, merged, includeSessions));
           } catch {
             const retryPrompt = prompt + "\n\n【重要重试提示】上一次输出的 JSON 存在语法错误，请务必输出严格合法的 JSON（所有字符串值内部一律用中文引号「」，绝不要使用英文双引号）。";
-            return parseDeepSynthesisOutput(await this.deps.complete!(retryPrompt, merged));
+            return parseDeepSynthesisOutput(await this.complete(retryPrompt, merged, includeSessions));
           }
         };
         const runPlaybooks = async (): Promise<{ playbooks: Array<Omit<PlaybookItem, "id" | "updatedAt">>; toolkit?: ToolkitProfile }> => {
           try {
-            return parsePlaybooksOutput(await this.deps.complete!(playbooksPrompt, merged));
+            return parsePlaybooksOutput(await this.complete(playbooksPrompt, merged, includeSessions));
           } catch {
             try {
               const retryPrompt = playbooksPrompt + "\n\n【重要重试提示】上一次输出的 JSON 存在语法错误，请务必输出严格合法的 JSON（所有字符串值内部一律用中文引号「」）。";
-              return parsePlaybooksOutput(await this.deps.complete!(retryPrompt, merged));
+              return parsePlaybooksOutput(await this.complete(retryPrompt, merged, includeSessions));
             } catch {
               return { playbooks: [] };
             }
@@ -1436,17 +1464,20 @@ export class MemoryDigest {
         };
         const runProjectWiki = async (): Promise<UpsertAtomInput[]> => {
           try {
-            return parseProjectWikiOutput(await this.deps.complete!(projectWikiPrompt, merged), pathByName);
+            return parseProjectWikiOutput(await this.complete(projectWikiPrompt, merged, includeSessions), pathByName);
           } catch {
             try {
               const retryPrompt = projectWikiPrompt + "\n\n【重要重试提示】上一次输出的 JSON 存在语法错误，请务必输出严格合法的 JSON（所有字符串值内部一律用中文引号「」）。";
-              return parseProjectWikiOutput(await this.deps.complete!(retryPrompt, merged), pathByName);
+              return parseProjectWikiOutput(await this.complete(retryPrompt, merged, includeSessions), pathByName);
             } catch {
               return [];
             }
           }
         };
-        const [parsed, playbooksRes, synthesizedAtoms] = await Promise.all([runCore(), runPlaybooks(), runProjectWiki()]);
+        const [parsed, playbooksRes, synthesizedAtoms] = await Promise.all([
+          runCore(), runPlaybooks(), harvested.projects.length ? runProjectWiki() : [],
+        ]);
+        signal.throwIfAborted();
         const synthesizedPlaybooks = playbooksRes.playbooks;
 
         const changes: DigestChangeItem[] = [];
@@ -1472,8 +1503,10 @@ export class MemoryDigest {
         }
 
         // Update persona header, project portfolio, living playbooks & cross-agent continuity.
-        this.state.discoveredProjects = harvested.projects.length;
-        this.state.discoveredRepos = harvested.projects.slice(0, 32);
+        if (includeSessions) {
+          this.state.discoveredProjects = harvested.projects.length;
+          this.state.discoveredRepos = harvested.projects.slice(0, 32);
+        }
         if (parsed.persona) {
           this.state.persona = parsed.persona;
         }
@@ -1495,11 +1528,6 @@ export class MemoryDigest {
           }
         }
         if (parsed.continuity.length > 0) {
-          const sessionPathByLabel = new Map<string, { path?: string; updatedAt: number }>();
-          for (const s of harvested.sessions) {
-            const k = s.projectLabel.toLowerCase();
-            if (!sessionPathByLabel.has(k)) sessionPathByLabel.set(k, { path: s.project, updatedAt: s.updatedAt });
-          }
           // Prune stale meta-noise continuity cards before upserting fresh ones.
           const prevCont = await this.continuity.read();
           for (const old of prevCont.entries) {
@@ -1507,18 +1535,7 @@ export class MemoryDigest {
               await this.continuity.remove(old.id).catch(() => {});
             }
           }
-          await this.continuity.upsertMany(parsed.continuity.map(item => {
-            const matched = sessionPathByLabel.get(item.project.toLowerCase());
-            return {
-              project: item.project,
-              ...(matched?.path ? { projectPath: matched.path } : {}),
-              lastAgent: item.lastAgent,
-              summary: item.summary,
-              decisions: item.decisions,
-              nextSteps: item.nextSteps,
-              updatedAt: matched?.updatedAt ?? now,
-            };
-          }), now);
+          await this.continuity.upsertMany(scopedContinuity(parsed.continuity, harvested.sessions, pathByName), now);
         }
 
         let wikiAtomCount = 0;
@@ -1534,7 +1551,7 @@ export class MemoryDigest {
           repos: harvested.projects,
           now,
         });
-        await this.deepIndex.rebuild({
+        if (includeSessions) await this.deepIndex.rebuild({
           projects: harvested.projects,
           installedSkills: inventory.skills,
           skillUsage: harvested.skillUsage,
@@ -1587,6 +1604,7 @@ export class MemoryDigest {
   async refineRule(options: { id: string; feedback: string; remember?: boolean }): Promise<{ text: string; status: DigestStatus }> {
     return this.queue.run(async () => {
       await this.ensureLoaded();
+      if ((await readConsent(this.dataDir))?.decision === "skipped") throw new Error("本机记忆已停用");
       const feedback = options.feedback.trim().slice(0, 160);
       if (!feedback) throw new Error("请输入精简或纠偏说明");
       const aiReady = Boolean(this.deps.complete && this.deps.aiAvailable?.());
@@ -1649,10 +1667,12 @@ export class MemoryDigest {
 
   /** Refresh only targets that ALREADY have a Kada managed block (never creates unexpected new files). */
   async refreshSyncedTargets(): Promise<{ updated: SyncTargetName[] }> {
+    if ((await readConsent(this.dataDir))?.decision === "skipped") return { updated: [] };
     const inventory = await this.discovery.load();
     const value = await this.discovery.memory.refresh(inventory);
-    const continuityData = await this.continuity.read();
-    const portfolio = this.state.portfolio;
+    const sessions = (await sessionAccess(this.dataDir)).local;
+    const continuityData = sessions ? await this.continuity.read() : { entries: [] };
+    const portfolio = sessions ? this.state.portfolio : undefined;
     const updated: SyncTargetName[] = [];
     for (const target of SYNC_TARGETS) {
       try {
@@ -1669,6 +1689,8 @@ export class MemoryDigest {
   }
 
   close() {
+    clearTimeout(this.warm);
+    this.warm = undefined;
     this.liveBus.stop();
     this.controller?.abort();
   }

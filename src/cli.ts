@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { loadConfig } from "./config.js";
-import { cloudModels } from "./models.js";
 import { errorText } from "./util.js";
 import { createClient, type TaskMeta, type TaskStatus } from "./client.js";
 import { loadEnvFile } from "node:process";
@@ -23,7 +22,7 @@ if (args.values.version) {
   console.log(VERSION);
   process.exit(0);
 }
-if (args.values["no-env-file"] && !["memory", "serve", "discover"].includes(command)) throw new Error("--no-env-file is available for memory, discover and serve");
+if (args.values["no-env-file"] && !["memory", "serve", "discover", "ui", "stop", "disconnect"].includes(command)) throw new Error("--no-env-file is available for memory, discover, serve, ui, stop and disconnect");
 if (!args.values["no-env-file"]) {
   try { loadEnvFile(".env"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
@@ -34,7 +33,78 @@ const { request } = client;
 
 try {
   if (args.values.help || command === "help") {
-    console.log(`Kada\n\n  npm run chat                             Chat in the terminal; starts/reuses the daemon\n  npm run harness -- ui                    Open Kada's local desktop Web UI in an app window\n  npm run harness -- chat [task-id]         Start chat or reconnect to a task\n  npm run dev                              Start only the local daemon\n  npm run demo                             Run the explicit offline simulation\n  npm run discover                         Inspect discovered local Agents/Skills/plugins\n  npm run discover -- --refresh             Refresh local discovery metadata\n  npm run harness -- memory list|pending|edit|forget|approve|reject|archive [--no-env-file]\n  npm run harness -- memory sources [--workspace <dir>] | imports | unregister <path>\n  npm run harness -- memory register <provider> <file-or-directory> [--workspace <dir>] [--domain <domain>]\n  npm run harness -- memory import <provider> --domain general|work|life [--workspace <dir>] < summary.txt\n  npm run harness -- memory export [--pack] [--domain general|work|life] [--workspace <dir>] [--handoff]\n  npm run harness -- memory sync <codex|claude|gemini|antigravity> [--workspace <dir>] [--handoff] [--undo] [--yes]\n  npm run harness -- memory dream [--workspace <dir>] [--force] [--yes]\n  npm run harness -- memory undo\n  npm run harness -- memory edit <id> "text" [--domain general|work|life|unknown] [--workspace <dir>]\n  npm run harness -- memory connect <name> --workspace <dir> [--write] [--life] [--handoff]\n  npm run harness -- memory connections|revoke|share|handoffs|withdraw\n  npm run harness -- memory share <task-id> [--structured] [--yes]\n  npm run harness -- memory handoff inspect <handoff-id> --workspace <dir>\n  npm run harness -- models [provider]      List the installed Pi model catalog\n  npm run harness -- run "goal" --detach    Create a background task\n  npm run harness -- run "goal" --workspace /absolute/path\n  npm run harness -- status [task-id]       Inspect tasks, workers and usage\n  npm run harness -- pause|resume|refill|cancel <task-id>\n  npm run harness -- follow-up <task-id> "message"\n  npm run harness -- automation create <spec.json> --workspace <dir> [--yes]\n  npm run harness -- automation makeup <task-id> <event-key> [--yes]\n  npm run harness -- inbox view|claim|read|undo [<item-id>] | settings <settings.json>\n\n默认 run 先准备待确认说明；在 chat 中 /attach 后确认。已有明确授权时使用 run --yes。自动化确认后沿用累计预算，简单提醒无需模型。`);
+    console.log(`Kada
+
+  kada ui                              Open the local console (no model key needed)
+  kada disconnect [--yes]              Preview or remove managed tool connections
+  kada stop [--yes]                    Stop the daemon without deleting local data
+  kada chat [task-id]                  Start chat or reconnect to a task
+  kada serve                           Start only the local daemon
+  kada demo                            Run the explicit offline simulation
+  kada discover                        Inspect discovered local Agents/Skills/plugins
+  kada discover --refresh              Refresh local discovery metadata
+  kada memory list|pending|edit|forget|approve|reject|archive [--no-env-file]
+  kada memory sources [--workspace <dir>] | imports | unregister <path>
+  kada memory register <provider> <file-or-directory> [--workspace <dir>] [--domain <domain>]
+  kada memory import <provider> --domain general|work|life [--workspace <dir>] < summary.txt
+  kada memory export [--pack] [--domain general|work|life] [--workspace <dir>] [--handoff]
+  kada memory sync <codex|claude|gemini|antigravity> [--workspace <dir>] [--handoff] [--undo] [--yes]
+  kada memory dream [--workspace <dir>] [--force] [--yes]
+  kada memory undo
+  kada memory edit <id> "text" [--domain general|work|life|unknown] [--workspace <dir>]
+  kada memory connect <name> --workspace <dir> [--write] [--life] [--handoff]
+  kada memory connections|revoke|share|handoffs|withdraw
+  kada memory share <task-id> [--structured] [--yes]
+  kada memory handoff inspect <handoff-id> --workspace <dir>
+  kada models [provider]               List the installed Pi model catalog
+  kada run "goal" --detach             Create a background task
+  kada run "goal" --workspace /absolute/path
+  kada status [task-id]                Inspect tasks, workers and usage
+  kada pause|resume|refill|cancel <task-id>
+  kada follow-up <task-id> "message"
+  kada automation create <spec.json> --workspace <dir> [--yes]
+  kada automation makeup <task-id> <event-key> [--yes]
+  kada inbox view|claim|read|undo [<item-id>] | settings <settings.json>
+
+默认 run 先准备待确认说明；在 chat 中 /attach 后确认。已有明确授权时使用 run --yes。自动化确认后沿用累计预算，简单提醒无需模型。`);
+  } else if (command === "stop") {
+    if (!args.values.yes) {
+      console.log("请确认任务已保存。运行 kada stop --yes 停止本地后台，保留数据和工具连接。");
+    } else {
+      // Support upgrading from a previous build. The daemon verifies the data directory token.
+      const health = await fetch("http://127.0.0.1:" + config.port + "/health", {
+        redirect: "error", signal: AbortSignal.timeout(1500),
+      }).catch(() => undefined);
+      if (!health?.ok || !(await health.json()).capabilities?.includes("work-memory-view")) {
+        throw new Error("未找到对应的 Kada 后台，请检查端口与 --config 参数。");
+      }
+      await request("/v1/shutdown", "POST", { confirmed: true });
+      console.log("已请求关闭 Kada 后台，保留本地数据。");
+    }
+  } else if (command === "disconnect") {
+    const { ensureDaemon } = await import("./daemon.js");
+    await ensureDaemon(config, args.values.config, args.values["no-env-file"]);
+    if (args.values.yes) {
+      const result = await request<{ changed: number }>("/v1/environment/tools", "POST", { action: "disconnect_all" });
+      console.log("已断开 " + result.changed + " 个工具。单独创建的项目授权请通过 kada memory connections 和 revoke 管理。");
+    } else {
+      type Tool = {
+        name: string;
+        connected: boolean;
+        warnings: string[];
+        channels: Record<string, { enabled: boolean; file: string }>;
+      };
+      const { items } = await request<{ items: Tool[] }>("/v1/environment/tools");
+      for (const tool of items) {
+        if (!tool.connected && !tool.warnings.length) continue;
+        console.log(tool.name);
+        for (const [channel, state] of Object.entries(tool.channels)) {
+          if (state.enabled) console.log(" ", channel, state.file);
+        }
+        for (const warning of tool.warnings) console.warn(" ", warning);
+      }
+      console.log("运行 kada disconnect --yes 移除上述工具的 Kada 托管配置，保留记忆与任务。");
+    }
   } else if (command === "ui") {
     const { ensureDaemon } = await import("./daemon.js");
     await ensureDaemon(config, args.values.config, args.values["no-env-file"]);
@@ -63,6 +133,7 @@ try {
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
   } else if (command === "models") {
+    const { cloudModels } = await import("./models.js");
     const models = cloudModels().getModels(id);
     console.log(models.map(m => `${m.provider}/${m.id}`).join("\n"));
   } else if (command === "discover") {
@@ -80,7 +151,7 @@ try {
     const { runDemo } = await import("./demo.js");
     await runDemo(resolve(config.dataDir, "demos", randomUUID()));
   } else if (command === "status") {
-    if (!await client.healthy()) throw new Error("后台未就绪或构建不匹配，请先用 npm run chat 连接当前构建。");
+    if (!await client.healthy()) throw new Error("后台未就绪或构建不匹配，请先用 kada chat 连接当前构建。");
     console.log(JSON.stringify(await request(id ? `/v1/tasks/${id}` : "/v1/tasks"), null, 2));
   } else if (command === "automation") {
     if (id === "makeup") {
@@ -114,7 +185,7 @@ try {
     else throw new Error("inbox [view|claim|read <id>|undo <id>|settings <settings.json>]");
     console.log(JSON.stringify(await request("/v1/inbox", input ? "POST" : "GET", input), null, 2));
   } else if (command === "run") {
-    if (!await client.healthy()) throw new Error("后台未就绪或版本不匹配，请先用 npm run chat 启动/连接当前版本的后台。");
+    if (!await client.healthy()) throw new Error("后台未就绪或版本不匹配，请先用 kada chat 启动/连接当前版本的后台。");
     const objective = [id, ...rest].filter(Boolean).join(" ");
     const acceptance = args.values.acceptance ? JSON.parse(await readFile(args.values.acceptance, "utf8")) : undefined;
     const task = await request<TaskMeta>("/v1/tasks", "POST", { objective, workspace: args.values.workspace ? resolve(args.values.workspace) : undefined, acceptance, confirmed: args.values.yes });
@@ -128,7 +199,7 @@ try {
         previous = status.status;
         if (!["running", "pending", "verifying"].includes(status.status)) {
           if (["clarifying", "awaiting_confirmation"].includes(status.status)) {
-            console.log(`${briefText(status)}\n进入 npm run chat，/attach ${task.id} 后补充信息或确认。`);
+            console.log(`${briefText(status)}\n进入 kada chat，/attach ${task.id} 后补充信息或确认。`);
             break;
           }
           console.log(`${verificationText(status)}\n${usageText(status)}`);
@@ -142,7 +213,7 @@ try {
     }
   } else if (["pause", "resume", "refill", "cancel"].includes(command)) {
     if (!id) throw new Error("Provide a task ID");
-    if (!await client.healthy()) throw new Error("后台未就绪或构建不匹配，请先用 npm run chat 连接当前构建。");
+    if (!await client.healthy()) throw new Error("后台未就绪或构建不匹配，请先用 kada chat 连接当前构建。");
     if (command === "refill") {
       const status = await request<TaskStatus>(`/v1/tasks/${id}`);
       console.log(`Explicit budget refill: ${JSON.stringify(status.resumeBudget)}`);
@@ -151,7 +222,7 @@ try {
     console.log(`${command}: ${id}`);
   } else if (command === "follow-up") {
     if (!id) throw new Error("Provide a task ID and a message");
-    if (!await client.healthy()) throw new Error("后台未就绪或构建不匹配，请先用 npm run chat 连接当前构建。");
+    if (!await client.healthy()) throw new Error("后台未就绪或构建不匹配，请先用 kada chat 连接当前构建。");
     await request(`/v1/tasks/${id}/messages`, "POST", { message: rest.join(" "), requestId: randomUUID() });
     console.log(`Follow-up admitted: ${id}`);
   } else { throw new Error(`Unknown command: ${command}`); }

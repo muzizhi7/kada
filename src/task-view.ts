@@ -9,6 +9,7 @@ export function taskView(status: TaskStatus) {
   return {
     id: status.id, objective: status.objective, workspace: status.workspace, status: status.status,
     interaction: status.interaction,
+    handoffSummary: status.handoffSummary,
     reply: message ? { timestamp: message.timestamp, text: conversationAnswer(message)! } : null,
     brief: goal?.brief ?? null, briefDigest: status.briefDigest,
     confirmed: Boolean(goal?.confirmation), question: goal?.question ?? null, reason: goal?.reason ?? null,

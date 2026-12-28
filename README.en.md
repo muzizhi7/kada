@@ -5,14 +5,14 @@
 **Shared engineering memory, compiled project wikis, and live working context across your local AI coding agents.**
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@kada-ai/kada"><img src="https://img.shields.io/npm/v/@kada-ai/kada?style=flat-square&color=7040BF&label=npm" alt="npm @kada-ai/kada" /></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/preview-0.8.2--rc.3-7040BF?style=flat-square" alt="Kada 0.8.2-rc.3" /></a>
   <a href="https://github.com/muzizhi7/kada/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/muzizhi7/kada/ci.yml?style=flat-square&label=checks" alt="CI checks" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-4E5261?style=flat-square" alt="License: MIT" /></a>
   <a href="./README.md"><img src="https://img.shields.io/badge/Docs-%E4%B8%AD%E6%96%87-3B4050?style=flat-square" alt="Chinese README" /></a>
 </p>
 
 Stop re-explaining project structure, engineering guardrails, and half-finished changes whenever you switch between **Codex, Claude Code, Cursor, Pi, or Antigravity**.  
-Kada compiles local sessions and repository activity into structured **per-repo wikis** and **live hot capsules**, ready to be injected on the next prompt.
+After you allow local session reading, Kada can bring recent changes and next steps into a new conversation in the same repository.
 
 [中文](./README.md) · [Why Kada?](#why-kada) · [Live Console](#live-console) · [Quick Start](#quick-start) · [Tool Matrix](#supported-tools--security-boundaries) · [Privacy](./docs/PRIVACY.md)
 
@@ -22,84 +22,71 @@ Kada compiles local sessions and repository activity into structured **per-repo 
 
 ## Why Kada?
 
-- **Switch tools without starting from zero**: Fixed an auth issue in Codex and moving to Claude Code for tests? Live capsules carry your active branch, `git diff` symbols, and latest verified outcomes straight into the next session.
-- **Per-repo engineering wikis instead of bloated rules files**: Instead of overloading a global `AGENTS.md` or `CLAUDE.md`, Kada distills architecture modules, hotspot files, run commands, and pitfalls scoped cleanly per repository.
-- **Deterministic recall & reversible memory consolidation**: Combines Okapi BM25, 1-hop entity graphs, and `SKILL.md` intent routing with periodic consolidation (`memory dream`), secret redaction before disk writes, and one-step rollback (`memory undo`).
-
-| Pain Point | Manual Copy / Static Rules | **With Kada** |
-| :--- | :--- | :--- |
-| **Cross-tool handoff** | Re-paste stack traces, branches, and modified paths | Hooks automatically inject recent hot context — just say *"continue from there"* |
-| **Repo conventions** | Global rules leak across unrelated repositories | **Per-project Wiki & hotspots** retrieved for the active workspace |
-| **Stale memory drift** | Old notes linger and pollute new sessions | Scheduled `memory dream` merges duplicates, supersedes conflicts, and supports `undo` |
+- **Switch tools mid-task.** Move from debugging in Codex to writing tests in Claude Code. A trusted hook can supply recent file changes, branch information and notes about what to do next.
+- **Look up repository context.** Find frequently edited files, commands and decisions in a project wiki. Kada uses BM25 and entity links to retrieve relevant notes.
+- **Review memory updates.** Inspect consolidation results and use `memory undo` for supported edits.
 
 ---
 
 ## Live Console
 
-Run code as usual while Kada updates in the background; open the local Web Hub anytime to inspect per-repo wikis, recent commits, executable commands, and live hook injections.
+The web console opens to **新对话** (New chat) on first use. Click Kada at the top left to return to chat or the pet in the center to focus the input. Choose a model and click **发送** (Send) or press Ctrl+Enter (Cmd+Enter on Mac). If no model is configured, Send opens model settings and keeps your draft. You still need to send it after setup.
 
-![Kada Local Web Hub console showing per-project wiki, hot context, architecture modules, and commands](./assets/readme/showcase.png)
+- Try **运行示例任务** (Run sample task) for a local simulation without an API key.
+- Open **接续项目** (Resume project). On first use, select **读取本机会话与项目现场** (Read local sessions and project state) and click **开启并扫描** (Enable and scan) to preview the handoff. Choose **复制交接** (Copy handoff) to use it elsewhere. If the project has a local path, choose **放入新对话** (Add to new chat) to edit the draft before sending it to your chosen model.
+
+Once you allow session reading, Kada checks supported local sessions and Git state about every 30 seconds. Inspect recent changes, project wikis and online hook receipts in the local console.
+
+![Start a chat with the Kada companion or resume a project](https://raw.githubusercontent.com/muzizhi7/kada/fix/release-readiness/site/assets/kada-app-preview.png)
 
 ---
 
 ## Quick Start
 
-Requires **Node.js `>= 24.7.0`**. Start the local Web Hub (`127.0.0.1`) directly via `npx` or install globally:
+**This branch contains release candidate `0.8.2-rc.3`.** The current npm `latest` is `0.8.1`. It lacks separate session consent and the `stop` command. Build the branch below to keep the old version away from your real sessions. See the [changelog](./CHANGELOG.md).
 
-```bash
-# Run directly with npx
-npx @kada-ai/kada ui
+Use **Node.js ≥ 24.7.0**, Git and a desktop browser. If you already use 0.8.1 or a previous candidate, read the migration note below before opening the console.
 
-# Or install globally and use the `kada` CLI anywhere
-npm install -g @kada-ai/kada
-kada ui
+```sh
+git clone --branch fix/release-readiness --single-branch https://github.com/muzizhi7/kada.git kada-rc
+cd kada-rc
+npm ci --ignore-scripts
+npm run build
+node dist/cli.js --version
 ```
 
-Once open, switch to **Connections (连接)** to toggle Hooks, `stdio MCP`, and rule-file sync per tool. Existing user config files are preserved, and any managed block can be cleanly reverted.
+Check that the version is `0.8.2-rc.3`, then run `node dist/cli.js ui` in the same directory. Keep the checkout in place while your clients reference its Hook and MCP commands.
 
-<details>
-<summary>CLI commands, source setup, and optional Pi 1.4.0 execution</summary>
+1. Open **连接工具** (Connect tools) on the home page or in the sidebar. Select **读取本机会话与项目现场** (read local sessions and Git state), then **开始扫描** (start scanning). Leave model processing off for a local handoff. No Kada API key is needed. Connected clients may send context to their own providers.
+2. Review the files for Codex and Claude Code before connecting each client. Restart both. Global MCP grants read-only access to work memory across all workspaces (`*`). For narrower access, see [project-scoped MCP](./docs/memory-bridge.md).
+3. In Codex, open [`/hooks`](https://developers.openai.com/codex/hooks/). Review and trust the three Kada commands. Edit a file in a Git repository and record a concrete next step, such as adding a test for an expired login token.
+4. In **连接工具**, click **立即扫描** (Scan now). Check the repo path and source tool. Click **开始检查** (Start check) before asking “What changed and what should I do next?” in a new Claude Code session in the same repo.
+5. When Codex → Claude Code appears, click **查看回执** (View receipts). Verify the file and next step in the client's answer. If no new receipt appears within 30 seconds, check the repo path, hook trust and client timeout messages. Click **重新检查** (Retry) and ask again. Offline handoffs have no receipt.
 
-```bash
-# Read-only environment discovery and memory inspection
-kada discover
-kada memory list
+**Migrating from 0.8.1 or a previous candidate**  Save work and close connected clients. Before launching the candidate, use its built CLI to run `node dist/cli.js stop --yes` against the old daemon with the same data directory, port and configuration. Back up the data and tool settings. Run `node dist/cli.js disconnect` to preview old managed entries and `node dist/cli.js disconnect --yes` to remove them after review. Open the candidate, review permissions and reconnect. [Migration details (中文)](./docs/USAGE.md#upgrade-081)
 
-# Sync tool rules, run memory consolidation, or undo recent changes
-kada memory sync codex --yes
-kada memory dream --yes
-kada memory undo
-
-# Daemon-only mode or scripted offline demo
-kada serve
-kada demo
-
-# Optional: interactive Pi 1.4.0 task execution (requires model API key in .env)
-kada chat
-kada run "task description" --workspace /path/to/repo --yes
-
-# From source (also enables the 3D desktop companion via `npm run pet`)
-git clone https://github.com/muzizhi7/kada.git
-cd kada && npm ci && npm run harness -- ui
-```
-
-</details>
-
----
+**Remove**  Disable scanning, preview and remove managed entries as above, then save work and run `node dist/cli.js stop --yes`. Project rules and separate credentials require individual revocation. History and backups remain on disk. [Global installation and removal (中文)](./docs/USAGE.md)
 
 ## Supported Tools & Security Boundaries
 
-| Tool | Auto-Inject Hook | `stdio MCP` | Lossless Rule Sync |
-| :--- | :---: | :---: | :---: |
-| **Claude Code** | `settings.json` | `.claude.json` | `CLAUDE.md` |
-| **Codex** | `hooks.json` | `config.toml` | `AGENTS.md` |
-| **Antigravity** | — | `mcp_config.json` | `AGENTS.md` |
-| **Cursor** | — | `mcp.json` | `kada-profile.mdc` |
-| **Gemini CLI** | — | `settings.json` | `GEMINI.md` |
-| **Qwen Code / Qoder** | — | `settings.json` | `QWEN.md` / `AGENTS.md` |
-| **Pi / Copilot / OpenCode** | — | Supported protocols | `AGENTS.md` / `copilot-instructions.md` |
+These are configuration targets relative to your home directory. Client versions, hook support, plugins and trust settings can affect delivery. The release checks focus on Codex and Claude Code.
 
-- **Strict localhost & read-only discovery**: The daemon binds exclusively to `127.0.0.1`, guarded by a local random `token` (`~/.kada/token` or `HARNESS_DATA_DIR/token`). Environment discovery never executes third-party plugin hooks, and API keys/tokens are redacted before persistence ([Privacy Details](./docs/PRIVACY.md)).
+| Client | Hook | Read-only MCP | Managed rules |
+| --- | --- | --- | --- |
+| **Codex** | `.codex/hooks.json` | `.codex/config.toml` | `.codex/AGENTS.md`¹ |
+| **Claude Code** | `.claude/settings.json` | `.claude.json` | `.claude/CLAUDE.md` |
+| Gemini CLI | `.gemini/settings.json` | `.gemini/settings.json` | `.gemini/GEMINI.md` |
+| Qwen Code | `.qwen/settings.json` | `.qwen/settings.json` | `.qwen/QWEN.md` |
+| Qoder | `.qoder/settings.json` | `.qoder.json` | `.qoder/AGENTS.md` |
+| Antigravity | — | `.gemini/antigravity/mcp_config.json` | `.gemini/config/AGENTS.md` |
+| Cursor | — | `.cursor/mcp.json` | `.cursor/rules/kada-profile.mdc` |
+| Pi | — | `.pi/agent/mcp.json` | `.pi/agent/AGENTS.md` |
+| Copilot CLI | — | `.copilot/mcp-config.json` | `.copilot/copilot-instructions.md` |
+| OpenCode | — | `.config/opencode/opencode.json` | `.config/opencode/AGENTS.md` |
+
+¹ An existing `.codex/AGENTS.override.md` takes precedence.
+
+- The local daemon listens on `127.0.0.1`. Cloud tasks, optional model processing and connected clients can send context to their providers. Keys in `desktop-model.json` and client configuration backups can be plaintext. See [Privacy](./docs/PRIVACY.md).
 - **Controllable Pi 1.4.0 execution layer**: Optional autonomous tasks run on [Pi 1.4.0](https://github.com/earendil-works/pi); unconfirmed runs prepare a brief first unless `--yes` is explicitly supplied, with cost caps, pause/resume, and artifact checks.
 
 ---

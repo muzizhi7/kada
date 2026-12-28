@@ -1,0 +1,110 @@
+/* Chat and workspace controls shared by the browser and native WebView. */
+.sidebar { overflow-y: auto; }
+.sidebar > :not(.recent) { flex: none; }
+.rail-footer-row #settings { min-height: 36px; gap: 10px; padding-left: 12px; font-size: 13px; }
+.topbar .topbar-crumb { font-size: 14px; font-weight: 550; color: var(--ink); }
+.topbar-actions .topbar-status, .topbar-actions .topbar-status.on, .history-link {
+  min-height: 32px; border: 0; border-radius: 5px; color: var(--secondary); background: transparent; font-size: 13px;
+}
+.topbar-actions .topbar-status:hover:enabled { background: var(--hover); }
+.topbar-actions .topbar-copy-subtle { border-radius: 5px; color: var(--secondary); }
+.chat, main > .composer { --measure: 728px; }
+.chat .stream, main > .composer .composer-inner { max-width: calc(var(--measure) + 64px); }
+.chat .message.user > div { border-radius: 8px; background: var(--surface); }
+.chat .status-card, .chat .artifact, .chat .budget-line, #review { border-radius: 6px; }
+.chat .card { border-radius: 8px; }
+.chat .message { font-size: 15px; }
+.chat .message.assistant > div { flex: 1; }
+.summary-source { margin: -8px 0 0 39px; color: var(--muted); }
+
+.start-page { display: flex; min-height: 100%; padding: clamp(24px, 4vh, 48px) 36px clamp(36px, 12vh, 130px); }
+.start-body { width: min(var(--measure), 100%); min-width: 0; margin: auto; }
+.hero-pet {
+  display: flex; margin: 0 auto; padding: 0; position: relative;
+  background: transparent; height: 104px; width: 124px;
+}
+.hero-pet:hover:enabled, .hero-pet:active:enabled { background: transparent; }
+.hero-pet::before {
+  content: ""; position: absolute; pointer-events: none; top: 87%; width: 84px; height: 8px;
+  background: #46277728; filter: blur(5px); border-radius: 50%;
+}
+.hero-pet .mascot { transition: transform .18s var(--ease-out); }
+.hero-pet .mascot-stage { inset: -3%; }
+.hero-pet:hover .mascot { transform: translateY(-3px); }
+.hero-pet:active .mascot { transform: scale(.96); }
+.glints { position: absolute; width: 176px; height: 90px; pointer-events: none; color: #b99be7; }
+.start-body h1 { text-align: center; letter-spacing: -.025em; font: 600 28px/1.35 var(--display); margin: 14px 0 27px; }
+.start-body .composer { overflow: visible; max-height: none; }
+.start-body .composer-inner { padding: 0; }
+.start-body .input-bar #message { min-height: 64px; font-size: 16px; }
+.compose-option { min-width: 0; max-width: 40%; padding: 0 7px; gap: 7px; color: var(--secondary); }
+.compose-option:disabled { opacity: 1; }
+.compose-option svg { width: 16px; height: 16px; }
+.compose-option .lucide-chevron-down { width: 13px; height: 13px; color: var(--muted); }
+.input-tools .compose-option span { text-overflow: ellipsis; overflow: hidden; visibility: visible; }
+.send-hint { margin: 0 7px 0 auto; white-space: nowrap; font-size: 11px; }
+.start-links { margin: 22px 6px 0; display: grid; }
+.start-links button {
+  display: flex; min-height: 47px; justify-content: flex-start; min-width: 0;
+  text-align: left; gap: 12px; padding: 0 12px; border-radius: 6px; font-size: 14px;
+}
+.start-links button > svg:first-child { color: var(--accent); width: 17px; height: 17px; }
+.start-links button > svg:last-child { color: var(--muted); width: 15px; height: 15px; margin-left: auto; }
+.start-links button:hover:enabled > svg:last-child { color: var(--accent); }
+.start-links strong { color: var(--ink); font-weight: 500; }
+@media (min-width: 761px) {
+  .start-links strong { min-width: 6em; }
+}
+.start-links span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+.start-links button:hover:enabled { background: var(--surface); }
+.draft-source { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 13px; }
+.draft-source code, .picker-list code, .picker-list small { display: block; font-size: 12px; color: var(--muted); margin-top: 3px; }
+.draft-note { font-size: 13px; color: var(--secondary); margin-top: 12px; }
+.picker-list { display: grid; grid-template-columns: minmax(0, 1fr); margin-top: 12px; }
+.picker-list button:not(.actions button) { text-align: left; white-space: normal; justify-content: flex-start; gap: 12px; padding: 11px 10px; }
+.picker-list button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-hover); }
+.picker-list button > span { flex: 1; min-width: 0; }
+.picker-list strong { font-size: 14px; color: var(--ink); font-weight: 550; display: block; }
+.source-entry { border-top: var(--line); padding: 14px 0; }
+.source-entry strong { display: flex; align-items: center; gap: 8px; }
+.source-entry p, .source-entry .actions { margin-top: 8px; }
+.picker-actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 16px; }
+.handoff-access .choice { margin-top: 14px; }
+.first-consent.card { border: none; padding: 0; max-width: 720px; margin: 10px auto; }
+.first-consent .card-title { margin-top: 26px; }
+.first-consent .card-title h2 { font-size: 21px; }
+.first-consent .card-title svg { display: none; }
+.first-consent .choice { padding-top: 16px; }
+.first-consent .choice span { font-weight: 550; }
+.first-consent .choice small { font-weight: 400; margin-top: 3px; }
+.first-consent .back-chat { margin-right: auto; }
+@media (max-width: 760px) {
+  .start-page { padding: 24px 18px 64px; }
+  .start-body h1 { font-size: 24px; margin: 10px 0 24px; }
+  .start-body .input-bar #message { min-height: 76px; }
+  .input-tools .send-hint { display: none; }
+  #send { margin-left: auto; }
+  .input-tools .compose-option { font-size: 12px; padding: 0 4px; gap: 5px; }
+  .start-links { margin: 18px 0 0; }
+  .start-links button { gap: 9px; padding: 0 6px; }
+  .start-links span { font-size: 12px; }
+  .topbar .topbar-crumb { padding-left: 0; }
+  .topbar-copy-subtle span, .history-link span { display: none; }
+  .first-consent .actions { gap: 4px; }
+  .first-consent .actions button { padding: 0 9px; }
+}
+@media (max-width: 420px) {
+  .input-tools .compose-option { max-width: calc(50% - 20px); }
+  .start-links span { white-space: normal; }
+  .start-links button { min-height: 52px; }
+  .first-consent .card-title h2 { font-size: 19px; }
+}
+@media (max-height: 570px) {
+  .start-page { padding-top: 18px; padding-bottom: 24px; }
+  .hero-pet { height: 74px; transform: scale(.75); }
+  .start-body h1 { font-size: 22px; margin: 10px 0 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-pet .mascot { transition: none; }
+  .hero-pet:hover .mascot, .hero-pet:active .mascot { transform: none; }
+}

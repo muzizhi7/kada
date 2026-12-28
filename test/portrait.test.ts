@@ -62,6 +62,26 @@ test("skip persists, disabled discovery cannot be bypassed, and Pi connection te
     assert.equal(t.calls.length, 1);
   } finally { await t.close(); }
 });
+test("session model consent is bound to the selected destination across restarts", async () => {
+  const t = await fixture(async () => "OK");
+  try {
+    const selection = { guidance: true, memory: false, sessions: true, modelSessions: true };
+    await assert.rejects(t.act("allow", { selection }), /请先配置对话模型/);
+    await t.connect();
+    await assert.rejects(t.act("allow", { selection, model: "old/model" }), /当前模型已变更/);
+    await assert.rejects(t.act("allow", { selection, model: "local-test/scripted", baseUrl: "http://127.0.0.1:1" }), /当前模型已变更/);
+    await t.act("allow", { selection, model: "local-test/scripted" });
+    assert.deepEqual(t.portrait.status().selection, selection);
+    const reopened = new Portrait({ ...t.config, discovery: true }, t.f.models);
+    await reopened.initialize();
+    assert.deepEqual(reopened.status().selection, selection);
+    reopened.close();
+    const changed = new Portrait({ ...t.config, discovery: true, model: undefined }, t.f.models);
+    await changed.initialize();
+    assert.deepEqual(changed.status().selection, { ...selection, modelSessions: false });
+    changed.close();
+  } finally { await t.close(); }
+});
 test("preview binds the exact selection, sends no paths or unselected material and saves reviewed edits only", async () => {
   const t = await fixture(async text => text === "Reply OK" ? "OK" : JSON.stringify([{ text: "更喜欢中文。", refs: [1] }]));
   try {
@@ -154,6 +174,33 @@ test("desktop model switch and restart retain prior provider credentials without
     assert.equal((await reopened.models.getAuth("openai"))?.auth.apiKey, "offline-second-key");
     assert(!JSON.stringify(reopened.status()).includes("offline-"));
   } finally { await t.close(); }
+});
+test("a different endpoint cannot inherit a key or replace a working provider on failed verification", async ctx => {
+  const t = await fixture(async () => "OK");
+  const p = new Portrait({ ...t.config, discovery: true });
+  try {
+    await p.initialize();
+    const complete = ctx.mock.method(p.models, "completeSimple", async () => fauxAssistantMessage("OK"));
+    const fetch = ctx.mock.method(globalThis, "fetch", async () => new Response("offline failure", { status: 400 }));
+    const model = "openai/gpt-4.1-mini";
+    await p.action(t.discovery, { action: "test", model, apiKey: "offline-existing-key" });
+    await p.action(t.discovery, { action: "allow", model, selection: {
+      guidance: false, memory: false, sessions: true, modelSessions: true,
+    } });
+    const before = p.models.getProvider("openai");
+    const baseUrl = "https://different.invalid/v1";
+    for (const action of ["test", "fetch_models"]) {
+      await assert.rejects(p.action(t.discovery, { action, provider: "openai", modelId: "gpt-4.1-mini", baseUrl }), /接口地址已变更/);
+    }
+    assert.equal(fetch.mock.callCount(), 0);
+    await assert.rejects(p.action(t.discovery, {
+      action: "test", model, apiKey: "replacement-key", baseUrl: "http://127.0.0.1:1/v1",
+    }), /连接失败/);
+    assert.equal(complete.mock.callCount(), 1, "verification uses an isolated Pi registry");
+    assert.equal(p.models.getProvider("openai"), before);
+    assert.equal((await p.models.getAuth("openai"))?.auth.apiKey, "offline-existing-key");
+    assert.equal(p.status().selection.modelSessions, true);
+  } finally { p.close(); await t.close(); }
 });
 test("identical excerpts from two files stay individually selectable and both citations survive review", async () => {
   const t = await fixture(async () => '[{"text":"中文沟通","refs":[1,2]}]');

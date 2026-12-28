@@ -1,8 +1,11 @@
+import { writeConsent } from "../src/memory-consent.js";
+import { execFile } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { LocalDiscovery } from "../src/discovery.js";
 import { DeepIndexStore } from "../src/deep-index.js";
 import { LiveMemoryBus } from "../src/memory-bus.js";
@@ -11,6 +14,7 @@ import { buildQuickCopyPrompt } from "../src/memory-export.js";
 import { detectPlaybookTopics, PlaybookStore } from "../src/memory-playbooks.js";
 import { hybridRecall } from "../src/memory-recall.js";
 import { MemoryWikiStore } from "../src/memory-wiki.js";
+import { buildHookInjection } from "../src/memory-hook-injection.js";
 import { runHookCommand } from "../src/memory-hook.js";
 import { inspectHooks, installHooks, uninstallHooks } from "../src/hook-installer.js";
 import { matchHotCapsule } from "../src/hot-context.js";
@@ -29,9 +33,28 @@ async function fixture() {
     await writeFile(file, text, "utf8");
     return file;
   };
+  await writeConsent(data, { decision: "allowed", selection: { guidance: true, memory: true, sessions: true } });
   const local = new LocalDiscovery(data, { home: root });
   return { root, data, local, put, close: () => rm(root, { recursive: true, force: true }) };
 }
+
+test("parallel startup receipts survive live scans even when their timestamps match", async t => {
+  const f = await fixture();
+  t.after(f.close);
+  const bus = new LiveMemoryBus(f.data, new MemoryWikiStore(f.data));
+  const at = Date.now();
+  await Promise.all([
+    bus.scanOnce(f.root),
+    ...Array.from({ length: 6 }, () => bus.recordReceipt({
+      mode: "session-start", at, targetAgent: "Codex", injectedSkills: [],
+      injectedCount: 1, latencyMs: 2, preview: "same project",
+    })),
+  ]);
+  const { receipts, updatedAt } = await bus.read();
+  assert.ok(updatedAt >= at);
+  assert.equal(receipts.length, 6);
+  assert.equal(new Set(receipts.map(r => r.id)).size, 6);
+});
 
 test("hybridRecall matches semantic concepts across project knowledge cards and continuity", async () => {
   const f = await fixture();
@@ -80,7 +103,7 @@ test("memory-hook SessionStart and UserPromptSubmit inject relevant context and 
       text: "fastdata 启动必须先起 Nacos 8848 并加 -Dfile.encoding=UTF-8。",
       scope: "project",
       domain: "work",
-      project: "claude:E--fastdata",
+      project: f.root,
     });
 
     const startOut = await runHookCommand("session-start", f.data, {});
@@ -92,7 +115,7 @@ test("memory-hook SessionStart and UserPromptSubmit inject relevant context and 
     assert.deepEqual(trivialOut, {});
 
     // Relevant prompt injects the matching project card dynamically!
-    const promptOut = await runHookCommand("prompt", f.data, { prompt: "服务部署启动报错了怎么办" });
+    const promptOut = await runHookCommand("prompt", f.data, { cwd: f.root, prompt: "服务部署启动报错了怎么办" });
     assert.equal(promptOut.hookSpecificOutput?.hookEventName, "UserPromptSubmit");
     assert.match(promptOut.hookSpecificOutput?.additionalContext ?? "", /Nacos 8848/);
   } finally {
@@ -121,6 +144,7 @@ test("hook-installer installs and uninstalls Claude and Codex native hooks witho
     const claudeDoc = JSON.parse(await readFile(join(f.root, ".claude", "settings.json"), "utf8"));
     assert.equal(claudeDoc.theme, "dark");
     assert.equal(claudeDoc.hooks.SessionStart.length, 2);
+    assert.match(claudeDoc.hooks.SessionStart[1].hooks[0].command, / claude$/);
     assert.equal(claudeDoc.hooks.UserPromptSubmit.length, 1);
     assert.equal(claudeDoc.hooks.Stop.length, 1);
 
@@ -203,7 +227,7 @@ test("MemoryWikiStore reinforcement, conflict superseding, Wiki compilation, Oka
       },
       {
         kind: "pitfall",
-        project: "dataops-agent-pi",
+        project: "dataops-agent-pi", projectPath: f.root,
         title: "Next.js 隔离测试端口",
         content: "不要杀掉主 Next.js 开发进程，测试时单独设置 DATAOPS_BUILD_ID 和端口 3301。",
         sources: ["Codex"],
@@ -228,7 +252,7 @@ test("MemoryWikiStore reinforcement, conflict superseding, Wiki compilation, Oka
     // 3. Conflict superseding: same project+kind+title with new decision supersedes old one cleanly.
     const sup = await wiki.upsertAtoms([{
       kind: "pitfall",
-      project: "dataops-agent-pi",
+      project: "dataops-agent-pi", projectPath: f.root,
       title: "Next.js 隔离测试端口",
       content: "测试统一使用端口 3302 并设置 DATAOPS_BUILD_ID，切勿干扰主进程。",
       sources: ["Antigravity"],
@@ -261,7 +285,7 @@ test("MemoryWikiStore reinforcement, conflict superseding, Wiki compilation, Oka
     assert(res.hits.some(h => h.kind === "wiki_atom" && h.atomKind === "runbook" && h.text.includes("JDK 8")));
 
     // 6. UserPromptSubmit hook injects typed Wiki atom + matched entity header.
-    const hookOut = await runHookCommand("prompt", f.data, { prompt: "Next.js 测试环境端口隔离怎么配" });
+    const hookOut = await runHookCommand("prompt", f.data, { cwd: f.root, prompt: "Next.js 测试环境端口隔离怎么配" });
     assert.equal(hookOut.hookSpecificOutput?.hookEventName, "UserPromptSubmit");
     assert.match(hookOut.hookSpecificOutput?.additionalContext ?? "", /踩坑·dataops-agent-pi/);
     assert.match(hookOut.hookSpecificOutput?.additionalContext ?? "", /3302/);
@@ -360,6 +384,28 @@ test("HotCapsule + Error->Fix trajectory + chatter filter + continuation prompt 
     assert.match(resumeCtx, /跨工具热现场 · hot-proj/);
     assert.match(resumeCtx, /Codex/);
     assert.match(resumeCtx, /ETIMEDOUT/);
+
+    // A new client process gets only a few seconds. Detect a cold-start regression
+    // deterministically even on machines where loading all of Pi beats the timeout.
+    const guard = await f.put("no-pi.mjs", `
+      import { registerHooks } from "node:module";
+      registerHooks({ resolve(name, context, next) {
+        if (name.startsWith("@earendil-works/")) throw Error("Hook loaded " + name);
+        return next(name, context);
+      } });
+    `);
+    const stdout = await new Promise<string>((resolve, reject) => {
+      const client = execFile(process.execPath, [
+        "--import", import.meta.resolve("tsx"), "--import", pathToFileURL(guard).href,
+        fileURLToPath(new URL("../src/memory-hook.ts", import.meta.url)), "prompt", f.data, "codex",
+      ], {
+        cwd: repoDir, encoding: "utf8", timeout: 15_000,
+        env: { ...process.env, HOME: f.root, USERPROFILE: f.root },
+      }, (error, output) => error ? reject(error) : resolve(output));
+      // A client may wait for the hook to exit before closing its input pipe.
+      client.stdin!.write(JSON.stringify({ cwd: repoDir, prompt: "接着做" }));
+    });
+    assert.match(JSON.parse(stdout).hookSpecificOutput.additionalContext, /ETIMEDOUT/);
   } finally {
     await f.close();
   }
@@ -437,6 +483,27 @@ test("RepoAnatomy + verified session commands + experiment ledger + Hook dedupli
     assert.match(promptCtx, /跨工具热现场 · microgrid-lab/);
     const occurrences = promptCtx.split("3-6天滞后特征").length - 1;
     assert.equal(occurrences, 1, "finding already in Hot Capsule should not be duplicated in Wiki section");
+
+    // The daemon has already sent this capsule and anatomy in SessionStart.
+    const ctx: Parameters<typeof buildHookInjection>[2] = {
+      project: repoDir, memory: await f.local.memory.snapshotForPreview(f.root),
+      hotCapsules: [cap], repoAnatomies: [ana], continuity: [], playbooks: [], wikiAtoms: [],
+      deepIndex: { version: 1, updatedAt: Date.now(), skills: [], docChunks: [] },
+      omitStartContext: true,
+    };
+    const skipped = buildHookInjection("prompt", { prompt: "接着做" }, ctx);
+    assert.deepEqual(skipped.output, {});
+    assert.equal(skipped.meta.injectedCount, 0);
+    assert.equal(skipped.meta.injectedCapsule, undefined);
+    ctx.deepIndex.skills.push({
+      name: "blind-audit", path: "SKILL.md", owner: "codex", id: "lab1",
+      description: "Audit held-out data", entities: [], usageCount: 0,
+    });
+    const extra = buildHookInjection("prompt", { prompt: "接着做 blind-audit" }, ctx);
+    assert.match(extra.output.hookSpecificOutput?.additionalContext ?? "", /blind-audit/);
+    assert.doesNotMatch(extra.meta.preview, /跨工具热现场|仓库解剖/);
+    assert.equal(extra.meta.injectedCount, 1);
+    assert.equal(extra.meta.injectedCapsule, undefined);
   } finally {
     await f.close();
   }

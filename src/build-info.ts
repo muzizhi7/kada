@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 /** Identify the actual source and dependencies, without reading task data or credentials. */
 export function sourceBuildId(root: string): string {
   const files = ["package.json", "package-lock.json", "tsconfig.json", "scripts/build.ts"];
-  for (const extra of ["ui/index.html", "ui/tsconfig.json", "ui/vite.config.ts"]) {
+  for (const extra of ["ui/index.html", "ui/tsconfig.json", "ui/vite.config.ts", "site/assets/kada-cube-3d.png"]) {
     if (existsSync(join(root, extra))) files.push(extra);
   }
   const visit = (directory: string, extensions: string[]) => {

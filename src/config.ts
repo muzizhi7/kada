@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
+export const DEFAULT_PORT = 4317;
+
 export interface ModelRef { provider: string; modelId: string }
 export interface Config {
   dataDir: string;
@@ -70,7 +72,7 @@ export async function loadConfig(filename = "harness.config.json"): Promise<Conf
     : ".harness";
   return {
     dataDir: resolve(process.env.HARNESS_DATA_DIR ?? raw.dataDir as string ?? defaultDataDir),
-    port: positiveInt(process.env.HARNESS_PORT ? Number(process.env.HARNESS_PORT) : raw.port, "port", 4317, 65535),
+    port: positiveInt(process.env.HARNESS_PORT ? Number(process.env.HARNESS_PORT) : raw.port, "port", DEFAULT_PORT, 65535),
     model, subagentModel: modelRef(raw.subagentModel, "subagentModel"),
     maxSubagents: positiveInt(raw.maxSubagents, "maxSubagents", 3, 16),
     maxDurationMs: positiveInt(raw.maxDurationMs, "maxDurationMs", 3_600_000),

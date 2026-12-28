@@ -40,18 +40,24 @@ test("the owner key deduplicates identical automation creation and rejects chang
 
 test("overlapping occurrences are recorded and cannot start another generation", async () => {
   let requests = 0;
+  // Hold the first response until the scheduler has processed subsequent ticks.
+  // A fixed model delay raced both the first tick and its deadline on loaded CI.
+  const response = Promise.withResolvers<void>();
   const f = await scriptedFixture(async () => {
     requests++;
-    await setTimeout(450);
+    await response.promise;
     return fauxAssistantMessage(fauxToolCall("task_submit", { summary: "Finished this occurrence", artifacts: [] }), { stopReason: "toolUse" });
   }, {}, () => [], { automationMinIntervalMs: 20 });
   try {
-    const task = await f.runtime.createAutomation({ ...reminder(), kind: "goal", maxOccurrences: 4 }, f.workspace);
+    const task = await f.runtime.createAutomation({ ...reminder(Date.now() + 1000), kind: "goal",
+      maxOccurrences: 4, intervalMs: 600, runTimeoutMs: 15000 }, f.workspace);
+    await until(() => f.runtime.status(task.id), s => s.automation?.finished === true);
+    response.resolve();
     const done = await until(() => f.runtime.status(task.id), s => s.status === "completed");
     assert.equal(requests, 1);
     assert(done.automation?.history.some(h => h.status === "skipped_overlap"));
     assert.equal(done.automation?.history.filter(h => h.status === "completed").length, 1);
-  } finally { await f.close(); }
+  } finally { response.resolve(); await f.close(); }
 });
 
 test("each recurring goal uses a fresh Pi context and retains the cumulative budget", async () => {

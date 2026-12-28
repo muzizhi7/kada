@@ -1,11 +1,15 @@
-import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
-import { Copy, Minus, PanelLeftOpen, Square, X } from "lucide-react";
-import Kada3DAvatar, { type CompanionMood, type CompanionPointerState } from "./Kada3DAvatar";
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
+import { Copy, History, Minus, PanelLeftOpen, Plus, Square, X } from "lucide-react";
+import type { CompanionMood, CompanionPointerState } from "./Kada3DAvatar";
 import { native, windowAction } from "./native";
 import { useKada, type Tab } from "./useKada";
 import { supportsWebGL } from "./webgl-support";
 
+const Kada3DAvatar = lazy(() => import("./Kada3DAvatar"));
+
 const viewTitles: Record<Tab, string> = {
+  chat: "新对话",
+  inbox: "收件箱",
   me: "个人画像",
   playbooks: "方法论",
   projects: "项目",
@@ -30,8 +34,27 @@ export function Mascot({ size = 28, mood = "idle", interactive = true }: { size?
 
   useEffect(() => () => clearTimeout(moodTimer.current), []);
 
-  const reducedMotion = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-  const allow3D = !reducedMotion && !threeFailed && supportsWebGL();
+  const [gpuReady, setGpuReady] = useState(false);
+  useEffect(() => {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let cancel = () => {};
+    function schedule() {
+      cancel();
+      if (reduced.matches || !interactive) return setGpuReady(false);
+      const probe = () => setGpuReady(supportsWebGL());
+      if (typeof window.requestIdleCallback === "function") {
+        const id = window.requestIdleCallback(probe);
+        cancel = () => window.cancelIdleCallback(id);
+      } else {
+        const id = window.setTimeout(probe, 500);
+        cancel = () => window.clearTimeout(id);
+      }
+    }
+    schedule();
+    reduced.addEventListener("change", schedule);
+    return () => { cancel(); reduced.removeEventListener("change", schedule); };
+  }, [interactive]);
+  const allow3D = gpuReady && !threeFailed;
   const effectiveMood: CompanionMood = pokeHappy ? "happy" : mood;
 
   const onReady = useCallback(() => setThreeReady(true), []);
@@ -67,7 +90,7 @@ export function Mascot({ size = 28, mood = "idle", interactive = true }: { size?
 
   return <span
     className={"mascot" + (interactive ? " interactive" : "")}
-    data-3d-ready={threeReady ? "true" : "false"}
+    data-3d-ready={allow3D && threeReady ? "true" : "false"}
     data-no-drag={interactive ? "" : undefined}
     style={{ width: size, height: size }}
     aria-hidden="true"
@@ -75,9 +98,11 @@ export function Mascot({ size = 28, mood = "idle", interactive = true }: { size?
     onPointerLeave={onPointerLeave}
     onClick={onClick}
   >
-    <img className="mascot-fallback" src="/ui/kada-icon.svg" alt="" draggable={false} />
+    <img className="mascot-fallback" src={size >= 64 ? new URL("../../site/assets/kada-cube-3d.png", import.meta.url).href : "/ui/kada-icon.svg"} alt="" draggable={false} />
     {allow3D && <Mascot3DBoundary onError={onError}>
-      <Kada3DAvatar mood={effectiveMood} pokeCount={pokeCount} pointerRef={pointerRef} onReady={onReady} onError={onError} />
+      <Suspense fallback={null}>
+        <Kada3DAvatar mood={effectiveMood} pokeCount={pokeCount} pointerRef={pointerRef} onReady={onReady} onError={onError} />
+      </Suspense>
     </Mascot3DBoundary>}
   </span>;
 }
@@ -100,22 +125,26 @@ export function WindowControls() {
 }
 
 export function Topbar() {
-  const { expanded, toggleRail, tab, selectedProject, memoryOn, tools, navigate, copyProfile, busy } = useKada();
+  const { expanded, toggleRail, tab, selectedProject, memoryOn, tools, navigate, copyProfile, busy, selection, demo, openTask, showDialog } = useKada();
 
   const projectTarget = tab === "projects" && selectedProject ? selectedProject : undefined;
-  const crumb = projectTarget ? `项目 / ${projectTarget}` : viewTitles[tab];
+  const crumb = tab === "chat" ? selection?.objective.split("\n", 1)[0] || (demo ? "示例任务" : "新对话")
+    : projectTarget ? `项目 / ${projectTarget}` : viewTitles[tab];
   const connected = tools?.connectedCount ?? 0;
 
   return <header className="topbar" data-drag-region="">
     {!expanded && <button className="icon" id="expand-rail" title="展开侧栏 (Ctrl+B)" aria-label="展开侧栏" onClick={toggleRail}><PanelLeftOpen /></button>}
     <span className="topbar-crumb truncate">{crumb}</span>
     <div className="bar-spacer" />
-    {memoryOn && <div className="topbar-actions" data-no-drag="">
+    {tab === "chat" ? <div className="topbar-actions" data-no-drag="">
+      {(selection || demo) && <button className="icon" aria-label="新建对话" title="新建对话" onClick={() => openTask(null)}><Plus /></button>}
+      <button className="history-link" onClick={() => showDialog({ kind: "history" })} title="对话记录" aria-label="对话记录"><History /><span>对话记录</span></button>
+    </div> : memoryOn && <div className="topbar-actions" data-no-drag="">
       <button type="button" className={"topbar-status" + (connected > 0 ? " on" : "")}
-        title="查看或管理已自动接入的本地 AI 工具"
+        title="查看或管理已配置的本地 AI 工具"
         onClick={() => navigate("connect")}>
         <i className={"dot " + (connected > 0 ? "completed" : "idle")} />
-        <span>{connected > 0 ? `已接入 ${connected} 个工具` : "接入本地工具"}</span>
+        <span>{connected > 0 ? `已配置 ${connected} 个工具` : "接入本地工具"}</span>
       </button>
       <button type="button" className="topbar-copy-subtle" disabled={!!busy}
         title="给未接入的网页版对话（如 ChatGPT）粘贴一份精简个人介绍"

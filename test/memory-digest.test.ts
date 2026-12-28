@@ -179,7 +179,7 @@ test("MemoryDigest runs AI cross-project distillation, skips unchanged input wit
   }
 });
 
-test("MemoryDigest auto-apply evolves living dossier directly, syncs project index, and supports 1-click rollback", async () => {
+test("MemoryDigest auto-apply evolves the profile, keeps project notes out of global rules, and supports 1-click rollback", async () => {
   const f = await fixture();
   try {
     await f.put(".claude/projects/E--fastdata/memory/stack.md", [
@@ -221,10 +221,10 @@ test("MemoryDigest auto-apply evolves living dossier directly, syncs project ind
     assert(!snap.facts.some(x => x.state === "active" && x.text === "沟通保持简短即可。"));
     assert(snap.facts.some(x => x.state === "active" && x.scope === "project" && x.origin === "organized" && x.text.includes("Java 21")));
 
-    // Synced Codex file includes the evolved rule, project index, and feedback contract.
+    // Global Codex rules retain the feedback contract but never export project facts.
     const codexAgents = await readFile(join(f.root, ".codex", "AGENTS.md"), "utf8");
     assert.match(codexAgents, /先给结论再给关键改动路径/);
-    assert.match(codexAgents, /活跃项目地图/);
+    assert.doesNotMatch(codexAgents, /活跃项目地图|fastdata|Java 21/);
     assert.match(codexAgents, /记忆回流/);
 
     // 1-click rollback restores exact pre-digest state.

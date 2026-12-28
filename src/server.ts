@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage } from "node:http";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,7 @@ import { VERSION } from "./version.js";
 import { BUILD_ID } from "./build-info.js";
 import { LocalRuntime, type RuntimeOptions } from "./runtime.js";
 import { Portrait } from "./portrait.js";
-import { errorText } from "./util.js";
+import { atomicJson, errorText } from "./util.js";
 import { taskView } from "./task-view.js";
 import { privateDirectory } from "./private-files.js";
 import { runDemo } from "./demo.js";
@@ -19,10 +19,12 @@ const UI_ASSETS: Record<string, string> = {
   "/": "text/html; charset=utf-8",
   "/ui/styles.css": "text/css; charset=utf-8",
   "/ui/app.js": "application/javascript; charset=utf-8",
+  "/ui/chunk-Kada3DAvatar.js": "application/javascript; charset=utf-8",
   "/ui/mascot.jpg": "image/jpeg",
   "/ui/kada-3d.glb": "model/gltf-binary",
   "/ui/kada-icon.svg": "image/svg+xml; charset=utf-8",
   "/ui/kada-companion.png": "image/png",
+  "/ui/kada-cube-3d.png": "image/png",
 };
 
 function parseCookie(header: string | undefined, name: string): string | undefined {
@@ -54,6 +56,7 @@ export async function serve(config: Config, options?: RuntimeOptions) {
   const portrait = new Portrait(config, options?.models);
   let runtime: LocalRuntime | undefined;
   let token: string;
+  const endpoint = join(config.dataDir, "daemon.json");
   const tokenFile = join(config.dataDir, "token");
   try { token = (await readFile(tokenFile, "utf8")).trim(); }
   catch (error) {
@@ -153,7 +156,12 @@ export async function serve(config: Config, options?: RuntimeOptions) {
       }
       if (url.pathname === "/v1/portrait" && req.method === "GET") return send(200, portrait.status());
       if (url.pathname === "/v1/portrait" && req.method === "POST") {
-        try { return send(200, await portrait.action(runtime.discovery, await body(req))); }
+        try {
+          const input = await body(req);
+          const result = await portrait.action(runtime.discovery, input);
+          if (["allow", "skip", "understand", "test"].includes(String(input.action))) await runtime.syncSessionAccess();
+          return send(200, result);
+        }
         catch (e) {
           // Never echo a request body, provider response or validation details containing a key.
           return send(400, { error: e instanceof Error && /^[\u4e00-\u9fff]/.test(e.message) ? e.message : "操作未完成，请检查所选内容后重试" });
@@ -252,9 +260,17 @@ export async function serve(config: Config, options?: RuntimeOptions) {
         const input = await body(req);
         if (typeof input.objective !== "string" || (input.workspace !== undefined && typeof input.workspace !== "string")) throw new Error("Expected objective and optional workspace strings");
         if (input.confirmed !== undefined && typeof input.confirmed !== "boolean") throw new Error("confirmed must be a boolean");
-        if (input.mode !== undefined && input.mode !== "chat") throw new Error("mode must be chat when supplied");
-        if (input.mode === "chat" && input.confirmed === true) throw new Error("An ordinary conversation cannot preconfirm a task");
-        return send(201, await runtime.create(input.objective, input.workspace, input.acceptance, { prepare: input.confirmed !== true, chat: input.mode === "chat" }));
+        const handoff = input.mode === "handoff";
+        const chat = input.mode === "chat" || handoff;
+        if (input.mode !== undefined && !chat) throw new Error("mode must be chat or handoff when supplied");
+        if (chat && input.confirmed === true) throw new Error("An ordinary conversation cannot preconfirm a task");
+        if (handoff) {
+          const access = portrait.status();
+          if (access.decision !== "allowed" || !access.selection.sessions) {
+            return send(403, { error: "本机会话授权已关闭，交接内容未发送。" });
+          }
+        }
+        return send(201, await runtime.create(input.objective, input.workspace, input.acceptance, { prepare: input.confirmed !== true, chat, handoff }));
       }
       const match = /^\/v1\/tasks\/([a-f0-9-]{36})(?:\/(pause|resume|cancel|messages|confirm|approval|view))?$/.exec(url.pathname);
       if (!match) return send(404, { error: "Not found" });
@@ -296,6 +312,9 @@ export async function serve(config: Config, options?: RuntimeOptions) {
     await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(config.port, "127.0.0.1", resolve); });
     await runtime.recover();
     await runtime.localSetup(true);
+    await runtime.syncSessionAccess();
+    // Publish only after listen succeeds. Hooks may run outside the daemon's cwd/env.
+    await atomicJson(endpoint, { port: config.port, pid: process.pid });
     ready = true;
   } catch (error) {
     server.close();
@@ -307,6 +326,7 @@ export async function serve(config: Config, options?: RuntimeOptions) {
   function close(): Promise<void> {
     return closePromise ??= (async () => {
       ready = false;
+      await rm(endpoint, { force: true }).catch(error => console.error(errorText(error)));
       portrait.close();
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));

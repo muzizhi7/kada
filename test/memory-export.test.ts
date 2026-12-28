@@ -31,7 +31,7 @@ async function fixture() {
   const cfg = await loadConfig(config);
   const clients: Client[] = [];
   const startMcp = async (name: string, workspace: string) => {
-    const launch = await connect(data, name, workspace, config, { write: false, life: false, handoff: false });
+    const launch = await connect(data, name, workspace, config, { write: false, life: false, handoff: false }, root);
     const client = new Client({ name: "export-test", version: "1.0.0" });
     await client.connect(new StdioClientTransport({ command: launch.command, args: launch.args, env: launch.env, stderr: "pipe" }));
     clients.push(client);

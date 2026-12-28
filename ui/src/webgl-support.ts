@@ -16,17 +16,20 @@ export function supportsWebGL(): boolean {
   }
   try {
     const canvas = document.createElement("canvas");
-    const gl =
-      canvas.getContext("webgl2", { alpha: true, antialias: true }) ??
-      canvas.getContext("webgl", { alpha: true, antialias: true });
+    // Three.js needs WebGL 2. A software fallback can starve the whole console.
+    const gl = canvas.getContext("webgl2", { failIfMajorPerformanceCaveat: true });
     if (!gl) {
       cachedWebGLSupport = false;
       return false;
     }
-    const loseContext = (gl as WebGLRenderingContext).getExtension?.("WEBGL_lose_context");
-    loseContext?.loseContext();
-    cachedWebGLSupport = true;
-    return true;
+    try {
+      const info = gl.getExtension("WEBGL_debug_renderer_info");
+      const renderer = gl.getParameter(info?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+      cachedWebGLSupport = !/swiftshader|llvmpipe|softpipe|software rasterizer|basic render driver/i.test(renderer);
+      return cachedWebGLSupport;
+    } finally {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
   } catch {
     cachedWebGLSupport = false;
     return false;

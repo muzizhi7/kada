@@ -215,6 +215,7 @@ export class LocalDiscovery {
   constructor(dataDir: string, private options: DiscoveryOptions = {}) {
     this.directory = resolve(dataDir, "local-context"); this.memory = new UserMemoryStore(this.directory);
   }
+  get home(): string { return this.options.home ?? homedir(); }
   private async write(inventory: LocalInventory) {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const consent = await readConsent(join(this.directory, ".."));
@@ -225,7 +226,7 @@ export class LocalDiscovery {
       ...inventory.guidance.map(g => `- ${g.path}`), "", `## 插件与 MCP（${inventory.plugins.length}，仅发现，尚未接入本项目）`, "",
       ...inventory.plugins.map(p => `- ${p.owner} / ${p.kind} / ${p.name}${p.enabled === false ? "（原 Agent 已关闭）" : ""}`), "",
       `## Skills（${inventory.skills.length}）`, "", `完整目录：${join(this.directory, "skills.md")}`, "", "## 扫描说明", "",
-      `能力清单和设置字段之外，用户指导与已有记忆正文会自动整理到 ${this.memory.profile}，来源摘录在 ${this.memory.evidence}。不读取聊天记录、凭据文件或命令历史，不启动已发现插件/MCP。用户记忆不能变更已确认目标、预算和权限。`, ...inventory.notices.map(n => `- ${n}`), ""].join("\n");
+      `能力清单和设置字段之外，用户指导与已有记忆正文会自动整理到 ${this.memory.profile}，来源摘录在 ${this.memory.evidence}。这份环境清单不包含聊天记录、凭据文件或命令历史，也不会启动已发现的插件或 MCP。近期会话由「连接」中的独立授权控制。用户记忆不能变更已确认目标、预算和权限。`, ...inventory.notices.map(n => `- ${n}`), ""].join("\n");
     const catalogue = ["# 本地 Skills", "", "每行包含名字、用途和原始 SKILL.md 路径，可用 Pi 原生 read/grep 按需查找。读取后，相对资源路径按原 Skill 所在目录解析。插件专用工具若未接入本项目，不能假装可调用。", "",
       ...inventory.skills.map(s => JSON.stringify({ name: s.name, description: s.description, path: s.path, owner: s.owner, disabled: s.disabled })), ""].join("\n");
     const { writeFile, rename } = await import("node:fs/promises");

@@ -224,7 +224,9 @@ sealed class NativeWebUiForm : Form {
                  ?? (string)Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "pv", null)
                  ?? (string)Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}", "pv", null);
         if (string.IsNullOrWhiteSpace(pv)) return null;
-        string arch = Environment.Is64BitProcess ? "x64" : "x86";
+        // Use the current process architecture, including native ARM64 .NET Framework.
+        bool arm64 = String.Equals(Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE"), "ARM64", StringComparison.OrdinalIgnoreCase);
+        string arch = !Environment.Is64BitProcess ? "x86" : arm64 ? "arm64" : "x64";
         var roots = new[] {
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),

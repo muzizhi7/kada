@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { writeConsent } from "../src/memory-consent.js";
 import { LocalDiscovery } from "../src/discovery.js";
 import { harvestLocalSessions } from "../src/session-harvester.js";
 import { MemoryDigest } from "../src/memory-digest.js";
@@ -22,6 +23,8 @@ async function fixture() {
     await writeFile(file, text, "utf8");
     return file;
   };
+  await mkdir(data);
+  await writeConsent(data, { decision: "allowed", selection: { guidance: true, memory: true, sessions: true, modelSessions: true } });
   const local = new LocalDiscovery(data, { home: root });
   return { root, data, config, local, put, close: () => rm(root, { recursive: true, force: true }) };
 }
@@ -57,6 +60,7 @@ test("harvestLocalSessions extracts redacted user turns across Codex, Claude and
     assert(codex.userTurns.some(t => t.includes("第一性原则")));
     assert(!codex.userTurns.some(t => t.includes(fakeSecret)));
     const ag = res.sessions.find(s => s.provider === "antigravity")!;
+    assert.equal(ag.project, undefined, "an assistant file link cannot bind a project");
     assert(ag.userTurns.some(t => t.includes("跨 Agent 接力")));
     assert(!ag.userTurns.some(t => t.includes("t3_code_instructions")));
   } finally {
@@ -96,12 +100,18 @@ test("1-click MCP auto-mounter preserves existing TOML/JSON configs and serves m
     assert.equal(st.lastStatus, "digested");
     assert.equal((await digest.continuity.read()).entries.length, 1);
 
-    // Synced profile block includes live continuity.
-    const synced = await syncProfileBlock(await f.local.memory.refresh(await f.local.load()), {
-      home: f.root, target: "codex", continuityEntries: (await digest.continuity.read()).entries, confirmed: true,
-    });
-    assert.equal(synced.applied, true);
-    assert.match(await readFile(join(f.root, ".codex", "AGENTS.md"), "utf8"), /最近跨工具进展/);
+    // Only a matching workspace file may receive session continuity.
+    const project = join(f.root, "kada");
+    const other = join(f.root, "client-b", "kada");
+    const entries = (await digest.continuity.read()).entries.map(entry => ({ ...entry, projectPath: project }));
+    const value = await f.local.memory.refresh(await f.local.load());
+    for (const path of [undefined, project, other]) {
+      const synced = await syncProfileBlock(value, {
+        home: f.root, target: "codex", project: path, continuityEntries: entries, confirmed: true,
+      });
+      assert.equal(synced.applied, true);
+      assert.equal((await readFile(synced.file, "utf8")).includes("最近跨工具进展"), path === project);
+    }
 
     // Mount Codex TOML + Claude JSON without disturbing existing config keys.
     await installMcpMount({ target: "codex", home: f.root, dataDir: f.data, configPath: f.config });

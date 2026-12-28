@@ -1,18 +1,44 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Check, CircleCheck, ClipboardCheck, Clock3, Copy, FileText, LoaderCircle, Settings2, ShieldCheck, UsersRound, X } from "lucide-react";
+import { ArrowUpRight, Check, CircleCheck, ClipboardCheck, Clock3, Copy, FileText, FolderGit2, LoaderCircle, Play, Plug, ShieldCheck, UsersRound, X } from "lucide-react";
 import { duration, fileName, statusNames, time, usd, type Brief, type Demo, type TaskView, type Transcript } from "./api";
 import { Mascot } from "./Topbar";
 import { useKada } from "./useKada";
+import { Composer } from "./Composer";
 
 function Welcome() {
-  const { portrait, showDialog } = useKada();
-  return <div className="stage-inner welcome">
-    <Mascot size={80} />
-    <h1>今天想一起做点什么？</h1>
-    <p>随便聊聊，或把任务交给 Kada。执行前，我们会一起确认范围和预算。</p>
-    {!portrait.model && <div className="actions">
-      <button className="primary" id="configure" onClick={() => showDialog({ kind: "model" })}><Settings2 />配置模型</button>
-    </div>}
+  const { showDialog, navigate, runDemo, busy, liveFeed, activeHandoff, tools } = useKada();
+  const latest = liveFeed?.hotCapsules[0];
+  const connected = tools?.connectedCount ?? 0;
+  return <div className="start-page">
+    <div className="start-body">
+      <button className="hero-pet" aria-label="和 Kada 说话" title="和 Kada 说话"
+        onClick={() => document.getElementById("message")?.focus()}>
+        <Mascot size={120} mood={busy ? "working" : "idle"} />
+        <svg className="glints" viewBox="0 0 186 90" aria-hidden="true">
+          <path fill="currentColor" d="M20 38h3v5h5v3h-5v5h-3v-5h-5v-3h5zm134-29h4v7h7v4h-7v7h-4v-7h-7v-4h7z" />
+          <path fill="#d5bdf5" d="M33 17h5v5h-5zm132 15h5v5h-5zM9 58h4v4H9z" />
+        </svg>
+      </button>
+      <h1>{activeHandoff ? "接着上次的工作" : "今天想做点什么？"}</h1>
+      <Composer />
+      {!activeHandoff && <div className="start-links" aria-label="快捷操作">
+        <button type="button" onClick={() => showDialog({ kind: "handoff" })}>
+          <FolderGit2 /><strong>接续项目</strong>
+          <span>{latest ? latest.lastAgent + " · " + latest.project : "从上次的进度继续"}</span>
+          <ArrowUpRight />
+        </button>
+        <button type="button" onClick={() => navigate("connect")}>
+          <Plug /><strong>连接工具</strong>
+          <span>{connected ? "已配置 " + connected + " 个工具" : "接入 Codex、Claude Code 等"}</span>
+          <ArrowUpRight />
+        </button>
+        <button type="button" disabled={!!busy} onClick={runDemo}>
+          {busy === "demo" ? <LoaderCircle className="spin" /> : <Play />}
+          <strong>{busy === "demo" ? "示例运行中…" : "运行示例任务"}</strong><span>本地模拟，无需配置模型</span>
+          <ArrowUpRight />
+        </button>
+      </div>}
+    </div>
   </div>;
 }
 
@@ -146,7 +172,7 @@ function Messages({ task, history }: { task: TaskView; history?: Transcript }) {
   if (!turns.some(turn => turn.user)) turns.unshift({ user: true, text: task.objective });
   if (task.reply && turns.findLast(turn => !turn.user)?.text !== task.reply.text) turns.push({ user: false, text: task.reply.text });
   return turns.map(({ user, text }, index) => <div className={"message " + (user ? "user" : "assistant")} key={index}>
-    {!user && <Mascot size={26} />}<div>{text}</div>
+    {!user && <Mascot size={28} interactive={false} />}<div>{text}</div>
   </div>);
 }
 
@@ -155,13 +181,23 @@ export function ChatStage() {
   const stream = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   useLayoutEffect(() => {
-    const stage = stream.current?.parentElement;
-    if (!stage) return;
+    const messages = stream.current;
+    const stage = messages?.parentElement;
+    if (!messages || !stage) return;
     pinned.current = true;
     stage.scrollTop = 0;
     const track = () => { pinned.current = stage.scrollHeight - stage.clientHeight - stage.scrollTop < 80; };
     stage.addEventListener("scroll", track);
-    return () => stage.removeEventListener("scroll", track);
+    // Keep the latest reply in view when the composer grows or the window narrows.
+    const observer = new ResizeObserver(() => {
+      if (selection && pinned.current) stage.scrollTop = stage.scrollHeight;
+    });
+    observer.observe(messages);
+    observer.observe(stage);
+    return () => {
+      observer.disconnect();
+      stage.removeEventListener("scroll", track);
+    };
   }, [selection?.id, demo?.taskId]);
   useLayoutEffect(() => {
     const stage = stream.current?.parentElement;
@@ -174,6 +210,7 @@ export function ChatStage() {
     {selection && !task && <div className="message user"><div>{selection.objective}</div></div>}
     {task && <>
       <Messages task={task} history={transcript} />
+      {task.handoffSummary && task.reply && <small className="summary-source">摘要仅根据上方记录生成。模型未调用工具，请对照原文核对进展。</small>}
       {task.brief && !task.confirmed && <Contract task={task} brief={task.brief} />}
       {task.status === "awaiting_approval" && task.approval && !task.approval.decision && <Approval key={task.approval.id} approval={task.approval} />}
       {task.delivery && <article className="card delivery">

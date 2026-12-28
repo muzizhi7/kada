@@ -3,8 +3,15 @@ import { z } from "zod";
 import type { TaskStatus } from "./client.js";
 import { digest } from "./memory-policy.js";
 import { memoryProject } from "./memory-sources.js";
-import { redact } from "./user-memory.js";
-import { Workspace, type InspectionBudget, type PathSnapshot } from "./workspace.js";
+import { redact } from "./redact.js";
+import type { InspectionBudget, PathSnapshot } from "./workspace.js";
+
+// The short-lived hook loads the packet schema through memory-policy. Keep Pi's
+// workspace tools out of that path, including when the daemon is offline.
+async function openWorkspace(project: string) {
+  const { Workspace } = await import("./workspace.js");
+  return Workspace.open(project, { create: false });
+}
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const text = (max: number) => z.string().max(max);
@@ -34,7 +41,7 @@ export type HandoffPacket = z.infer<typeof handoffSchema>;
 export async function handoffPacket(task: TaskStatus): Promise<HandoffPacket> {
   const project = await memoryProject(task.workspace);
   if (!project) throw new Error("Handoff project unavailable");
-  const workspace = await Workspace.open(project, { create: false });
+  const workspace = await openWorkspace(project);
   const shared = (value: string | undefined, max: number) => redact(value ?? "")
     .replaceAll(task.workspace, "[project]").replaceAll(project, "[project]")
     .replace(/[a-zA-Z]:[\\/][^\s"'<>]+|(?<![\w:/])\/(?!\/)[^\s"'<>]+/g, "[absolute path omitted]")
@@ -74,7 +81,7 @@ export async function inspectHandoff(raw: unknown, workspacePath: string,
   const parsed = z.strictObject({ maxFiles: z.number().int().min(1).max(256).default(256),
     maxBytes: z.number().int().min(1).max(64 * 1024 * 1024).default(64 * 1024 * 1024),
     maxDurationMs: z.number().int().min(1).max(5000).default(5000) }).parse(limits);
-  const workspace = await Workspace.open(project, { create: false });
+  const workspace = await openWorkspace(project);
   const budget: InspectionBudget = { remainingFiles: parsed.maxFiles, remainingBytes: parsed.maxBytes,
     remainingNodes: 1024, deadlineAt: Date.now() + parsed.maxDurationMs };
   const expected = [...packet.data.artifacts, ...packet.data.proofs.flatMap(p => [...p.inputs, ...p.outputs])];

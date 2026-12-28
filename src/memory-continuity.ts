@@ -1,3 +1,4 @@
+import { recordKey, projectKey } from "./project-key.js";
 import { join } from "node:path";
 import { z } from "zod";
 import { digest } from "./memory-policy.js";
@@ -7,7 +8,8 @@ import { atomicJson, readJson, SerialQueue } from "./util.js";
 export const continuityEntrySchema = z.strictObject({
   id: z.string().regex(/^[a-f0-9]{16}$/),
   project: z.string().trim().min(1).max(120),
-  projectPath: z.string().trim().min(1).max(500).optional(),
+  projectPath: z.string().min(1).max(4096).optional(),
+  legacyProjectPath: z.string().min(1).max(4096).optional(),
   lastAgent: z.string().trim().min(1).max(48),
   updatedAt: z.number(),
   summary: z.string().trim().min(4).max(320),
@@ -35,7 +37,15 @@ export class ContinuityStore {
 
   async read(): Promise<ContinuityStoreData> {
     try {
-      return storeSchema.parse(await readJson(this.file));
+      const data = storeSchema.parse(await readJson(this.file));
+      for (const entry of data.entries) {
+        // A name-keyed summary could have inherited another repository's path.
+        if (entry.projectPath && entry.id === digest(entry.project.toLowerCase()).slice(0, 16)) {
+          entry.legacyProjectPath = entry.projectPath;
+          delete entry.projectPath;
+        }
+      }
+      return data;
     } catch {
       return { version: 1, updatedAt: 0, entries: [] };
     }
@@ -48,22 +58,24 @@ export class ContinuityStore {
     return this.queue.run(async () => {
       const current = await this.read();
       const byProject = new Map<string, ContinuityEntry>();
-      for (const e of current.entries) byProject.set(e.project.toLowerCase(), e);
+      for (const e of current.entries) byProject.set(recordKey(e), e);
       for (const raw of items) {
         const project = redact(raw.project).trim().slice(0, 120);
         const summary = redact(raw.summary).trim().slice(0, 320);
         if (!project || summary.length < 4 || summary.includes("[凭据内容已省略]")) continue;
+        if (raw.projectPath && raw.projectPath.length > 4096) continue;
+        const key = projectKey(project, raw.projectPath);
         const entry: ContinuityEntry = continuityEntrySchema.parse({
-          id: digest(project.toLowerCase()).slice(0, 16),
+          id: digest(key).slice(0, 16),
           project,
-          ...(raw.projectPath ? { projectPath: raw.projectPath.trim().slice(0, 500) } : {}),
+          ...(raw.projectPath ? { projectPath: raw.projectPath } : {}),
           lastAgent: raw.lastAgent.trim().slice(0, 48) || "Agent",
           updatedAt: raw.updatedAt ?? now,
           summary,
           decisions: (raw.decisions ?? []).map(d => redact(d).trim().slice(0, 200)).filter(d => d.length >= 2 && !d.includes("[凭据内容已省略]")).slice(0, 5),
           nextSteps: (raw.nextSteps ?? []).map(d => redact(d).trim().slice(0, 200)).filter(d => d.length >= 2 && !d.includes("[凭据内容已省略]")).slice(0, 5),
         });
-        byProject.set(project.toLowerCase(), entry);
+        byProject.set(key, entry);
       }
       const entries = [...byProject.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8);
       const next: ContinuityStoreData = { version: 1, updatedAt: now, entries };
