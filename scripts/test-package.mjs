@@ -17,6 +17,12 @@ if (process.argv[3] !== '--isolated') {
   try {
     if (!process.argv[2]) {
       if (!process.env.npm_execpath) throw Error('Use npm run test:package after npm run build')
+      if (process.platform === 'win32' && process.arch === 'x64') {
+        // Exercise the release packager and its ZIP readback without touching local builds.
+        execFileSync('pwsh.exe', ['-NoProfile', '-NonInteractive', '-File', 'desktop/windows/package.ps1',
+          '-StageDir', join(dir, 'stage'), '-OutputDir', join(dir, 'release'), '-SkipInstaller'],
+          { stdio: 'inherit' })
+      }
       const npm = (...args) => execFileSync(process.execPath, [process.env.npm_execpath, ...args], {encoding:'utf8'})
       const [archive] = JSON.parse(npm('pack', '--ignore-scripts', '--json', '--pack-destination', dir))
       npm('install', '--prefix', dir, '--no-fund', '--no-audit', '--ignore-scripts',

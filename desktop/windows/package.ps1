@@ -101,17 +101,25 @@ if (-not $SkipSelfTest) {
   }
 }
 
-# 7. Output portable .zip (prefer native bsdtar for 20x faster zipping of node_modules)
+# 7. Write ZIP directly. GNU tar -a can silently write a tar stream to a .zip path.
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
-$zipPath = Join-Path $OutputDir "Kada-$Version-windows-x64.zip"
+$zipPath = Join-Path (Get-Item -LiteralPath $OutputDir).FullName "Kada-$Version-windows-x64.zip"
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 Write-Host "[kada-win] Creating $zipPath ..."
-$tarExe = Get-Command tar.exe -ErrorAction SilentlyContinue
-if ($tarExe) {
-  & $tarExe.Source -a -c -f $zipPath -C $StageDir .
-  if ($LASTEXITCODE -ne 0) { throw "tar.exe failed to create $zipPath" }
-} else {
-  Compress-Archive -Path (Join-Path $StageDir '*') -DestinationPath $zipPath -CompressionLevel Optimal
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory(
+  (Get-Item -LiteralPath $StageDir).FullName, $zipPath, [IO.Compression.CompressionLevel]::Fastest, $false
+)
+
+# Check the archive layout before generating checksums or publishing artifacts.
+$archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
+try {
+  $entries = $archive.Entries.FullName -replace '\\', '/'
+  foreach ($file in 'KadaPet.exe', 'windows-host.mjs', 'package.json', 'runtime/node.exe', 'dist/cli.js', 'dist/ui/index.html') {
+    if ($entries -cnotcontains $file) { throw "Missing $file in $zipPath" }
+  }
+} finally {
+  $archive.Dispose()
 }
 
 # 8. Build Windows installer .exe via Inno Setup 6 (if installed)

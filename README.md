@@ -20,7 +20,7 @@
 
 ## 1. 让新 Agent 一开场就认识你
 
-比起每次新开窗口都把自己的技术栈、代码红线和项目结构重讲一遍，Kada 会先从你本机的历史会话、配置和仓库里，替你把「你是谁」和「你在做什么」整理清楚：
+比起每次新开窗口都把自己的技术栈、代码红线和项目结构重讲一遍，Kada 可以根据你授权读取的本机会话、配置和仓库，整理出「你是谁」和「你在做什么」。
 
 - **四维个人画像**：按「技术背景」「产品与审美」「协作节奏」「工程底线」四个维度沉淀你的个人特点。
 - **四类工程方法论（Playbooks）**：把「前端与 UI」「技术栈与架构」「AI 协作」「工程与验收」分别整理成 **平时做法** 和 **明确避免**，让 Agent 少走弯路。
@@ -35,11 +35,11 @@
 
 你完全可以让不同的 Agent 各干各最擅长的活——比如让 **Codex** 写完后端接口，转头让 **Claude Code** 设计前端页面，再交给 **Cursor** 梳理项目进度或补单测。以前每切一个工具，都得人肉把刚定好的接口、踩过的坑和改动现场重新复制一遍。
 
-**Kada 就是它们之间共同的记忆媒介**：你在任意工具里刚落地的代码变更、关键决策和项目上下文，都会在后台自动同步给下一个接手的 Agent，不用你当传话筒：
+**Kada 帮你把项目进展交给下一个 Agent。** 开启本机会话读取并接入工具后，在同一仓库开新对话就能接着做。
 
 ![Kada 工作流程：刚才在 Codex 采集现场 → Kada 本地编译单仓 Wiki 与 BM25 图谱 → 切去 Claude Code 或 Cursor 自动注入上下文](./assets/readme/workflow.png)
 
-- **每 30 秒静默追踪「热现场」**：后台增量看一眼 Codex、Claude Code、Antigravity、Pi、Qoder、QwenWork 的最近会话和仓库 `git diff`，自动提取当前分支、改动文件和刚验证通过的修法。
+- **本机会话扫描默认关闭。** 首次在「连接工具」里勾选「读取本机会话与项目现场」，点「开始扫描」后，Kada 才会约每 30 秒检查一次 Codex、Claude Code、Antigravity、Pi、Qoder 和 QwenWork 的近期会话、仓库文档与 Git 状态。
 - **提问瞬间自动带入**：Claude Code 和 Codex 通过原生 **Hook** 在会话开始或发消息时自动注入相关上下文并留存投喂回执；Cursor、Antigravity、Gemini CLI 等工具通过本地 **`stdio MCP`** 按需查询。
 - **Wiki + BM25 + 实体图谱精准召回**：工程查记忆最怕糊掉精确的文件路径、环境变量和报错关键字。Kada 在本机用 **Okapi BM25 + 一跳实体图谱 + `SKILL.md` 路由** 毫秒级精准定位，命中哪条带哪条。
 
@@ -56,30 +56,33 @@
 | 以前只能这样 | **用 Kada 之后** |
 | :--- | :--- |
 | 每次换工具或开新对话，从头介绍自己、习惯和项目背景 | 新 Agent 通过画像、方法论与单仓 Wiki **一开场就认识你** |
-| 在 Codex / Claude / Cursor 之间手动复制文件路径和报错栈 | **30 秒实时热现场 + Hook / MCP**，切工具直接接着改 |
+| 在 Codex / Claude / Cursor 之间手动复制文件路径和报错栈 | 授权扫描后，通过 **Hook / MCP** 接续同一仓库的进展 |
 | 全局 `AGENTS.md` 越堆越厚、跨项目串台，老规矩没人清理 | **按仓库隔离 + 定时自我消化**，自动去重替旧、随时 `undo` |
 
 ---
 
+<a id="quickstart"></a>
+
 ## 快速开始
 
-### 本地控制台（推荐，需 Node.js `24.7+`）
+### 本地控制台（推荐）
+
+准备 Git 和 Node.js `≥ 24.7.0`。当前 npm 默认安装的 `0.8.1` 缺少独立的会话授权。要试用上面的功能，请从源码构建 `0.8.2-rc.3`。已安装旧版的用户请先看[迁移步骤](./docs/USAGE.md#upgrade-081)。
 
 ```bash
-# 免安装直接启动
-npx @kada-ai/kada ui
-
-# 或者全局装一次，以后随处都能敲 kada
-npm install -g @kada-ai/kada
-kada ui
+git clone https://github.com/muzizhi7/kada.git
+cd kada
+npm ci --ignore-scripts
+npm run build
+node dist/cli.js ui
 ```
+
+接入工具后请保留构建目录，Hook 和 MCP 会引用其中的文件。下方命令中的 `kada` 可替换为 `node dist/cli.js`，也可以[全局安装本地构建的 CLI](./docs/USAGE.md#选择版本)。
 
 ### 桌面客户端
 
-直接前往 [GitHub Releases](https://github.com/muzizhi7/kada/releases) 下载对应系统的桌面版，开箱即用：
-
-- **macOS**（Apple Silicon / Intel）：`.dmg` 安装包 / `.zip` 便携版
-- **Windows**（x64）：`-setup.exe` 安装包 / `.zip` 便携版
+- **macOS** 可下载 [v0.8.2-rc.1 预览版](https://github.com/muzizhi7/kada/releases/tag/v0.8.2-rc.1) 的 `.dmg`。Apple Silicon 选 `arm64`，Intel 选 `x64`。该版本使用较早的控制台。
+- **Windows** 暂无公开的安装包或便携包。可以先用上面的本地控制台，或按 [Windows 构建说明](./desktop/windows/README.md#编译) 从源码打包。
 
 <details>
 <summary>常用 CLI 命令（环境发现、记忆整理、或搭配 Pi 1.4.0 跑长任务）</summary>
@@ -107,7 +110,7 @@ kada run "目标描述" --workspace /path/to/repo --yes
 
 支持 **Codex、Claude Code、Antigravity、Cursor、Gemini CLI、Qwen Code、Qoder、Pi、Copilot、OpenCode**。在控制台打开开关即可接入（Hook 自动注入 / `stdio MCP` / 规则文件同步），写入时保留你原有配置，随时可撤回。
 
-所有数据、索引与检索均运行在本地，扫描时不执行第三方脚本，密钥与 Token 落盘前自动脱敏。
+扫描、索引与检索在本机运行。若要让 Kada 在整理记忆时把对话片段发给当前模型，需另行授权。已接入的工具也可能把收到的上下文发给各自的模型。详见[隐私说明](./docs/PRIVACY.md)。
 
 ---
 

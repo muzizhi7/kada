@@ -55,6 +55,8 @@ sh desktop/windows/build-cross.sh
 
 ## 隔离验证
 
+在 Windows x64 上，`npm run test:package` 需要 PowerShell 7（`pwsh.exe`）。它会在临时目录中构建便携包，运行 `--self-test`，再用 ZIP 读取器检查包内的启动程序、运行时和控制台文件。此检查跳过安装程序，无需 Inno Setup。
+
 `KADA_WINDOWS_DATA_DIR` 可以覆盖数据目录，必须是绝对路径。`KADA_WINDOWS_PORT` 只在生成新配置时使用。生产默认仍为 `%LocalAppData%/KadaWindows/data`。默认进程互斥锁与已安装旧版一致，隔离测试则按数据路径生成互斥锁。
 
 在对应架构的 Windows 环境解压完整 ZIP，从仓库根目录使用 PowerShell 7.2 或以上版本运行以下命令。请把路径换成解压后的目录。ARM64 机器改用 `-Architecture arm64`。验证发行版时加 `-RequireSignature`，若设置了 `KADA_WINDOWS_CERT_THUMBPRINT`，脚本也会核对发行证书指纹。
