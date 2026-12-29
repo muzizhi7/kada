@@ -4,15 +4,19 @@
 
 ## 使用下载包
 
-选取与系统架构相符的 Windows ZIP。建议 x64 环境准备 .NET Framework 4.8，ARM64 环境使用 Windows 11 和 .NET Framework 4.8.1。完整解压到固定的本地目录，双击 `KadaPet.exe`。保留同目录的运行时、依赖和脚本。工作台优先使用系统的 Edge WebView2，缺少运行时时尝试使用浏览器。涉及 Git 仓库时需安装 Git。
+选取与系统架构相符的 Windows ZIP（或 `-setup.exe` 安装程序）。建议 x64 环境准备 .NET Framework 4.8，ARM64 环境使用 Windows 11 和 .NET Framework 4.8.1。便携 ZIP 完整解压到固定的本地目录后双击 `KadaPet.exe`；保留同目录的运行时、依赖和脚本。工作台优先使用系统的 Edge WebView2，缺少运行时时尝试使用浏览器。涉及 Git 仓库时需安装 Git。
 
 退出宠物后，已确认的任务仍可在后台运行。升级、移动或卸载前，请保存任务，在「连接」断开已接入的工具，右键托盘图标选择「停止后台并退出」。移动后重新接入，确保外部工具使用新路径。删除解压目录会保留本地数据。授权、历史记录和已签发的凭据应分别处理，见[隐私说明](../../docs/PRIVACY.md)。
 
 ## 编译
 
-在仓库根目录用 Windows PowerShell 执行 `./desktop/windows/build.ps1`。脚本使用系统已有的 .NET Framework C# 编译器，默认在 `desktop/windows/build/` 生成 AnyCPU 主程序和 `windows-host.mjs`。
+在仓库根目录用 Windows PowerShell 执行 `./desktop/windows/build.ps1`。脚本使用系统已有的 .NET Framework C# 编译器，自动嵌入 `kada.ico`，默认在 `desktop/windows/build/` 生成 AnyCPU 主程序和 `windows-host.mjs`。
 
 完整运行目录还需包含同一次构建的 `dist/`、目标平台锁定版本的生产 `node_modules/`、`package.json` 及与目标架构相符的 `runtime/node.exe`。先在仓库根目录运行 `npm run build`。不要把本机凭据或用户状态复制到发布包。
+
+### 打包 Windows 安装程序（`-setup.exe`）与便携包（`.zip`）
+
+在仓库根目录执行 `.\desktop\windows\package.ps1`，脚本会自动构建 `dist/`、编译 `KadaPet.exe`、裁剪非运行文件、运行隔离 `--self-test`，并在 `desktop/windows/release/` 输出 `Kada-<版本>-windows-x64-setup.exe`（需已安装 [Inno Setup 6](https://jrsoftware.org/isinfo.php)）、`Kada-<版本>-windows-x64.zip` 与 `SHA256SUMS.txt`。
 
 ### macOS 或 Linux 交叉编译
 
@@ -50,6 +54,8 @@ sh desktop/windows/build-cross.sh
 首次默认关闭本机扫描。在工作台的「连接」中分别选择读取规则、笔记、本机会话或允许向当前模型发送会话片段。传统应急窗口的「更多能力 → 本机记忆授权」只支持规则和笔记，提交会关闭两项会话权限。旧配置如果完全禁用了本机发现，传统窗口在用户确认后会启用该配置并重新启动后台。
 
 ## 隔离验证
+
+在 Windows x64 上，`npm run test:package` 需要 PowerShell 7（`pwsh.exe`）。它会在临时目录中构建便携包，运行 `--self-test`，再用 ZIP 读取器检查包内的启动程序、运行时和控制台文件。此检查跳过安装程序，无需 Inno Setup。
 
 `KADA_WINDOWS_DATA_DIR` 可以覆盖数据目录，必须是绝对路径。`KADA_WINDOWS_PORT` 只在生成新配置时使用。生产默认仍为 `%LocalAppData%/KadaWindows/data`。默认进程互斥锁与已安装旧版一致，隔离测试则按数据路径生成互斥锁。
 

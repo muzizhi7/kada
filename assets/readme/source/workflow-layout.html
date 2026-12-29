@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Kada Cross-Tool Memory Workflow</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1200px;
+    height: 446px;
+    overflow: hidden;
+    background: #FFFFFF;
+    font-family: "Noto Sans SC", "Segoe UI Variable Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #16171C;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  .canvas {
+    position: relative;
+    width: 1200px;
+    height: 446px;
+    background: #FFFFFF;
+    display: grid;
+    grid-template-rows: 52px 1fr;
+    overflow: hidden;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    border-bottom: 1px solid #EAE7E1;
+  }
+  .top-left {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+  }
+  .top-kicker {
+    font-family: "JetBrainsMono NF", "Cascadia Mono", monospace;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: #6B36C4;
+    text-transform: uppercase;
+  }
+  .top-title {
+    font-family: "Noto Serif SC", "STSong", serif;
+    font-size: 18px;
+    font-weight: 700;
+    color: #16171C;
+  }
+  .top-meta {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    font-size: 12.5px;
+    color: #5C5E69;
+  }
+  .top-meta span::before {
+    content: "";
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #6B36C4;
+    margin-right: 7px;
+    vertical-align: 2px;
+  }
+  .top-meta span.mint::before {
+    background: #1C8B52;
+  }
+
+  .flow {
+    display: grid;
+    grid-template-columns: 344px 394px 1fr;
+    height: 100%;
+  }
+  .col {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 24px 30px 20px 24px;
+  }
+  .col-1 {
+    border-right: 1px solid #EAE7E1;
+  }
+  .col-2 {
+    padding: 24px 32px 20px 32px;
+    border-right: 1px solid #EAE7E1;
+    background: linear-gradient(180deg, rgba(246, 242, 253, 0.55) 0%, rgba(246, 242, 253, 0.0) 100%);
+  }
+  .col-3 {
+    padding: 24px 24px 20px 32px;
+  }
+
+  .step-arrow {
+    position: absolute;
+    right: -13px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: #FFFFFF;
+    border: 1px solid #E3DFD8;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 3;
+    color: #6B36C4;
+    font-family: "JetBrainsMono NF", monospace;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .step-arrow.mint {
+    color: #157042;
+    border-color: #C7E3D2;
+    background: #F7FCF9;
+  }
+
+  .col-head {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 16px;
+  }
+  .col-idx {
+    font-family: "JetBrainsMono NF", "Cascadia Mono", monospace;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: #6B36C4;
+  }
+  .col-idx.mint {
+    color: #157042;
+  }
+  .col-title {
+    font-family: "Noto Serif SC", "STSong", serif;
+    font-size: 21px;
+    font-weight: 700;
+    color: #16171C;
+    line-height: 1.3;
+  }
+
+  .rows {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+  }
+  .row {
+    padding: 13px 0;
+    border-top: 1px solid #ECE9E3;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .col-2 .row {
+    border-top-color: #E7E0F3;
+  }
+  .row-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .row-name {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: #1B1D24;
+  }
+  .row-tag {
+    font-family: "JetBrainsMono NF", "Cascadia Mono", monospace;
+    font-size: 11px;
+    font-weight: 500;
+    color: #6B36C4;
+  }
+  .row-tag.mint {
+    color: #157042;
+  }
+  .row-desc {
+    font-size: 13px;
+    line-height: 1.5;
+    color: #545764;
+  }
+  .row-mono {
+    font-family: "JetBrainsMono NF", "Cascadia Mono", monospace;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: #545764;
+    white-space: nowrap;
+  }
+
+  .col-foot {
+    padding-top: 12px;
+    border-top: 1px solid #ECE9E3;
+    font-size: 12px;
+    color: #5C5E69;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .col-2 .col-foot {
+    border-top-color: #E7E0F3;
+  }
+  .foot-accent {
+    font-family: "JetBrainsMono NF", "Cascadia Mono", monospace;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #6B36C4;
+  }
+
+  .context-slip {
+    flex: 1;
+    background: #171923;
+    border-radius: 10px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    color: #E4E7F2;
+    font-family: "JetBrainsMono NF", "Cascadia Mono", "Noto Sans SC", monospace;
+  }
+  .slip-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 11px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+    font-size: 11.5px;
+    color: #9AA1B8;
+  }
+  .slip-speed {
+    color: #6EE7A8;
+    font-weight: 600;
+  }
+  .slip-block {
+    padding: 10px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .slip-block + .slip-block {
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .slip-label {
+    font-family: "Noto Sans SC", "JetBrainsMono NF", sans-serif;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #C9A9FF;
+  }
+  .slip-label.mint {
+    color: #6EE7A8;
+  }
+  .slip-line {
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: #D7DCEA;
+    font-family: "Noto Sans SC", "JetBrainsMono NF", sans-serif;
+  }
+  .slip-line code {
+    font-family: "JetBrainsMono NF", "Cascadia Mono", monospace;
+    font-size: 11.5px;
+    color: #F4F6FC;
+  }
+  .slip-foot {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid #ECE9E3;
+    font-size: 12px;
+    color: #5C5E69;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .slip-foot strong {
+    color: #157042;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <header class="topbar">
+      <div class="top-left">
+        <span class="top-kicker">MEMORY BRIDGE</span>
+        <span class="top-title">一次真实的跨工具接力</span>
+      </div>
+      <div class="top-meta">
+        <span>30 秒静默采集</span>
+        <span class="mint">BM25 + 实体图谱</span>
+        <span>全程仅本机运行</span>
+      </div>
+    </header>
+
+    <main class="flow">
+      <section class="col col-1">
+        <div class="step-arrow">→</div>
+        <div>
+          <div class="col-head">
+            <span class="col-idx">01 / CAPTURE</span>
+            <h2 class="col-title">刚才在 Codex</h2>
+          </div>
+          <div class="rows">
+            <div class="row">
+              <div class="row-top">
+                <span class="row-name">会话与工具历史</span>
+                <span class="row-tag">read-only</span>
+              </div>
+              <div class="row-mono">~/.codex / ~/.claude / Pi / Antigravity</div>
+            </div>
+            <div class="row">
+              <div class="row-top">
+                <span class="row-name">Git 实时工作现场</span>
+                <span class="row-tag mint">30s watch</span>
+              </div>
+              <div class="row-mono">main · M auth/jwt.ts (+2/-4)</div>
+            </div>
+            <div class="row">
+              <div class="row-top">
+                <span class="row-name">工程文档与决策台账</span>
+                <span class="row-tag">auto-parse</span>
+              </div>
+              <div class="row-mono">decisions.tsv · .env · SKILL.md</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-foot">
+          <span>不执行第三方脚本 · 落盘前脱敏密钥</span>
+        </div>
+      </section>
+
+      <section class="col col-2">
+        <div class="step-arrow mint">→</div>
+        <div>
+          <div class="col-head">
+            <span class="col-idx">02 / COMPILE</span>
+            <h2 class="col-title">Kada 本地消化</h2>
+          </div>
+          <div class="rows">
+            <div class="row">
+              <div class="row-top">
+                <span class="row-name">单仓工程 Wiki</span>
+                <span class="row-tag">per-repo</span>
+              </div>
+              <div class="row-desc">按仓库隔离模块结构、高频文件、环境变量与构建命令</div>
+            </div>
+            <div class="row">
+              <div class="row-top">
+                <span class="row-name">BM25 + 一跳实体图谱</span>
+                <span class="row-tag mint">0 embedding</span>
+              </div>
+              <div class="row-desc">精确召回报错原文、代码符号与对应 Skill 规则</div>
+            </div>
+            <div class="row">
+              <div class="row-top">
+                <span class="row-name">周期自我消化</span>
+                <span class="row-tag">dream · undo</span>
+              </div>
+              <div class="row-desc">定时合并重复记忆、替旧去重，每次写入均可撤销</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-foot">
+          <span>无新增变动时零模型调用</span>
+          <span class="foot-accent">1~24h</span>
+        </div>
+      </section>
+
+      <section class="col col-3">
+        <div class="col-head">
+          <span class="col-idx mint">03 / INJECT</span>
+          <h2 class="col-title">切去 Claude Code / Cursor</h2>
+        </div>
+
+        <div class="context-slip">
+          <div class="slip-head">
+            <span>UserPromptSubmit · orbital-api</span>
+            <span class="slip-speed">9.2 ms</span>
+          </div>
+
+          <div class="slip-block">
+            <span class="slip-label mint">[热现场 · 1 分钟前来自 Codex]</span>
+            <span class="slip-line">分支 <code>main</code> · 刚改 <code>auth/jwt.ts (+2/-4)</code></span>
+            <span class="slip-line">进展：保留 120s JWKS 重叠期，集成测试已通过</span>
+          </div>
+
+          <div class="slip-block">
+            <span class="slip-label">[单仓 Wiki · BM25 命中 2 条]</span>
+            <span class="slip-line">避坑：边缘节点缓存未失效，需留 <code>30s clockSkew</code></span>
+            <span class="slip-line">命令：<code>npm run test</code> · <code>npm run build</code></span>
+          </div>
+        </div>
+
+        <div class="slip-foot">
+          <span><strong>Hook 自动直投</strong>（Claude / Codex）</span>
+          <span>stdio MCP 按需召回（Cursor 等）</span>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
