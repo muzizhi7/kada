@@ -24,7 +24,7 @@ export type ProviderOption = {
 
 export type Portrait = {
   decision: "allowed" | "pending" | "skipped" | "disabled";
-  selection: { guidance: boolean; memory: boolean; sessions: boolean; modelSessions: boolean };
+  selection: { history?: boolean; historyRange?: import("./history-range").HistoryRange; guidance: boolean; memory: boolean; sessions: boolean; modelSessions: boolean };
   models: string[];
   providers?: ProviderOption[];
   model?: string;
@@ -235,6 +235,8 @@ export type UnifiedToolsStatus = {
 };
 export type AtomKind = "decision" | "pitfall" | "architecture" | "runbook" | "preference";
 export type MemoryAtom = {
+  origin?: { session: string; role: string; at: number; quote: string; provider: string };
+  method?: "local" | "model";
   id: string;
   kind: AtomKind;
   project: string;
@@ -291,6 +293,7 @@ export type LiveMemoryEvent = {
   status: "active" | "dismissed";
 };
 export type HotCapsule = {
+  sessionCount?: number;
   id: string;
   project: string;
   projectPath?: string;
@@ -303,6 +306,7 @@ export type HotCapsule = {
   recentCommits: string[];
   recentRequests: string[];
   lastOutcome?: string;
+  priorProgress?: string;
   recentFixes: string[];
   verifiedFindings?: string[];
 };
@@ -557,6 +561,8 @@ export async function request<T>(path: string, data?: object, token?: string): P
   if (token) headers.set("Authorization", "Bearer " + token);
   const response = await fetch("/v1/" + path, {
     method: data ? "POST" : "GET", credentials: "same-origin", headers,
+    // Preserve the console port for the daemon without forwarding URL parameters.
+    mode: "same-origin", referrer: "/", referrerPolicy: "same-origin",
     body: data ? JSON.stringify(data) : undefined,
   });
   const result = await response.json();
@@ -565,6 +571,16 @@ export async function request<T>(path: string, data?: object, token?: string): P
     throw new ApiError(response.status, result.error || "本机服务暂时无法完成操作");
   }
   return result;
+}
+
+export async function readHandoff(source: HotCapsule) {
+  const pack = await request<{ capsule: HotCapsule; markdown: string }>("environment/live-feed", {
+    action: "copy_capsule", id: source.id,
+  });
+  if (pack.capsule?.id !== source.id || pack.capsule.projectPath !== source.projectPath || !pack.markdown?.trim()) {
+    throw new ApiError(409, "无法核对这条进度，请返回列表重新选择。");
+  }
+  return pack;
 }
 
 export function errorText(error: unknown) {

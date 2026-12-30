@@ -1,6 +1,8 @@
+import { splitSessionProgress } from "./session-progress.js";
+export { splitSessionProgress };
 import { memoryProject } from "./memory-sources.js";
 import { normalizePathKey } from "./project-key.js";
-import { open, readdir, readFile, stat } from "node:fs/promises";
+import { lstat, open, readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, isAbsolute } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { digest } from "./memory-policy.js";
@@ -19,6 +21,7 @@ export type HarvestedSession = {
   updatedAt: number;
   userTurns: string[];
   lastOutcome?: string;
+  priorProgress?: string;
   errorFixes?: ErrorFixTrace[];
   findings?: string[];
   verifiedCommands?: string[];
@@ -87,7 +90,7 @@ function isNoisePath(p: string, home?: string): boolean {
   return false;
 }
 
-function stripWrappers(raw: string): string {
+function stripWrappers(raw: string, preserveLines = false): string {
   return raw
     .replace(/<t3_code_instructions>[\s\S]*?<\/t3_code_instructions>/gi, "")
     .replace(/<t3_context[^>]*>[\s\S]*?<\/t3_context>/gi, "")
@@ -106,7 +109,7 @@ function stripWrappers(raw: string): string {
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, "\"")
-    .replace(/\s+/g, " ")
+    .replace(preserveLines ? /[^\S\n]+/g : /\s+/g, " ")
     .trim();
 }
 
@@ -208,16 +211,6 @@ function extractReusableCommand(rawCmd: unknown): string | undefined {
   const safe = redact(normalized).replace(/\s+/g, " ").trim();
   if (safe.includes("[凭据内容已省略]")) return undefined;
   return safe.slice(0, 140);
-}
-
-// Keep explicit plans available for handoff without promoting them to findings.
-export function splitSessionProgress(text: string) {
-  const marker = /(?:^|[，,；;。！？!?\s])\s*(?:[-*•#]+\s*)?(?:下一步|接下来|后续计划|待办|还需(?:要)?|next steps?\b|todo\b)[：:\s*]*/i.exec(text);
-  if (!marker) return { progress: text.trim(), nextStep: "" };
-  return {
-    progress: text.slice(0, marker.index).trim(),
-    nextStep: text.slice(marker.index + marker[0].length).trim(),
-  };
 }
 
 function extractVerifiedFindings(raw: string): string[] {
@@ -325,11 +318,17 @@ async function collectRecentFiles(
   maxDepth: number,
   maxFiles = 40,
   now = Date.now(),
+  warn?: () => void,
+  visit?: (dir: string, depth: number) => void,
 ): Promise<Array<{ path: string; mtimeMs: number; size: number }>> {
   const found: Array<{ path: string; mtimeMs: number; size: number }> = [];
   const walk = async (dir: string, depth: number) => {
     if (depth > maxDepth || found.length >= maxFiles * 5) return;
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    visit?.(dir, depth);
+    const entries = await readdir(dir, { withFileTypes: true }).catch(e => {
+      if (e.code !== "ENOENT") warn?.();
+      return [];
+    });
     for (const entry of entries) {
       if (found.length >= maxFiles * 5) break;
       const full = join(dir, entry.name);
@@ -338,8 +337,8 @@ async function collectRecentFiles(
         if (entry.name.toLowerCase().includes("appdata-local-temp")) continue;
         await walk(full, depth + 1);
       } else if (entry.isFile() && filter(entry.name)) {
-        const st = await stat(full).catch(() => undefined);
-        if (!st || !st.size || now - st.mtimeMs > RECENT_AGE_MS) continue;
+        const st = await lstat(full).catch(() => { warn?.(); return undefined; });
+        if (!st?.isFile() || !st.size || (Number.isFinite(maxFiles) && now - st.mtimeMs > RECENT_AGE_MS)) continue;
         found.push({ path: full, mtimeMs: st.mtimeMs, size: st.size });
       }
     }
@@ -362,7 +361,32 @@ async function spansProjects(paths: Set<string>): Promise<boolean> {
   return false;
 }
 
-async function parseCodexSession(file: { path: string; mtimeMs: number }, home?: string): Promise<HarvestedSession | undefined> {
+// Stream large logs without buffering attachments or overlooking workspace changes in the middle.
+async function* historyLines(path: string, limit = MAX_LINE_CHARS, onLong?: () => void) {
+  const handle = await open(path, "r");
+  try {
+    let parts: string[] = [], length = 0;
+    for await (const chunk of handle.createReadStream({ encoding: "utf8", autoClose: false })) {
+      let start = 0;
+      while (start < chunk.length) {
+        const end = chunk.indexOf("\n", start);
+        const part = chunk.slice(start, end < 0 ? undefined : end);
+        length += part.length;
+        if (length <= limit) parts.push(part);
+        if (end < 0) break;
+        if (length <= limit) yield parts.join("");
+        else onLong?.();
+        start = end + 1;
+        parts = [];
+        length = 0;
+      }
+    }
+    if (length > limit) onLong?.();
+    else if (length) yield parts.join("");
+  } finally { await handle.close(); }
+}
+
+async function parseCodexSession(file: SessionFile, home?: string): Promise<HarvestedSession | undefined> {
   const { head, tail } = await readHeadAndTailLines(file.path);
   const workspaces = new Set<string>();
   let cwd: string | undefined;
@@ -377,6 +401,7 @@ async function parseCodexSession(file: { path: string; mtimeMs: number }, home?:
           workspaces.add(obj.payload.cwd);
         }
         if (typeof obj.payload.session_id === "string") sessionId = obj.payload.session_id;
+        else if (typeof obj.payload.id === "string") sessionId = obj.payload.id;
         break;
       }
       if (obj.type === "turn_context" && typeof obj.payload?.cwd === "string") {
@@ -392,7 +417,7 @@ async function parseCodexSession(file: { path: string; mtimeMs: number }, home?:
   const pendingCalls = new Map<string, string>();
   let pendingError: string | undefined;
   let lastOutcome: string | undefined;
-  for (const line of tail) {
+  for await (const line of file.full ? historyLines(file.path) : tail) {
     if (!line || line.length > MAX_LINE_CHARS) continue;
     try {
       const obj = JSON.parse(line) as Record<string, any>;
@@ -472,7 +497,7 @@ async function parseCodexSession(file: { path: string; mtimeMs: number }, home?:
 }
 
 async function parseClaudeLikeSession(
-  file: { path: string; mtimeMs: number },
+  file: SessionFile,
   provider: "claude" | "qoder" | "qwenwork",
   home?: string,
 ): Promise<HarvestedSession | undefined> {
@@ -499,7 +524,7 @@ async function parseClaudeLikeSession(
   const pendingTools = new Map<string, string>();
   let pendingError: string | undefined;
   let lastOutcome: string | undefined;
-  for (const line of tail) {
+  for await (const line of file.full ? historyLines(file.path) : tail) {
     if (!line || line.length > MAX_LINE_CHARS) continue;
     try {
       const obj = JSON.parse(line) as Record<string, any>;
@@ -568,7 +593,7 @@ async function parseClaudeLikeSession(
   };
 }
 
-async function parsePiSession(file: { path: string; mtimeMs: number }, home?: string): Promise<HarvestedSession | undefined> {
+async function parsePiSession(file: SessionFile, home?: string): Promise<HarvestedSession | undefined> {
   const { head, tail } = await readHeadAndTailLines(file.path);
   let cwd: string | undefined;
   let sessionId = basename(file.path, ".jsonl");
@@ -588,7 +613,7 @@ async function parsePiSession(file: { path: string; mtimeMs: number }, home?: st
   const findings: string[] = [];
   let pendingError: string | undefined;
   let lastOutcome: string | undefined;
-  for (const line of tail) {
+  for await (const line of file.full ? historyLines(file.path) : tail) {
     if (!line || line.length > MAX_LINE_CHARS) continue;
     try {
       const obj = JSON.parse(line) as Record<string, any>;
@@ -636,7 +661,7 @@ async function parsePiSession(file: { path: string; mtimeMs: number }, home?: st
   };
 }
 
-async function parseAntigravitySession(file: { path: string; mtimeMs: number }): Promise<HarvestedSession | undefined> {
+async function parseAntigravitySession(file: SessionFile): Promise<HarvestedSession | undefined> {
   const { tail } = await readHeadAndTailLines(file.path);
   const parts = file.path.split(/[\\/]/);
   const brainIdx = parts.lastIndexOf("brain");
@@ -648,7 +673,7 @@ async function parseAntigravitySession(file: { path: string; mtimeMs: number }):
   let lastOutcome: string | undefined;
   const workspaces = new Set<string>();
   let projectHint: string | undefined;
-  for (const line of tail) {
+  for await (const line of file.full ? historyLines(file.path) : tail) {
     if (!line || line.length > MAX_LINE_CHARS) continue;
     try {
       const obj = JSON.parse(line) as Record<string, any>;
@@ -967,52 +992,64 @@ function extractReferenceSignals(
   return out.slice(0, 18);
 }
 
+export type SessionFile = { provider: HarvestedSession["provider"]; path: string; mtimeMs: number; size: number; full: boolean };
+
+// A history inventory only stats files. A normal live scan keeps the original per-source limits.
+export async function sessionFiles(home: string, now: number, options?: { history: true; warn: () => void; visit?: (dir: string, depth: number) => void }): Promise<SessionFile[]> {
+  const full = options?.history === true;
+  const warn = options?.warn;
+  const sources: [SessionFile["provider"], string, number, number][] = [
+    ["codex", ".codex/sessions", 4, 20],
+    ["claude", ".claude/projects", 2, 16],
+    ["antigravity", ".t3/userdata/providers/antigravity", 6, 16],
+    ["pi", ".pi/agent/sessions", 3, 12],
+    ["qoder", ".qoder/projects", 2, 12],
+    ["qoder", ".qoder-cn/projects", 2, 8],
+    ["qwenwork", ".qwenworkcn/projects", 2, 8],
+  ];
+  if (full) sources.push(["codex", ".codex/archived_sessions", 4, 0]);
+  return (await Promise.all(sources.map(async ([provider, dir, depth, limit]) => {
+    const root = join(home, dir);
+    if (full) {
+      let current = home;
+      for (const part of dir.split("/")) {
+        current = join(current, part);
+        const info = await lstat(current).catch(e => { if (e.code !== "ENOENT") warn?.(); return undefined; });
+        if (!info) return [];
+        if (!info.isDirectory()) { warn?.(); return []; }
+      }
+    }
+    const files = await collectRecentFiles(root, name => provider === "antigravity" ?
+      name === "transcript.jsonl" : name.endsWith(".jsonl"), depth, full ? Infinity : limit, now, warn, options?.visit);
+    return files.map(file => ({ ...file, provider, full }));
+  }))).flat();
+}
+
+export function parseSessionFile(file: SessionFile, home: string) {
+  switch (file.provider) {
+    case "codex": return parseCodexSession(file, home);
+    case "antigravity": return parseAntigravitySession(file);
+    case "pi": return parsePiSession(file, home);
+    default: return parseClaudeLikeSession(file, file.provider, home);
+  }
+}
+
 /**
  * Wide, local-only, redacted harvester across Codex, Claude Code and Antigravity.
  * - Discovers the user's complete real project portfolio (from Codex config + active 90-day sessions)
  * - Samples up to 45 sessions with bounded head/tail reads (never loads huge multi-MB logs into memory)
  * - Extracts balanced cross-project taste/decision signals, skill usage frequency, and reference anchors
  */
-export async function harvestLocalSessions(home: string, options: { maxSessions?: number; now?: number; knownSkills?: string[] } = {}): Promise<HarvestResult> {
+export async function harvestLocalSessions(home: string, options: { maxSessions?: number; now?: number; knownSkills?: string[]; selected?: HarvestedSession[] } = {}): Promise<HarvestResult> {
   const maxRecentSessions = Math.max(1, Math.min(36, options.maxSessions ?? 12));
   const now = options.now ?? Date.now();
-  const [codexFiles, claudeFiles, agFiles, piFiles, qoderFiles, qoderCnFiles, qwenFiles, registeredPaths] = await Promise.all([
-    collectRecentFiles(join(home, ".codex", "sessions"), n => n.endsWith(".jsonl"), 4, 20, now),
-    collectRecentFiles(join(home, ".claude", "projects"), n => n.endsWith(".jsonl"), 2, 16, now),
-    collectRecentFiles(join(home, ".t3", "userdata", "providers", "antigravity"), n => n === "transcript.jsonl", 6, 16, now),
-    collectRecentFiles(join(home, ".pi", "agent", "sessions"), n => n.endsWith(".jsonl"), 3, 12, now),
-    collectRecentFiles(join(home, ".qoder", "projects"), n => n.endsWith(".jsonl"), 2, 12, now),
-    collectRecentFiles(join(home, ".qoder-cn", "projects"), n => n.endsWith(".jsonl"), 2, 8, now),
-    collectRecentFiles(join(home, ".qwenworkcn", "projects"), n => n.endsWith(".jsonl"), 2, 8, now),
-    discoverRegisteredProjectPaths(home),
-  ]);
-
-  const allParsed: HarvestedSession[] = [];
-  for (const f of codexFiles) {
-    const s = await parseCodexSession(f, home).catch(() => undefined);
-    if (s) allParsed.push(s);
+  const [files, registeredPaths] = options.selected ? [[], []] :
+    await Promise.all([sessionFiles(home, now), discoverRegisteredProjectPaths(home)]);
+  const allParsed: HarvestedSession[] = options.selected?.map(s => ({ ...s })) ?? [];
+  for (const file of files) {
+    const session = await parseSessionFile(file, home).catch(() => undefined);
+    if (session) allParsed.push(session);
   }
-  for (const f of claudeFiles) {
-    const s = await parseClaudeLikeSession(f, "claude", home).catch(() => undefined);
-    if (s) allParsed.push(s);
-  }
-  for (const f of agFiles) {
-    const s = await parseAntigravitySession(f).catch(() => undefined);
-    if (s) allParsed.push(s);
-  }
-  for (const f of piFiles) {
-    const s = await parsePiSession(f, home).catch(() => undefined);
-    if (s) allParsed.push(s);
-  }
-  for (const f of [...qoderFiles, ...qoderCnFiles]) {
-    const s = await parseClaudeLikeSession(f, "qoder", home).catch(() => undefined);
-    if (s) allParsed.push(s);
-  }
-  for (const f of qwenFiles) {
-    const s = await parseClaudeLikeSession(f, "qwenwork", home).catch(() => undefined);
-    if (s) allParsed.push(s);
-  }
-
   allParsed.sort((a, b) => b.updatedAt - a.updatedAt);
 
   // Resolve each distinct session directory once, including symlinks and nested Git worktrees.
@@ -1089,7 +1126,11 @@ export async function harvestLocalSessions(home: string, options: { maxSessions?
     skillUsage,
     references,
     fingerprint: fp,
-    scannedFiles: codexFiles.length + claudeFiles.length + agFiles.length + piFiles.length + qoderFiles.length + qoderCnFiles.length + qwenFiles.length,
+    scannedFiles: options.selected?.length ?? files.length,
     providers,
   };
 }
+
+
+// Shared decoding and redaction rules for the streaming history reader.
+export { stripWrappers, extractTextFromContent, historyLines, isNoisePath, spansProjects, labelFromPath };

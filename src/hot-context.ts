@@ -1,3 +1,5 @@
+import { currentHistory, rangeKey } from "./history-notes.js";
+import { splitSessionProgress } from "./session-progress.js";
 import { normalizePathKey, sameProjectPath } from "./project-key.js";
 export { normalizePathKey } from "./project-key.js";
 import { execFile } from "node:child_process";
@@ -16,6 +18,7 @@ export const hotCapsuleSchema = z.strictObject({
   id: z.string().regex(/^[a-f0-9]{16}$/),
   project: z.string().min(1).max(120),
   projectPath: z.string().max(4096).optional(),
+  sessionCount: z.number().int().positive().optional(),
   lastAgent: z.string().min(1).max(40),
   updatedAt: z.number(),
   branch: z.string().max(80).optional(),
@@ -25,6 +28,7 @@ export const hotCapsuleSchema = z.strictObject({
   recentCommits: z.array(z.string().max(160)).max(3),
   recentRequests: z.array(z.string().max(220)).max(3),
   lastOutcome: z.string().max(320).optional(),
+  priorProgress: z.string().max(320).optional(),
   recentFixes: z.array(z.string().max(260)).max(3),
   verifiedFindings: z.array(z.string().max(240)).max(3).default([]),
 });
@@ -34,7 +38,9 @@ export type HotCapsule = z.infer<typeof hotCapsuleSchema>;
 const hotStoreSchema = z.strictObject({
   version: z.literal(1),
   updatedAt: z.number(),
-  capsules: z.array(hotCapsuleSchema).max(12),
+  full: z.boolean().optional(),
+  scope: z.string().optional(),
+  capsules: z.array(hotCapsuleSchema),
 });
 
 export type HotCapsuleStoreData = z.infer<typeof hotStoreSchema>;
@@ -153,7 +159,7 @@ async function gitInspect(dirPath: string): Promise<{
 export class HotCapsuleStore {
   readonly file: string;
 
-  constructor(dataDir: string) {
+  constructor(private readonly dataDir: string) {
     this.file = join(dataDir, "local-context", "hot-capsules.json");
   }
 
@@ -162,7 +168,8 @@ export class HotCapsuleStore {
       const raw = await readJson<unknown>(this.file);
       const parsed = hotStoreSchema.safeParse(raw);
       // Old label-based cache entries could contain sessions from multiple repos.
-      if (parsed.success) return {
+      const scope = await currentHistory(this.dataDir);
+      if (parsed.success && (parsed.data.full ? (parsed.data.scope ?? rangeKey()) === scope : !scope)) return {
         ...parsed.data,
         capsules: parsed.data.capsules.filter(c => c.projectPath && c.id === digest(normalizePathKey(c.projectPath)).slice(0, 16)),
       };
@@ -172,7 +179,7 @@ export class HotCapsuleStore {
 
   async refreshFromSessions(
     sessions: HarvestedSession[],
-    options: { now?: number; maxCapsules?: number } = {},
+    options: { now?: number; maxCapsules?: number; full?: boolean; scope?: string } = {},
   ): Promise<HotCapsuleStoreData> {
     const now = options.now ?? Date.now();
     const maxCapsules = options.maxCapsules ?? 6;
@@ -181,7 +188,7 @@ export class HotCapsuleStore {
     for (const s of sessions) {
       if (!s.projectLabel || s.projectLabel === "通用会话") continue;
       // Skip random-hash demo/scratch folders (e.g. QwenWork templates or Qoder hex temp dirs)
-      if (/^[a-f0-9]{8,}$/i.test(s.projectLabel) || /^[a-z0-9]{12,}$/i.test(s.projectLabel)) continue;
+      if (!options.full && (/^[a-f0-9]{8,}$/i.test(s.projectLabel) || /^[a-z0-9]{12,}$/i.test(s.projectLabel))) continue;
       if (s.project && /\/\.qwenworkcn\/|\/task-workspaces\//i.test(normalizePathKey(s.project) + "/")) continue;
       if (!s.project || s.project.length > 4096) continue;
       const key = normalizePathKey(s.project);
@@ -199,11 +206,12 @@ export class HotCapsuleStore {
     for (const group of sortedGroups) {
       const latest = group[0]!;
       const projectPath = latest.project!;
-      const git = await gitInspect(projectPath);
+      const git = capsules.length < 6 ? await gitInspect(projectPath) :
+        { branch: undefined, dirtyCount: 0, dirtyFiles: [], editedSymbols: [], recentCommits: [] };
 
       const recentRequests = latest.userTurns
         .map(t => redact(t).replace(/\s+/g, " ").trim())
-        .filter(t => t.length >= 8 && !t.includes("[凭据内容已省略]"))
+        .filter(t => t.length >= (options.full ? 1 : 8) && !t.includes("[凭据内容已省略]"))
         .slice(-3)
         .map(t => (t.length > 200 ? t.slice(0, 199) + "…" : t));
 
@@ -222,13 +230,14 @@ export class HotCapsuleStore {
         .map(s => (s.length > 230 ? s.slice(0, 229) + "…" : s));
 
       const lastOutcome = latest.lastOutcome
-        ? redact(latest.lastOutcome).replace(/\s+/g, " ").trim().slice(0, 300)
+        ? redact(latest.lastOutcome).replace(/\s+/g, " ").trim().slice(0, 320)
         : undefined;
 
       capsules.push(hotCapsuleSchema.parse({
         id: digest(normalizePathKey(projectPath)).slice(0, 16),
         project: latest.projectLabel.slice(0, 120),
         projectPath,
+        ...(options.full ? { sessionCount: group.length, priorProgress: latest.priorProgress } : {}),
         lastAgent: PROVIDER_NAMES[latest.provider] ?? latest.provider,
         updatedAt: latest.updatedAt || now,
         ...(git.branch ? { branch: git.branch } : {}),
@@ -244,6 +253,11 @@ export class HotCapsuleStore {
     }
 
     const data: HotCapsuleStoreData = { version: 1, updatedAt: now, capsules };
+    if (options.full) {
+      data.scope = options.scope ?? rangeKey();
+      if (data.scope !== await currentHistory(this.dataDir)) throw new Error("已停止整理历史");
+      data.full = true;
+    }
     await atomicJson(this.file, data);
     return data;
   }
@@ -273,8 +287,14 @@ export function formatHotCapsuleForHook(c: HotCapsule, now = Date.now()): string
   if (c.recentRequests.length) {
     lines.push(`- 刚在做：${c.recentRequests[c.recentRequests.length - 1]!.slice(0, 110)}`);
   }
+  if (c.sessionCount && !c.lastOutcome) {
+    if (c.priorProgress) lines.push("- 更早的回复（与最新请求分开）：" + c.priorProgress.slice(0, 180));
+    lines.push("- 最新请求尚无对应回复，请先核对完成情况。");
+  }
   if (c.lastOutcome) {
-    lines.push(`- 上一工具进展：${c.lastOutcome.slice(0, 130)}`);
+    const { progress, nextStep } = splitSessionProgress(c.lastOutcome);
+    if (progress) lines.push("- 上一工具进展：" + progress.slice(0, 180));
+    if (nextStep) lines.push("- 待继续（请核实）：" + nextStep.slice(0, 130));
   }
   if (c.verifiedFindings.length) {
     const f0 = c.verifiedFindings[0]!;
@@ -311,6 +331,9 @@ export function formatHotCapsuleCopyPack(c: HotCapsule): string {
   }
   if (c.lastOutcome) {
     lines.push("## 上一工具最新结果", c.lastOutcome, "");
+  } else if (c.sessionCount) {
+    lines.push("最新请求尚无对应回复，请先核对完成情况。", "");
+    if (c.priorProgress) lines.push("## 更早的回复", c.priorProgress, "");
   }
   if (c.verifiedFindings.length) {
     lines.push("## 会话结论与排除项（请核实）", ...c.verifiedFindings.map(f => `- ${f}`), "");

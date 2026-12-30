@@ -1,5 +1,5 @@
 // Node >= 24.7, Git. Use only on a trusted Kada build. No real client or model required.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -8,7 +8,7 @@ import { createServer } from 'node:net'
 import http from 'node:http'
 import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
-import { isDeepStrictEqual } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 
 let pkg = resolve(process.argv[2] || '.')
 const read = p => readFileSync(p, 'utf8')
@@ -60,7 +60,7 @@ if (process.argv[3] !== '--isolated') {
   }
   const cli = (...args) => execFileSync(process.execPath, [join(pkg, meta.bin.kada), ...args], { encoding: 'utf8' })
   check(cli('--version').includes(meta.version), 'CLI 版本与 npm 包一致')
-  for (const file of ['THIRD_PARTY_NOTICES.md', 'dist/ui/THIRD_PARTY_LICENSES.md', 'docs/PRIVACY.md']) {
+  for (const file of ['THIRD_PARTY_NOTICES.md', 'dist/ui/THIRD_PARTY_LICENSES.md', 'dist/ui/kada-pet-motion.png', 'docs/PRIVACY.md']) {
     check(existsSync(join(pkg, file)), '已打包 ' + file)
   }
   const marker = 'BLUEAPRICOT'
@@ -133,7 +133,17 @@ if (process.argv[3] !== '--isolated') {
     const initial = await request('/v1/portrait')
     check(!initial.selection.sessions && !initial.selection.modelSessions && !(await request(live)).watching,
       '首次启动默认不扫描或发送会话')
-    const {url} = await request('/v1/ui-session', {})
+    async function desktopSession() {
+      // The isolated daemon runs on this event loop, so allow it to answer the child.
+      const {stdout} = await promisify(execFile)(process.execPath,
+        [join(pkg, meta.bin.kada), 'ui', '--desktop-session', '--no-env-file'], {
+          env: { ...process.env, HARNESS_PORT: String(currentPort), HARNESS_DATA_DIR: fullDir },
+          timeout: 15000, windowsHide: true
+        })
+      return JSON.parse(stdout)
+    }
+    const {url, firstRun} = await desktopSession()
+    check(firstRun === true && new URL(url).origin === 'http://127.0.0.1:' + currentPort, '桌面端首次启动与本机登录地址')
     const login = await nativeFetch(url, {redirect: 'manual'})
     const cookie = login.headers.get('set-cookie')?.split(';')[0]
     const root = new URL(url).origin
@@ -145,6 +155,7 @@ if (process.argv[3] !== '--isolated') {
     const assets = ['/', '/ui/app.js', '/ui/styles.css', '/ui/kada-icon.svg', '/ui/kada-cube-3d.png', '/ui/chunk-Kada3DAvatar.js', '/ui/kada-3d.glb']
     check((await Promise.all(assets.map(path => fetch(root + path)))).every(r => r.ok), '控制台首页、JS、CSS、宠物静态图与 3D 资源')
     await request('/v1/portrait', { action: 'allow', selection: { guidance: true, memory: true, sessions: true, modelSessions: false } })
+    check((await desktopSession()).firstRun === false, '已授权的桌面端安静启动')
     writeFileSync(join(sessions, 'rollout-kada.jsonl'), [
       { type: 'session_meta', payload: { session_id: 'kada-check-a', cwd: A } },
       { type: 'response_item', payload: { type: 'message', role: 'user',

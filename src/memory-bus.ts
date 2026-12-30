@@ -1,3 +1,5 @@
+import { watch, type FSWatcher } from "node:fs";
+import { HistoryImport, historyAllowed } from "./history-import.js";
 import { projectKey, recordKey } from "./project-key.js";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -126,9 +128,11 @@ function classifyTurn(text: string): { kind: LiveMemoryEvent["kind"]; title: str
  */
 export class LiveMemoryBus {
   readonly file: string;
+  readonly history: HistoryImport;
   readonly capsules: HotCapsuleStore;
   private timer?: ReturnType<typeof setInterval>;
-  private initial?: ReturnType<typeof setTimeout>;
+  private visit?: (dir: string, depth: number) => void;
+  private closeWatches?: () => void;
   private scanRevision = 0;
   private readonly changes = new SerialQueue();
   get revision() { return this.scanRevision; }
@@ -140,6 +144,7 @@ export class LiveMemoryBus {
     private readonly wiki: MemoryWikiStore,
   ) {
     this.file = join(dataDir, "local-context", "live-feed.json");
+    this.history = new HistoryImport(dataDir);
     this.capsules = new HotCapsuleStore(dataDir);
   }
 
@@ -188,6 +193,13 @@ export class LiveMemoryBus {
     return entry;
   }
 
+  runDepth(token: string, complete: (prompt: string) => Promise<string>) {
+    return this.changes.run(async () => {
+      try { return await this.history.runDepth(token, complete); }
+      finally { this.scanRevision++; }
+    });
+  }
+
   async scanOnce(
     home: string,
     options: { now?: number; autoSaveToWiki?: boolean; lookbackMs?: number } = {},
@@ -197,7 +209,12 @@ export class LiveMemoryBus {
     const task = this.changes.run(() => this.runScanOnce(home, options));
     this.inFlight = task;
     try {
-      return await task;
+      const result = await task;
+      if (this.history.status.phase === "saving") this.history.status.phase = "ready";
+      return result;
+    } catch (error) {
+      if (["reading", "saving"].includes(this.history.status.phase)) this.history.status.phase = "failed";
+      throw error;
     } finally {
       if (this.inFlight === task) this.inFlight = undefined;
     }
@@ -213,11 +230,13 @@ export class LiveMemoryBus {
     await requireLocalSessions(this.dataDir);
     const current = await this.read();
     const seen = new Set<string>([...current.seenHashes, ...current.events.map(e => e.id)]);
-    const harvested = await harvestLocalSessions(home, { maxSessions: 32, now });
+    const full = await historyAllowed(this.dataDir);
+    const harvested = full ? { sessions: await this.history.update(home, this.visit), providers: {} }
+      : await harvestLocalSessions(home, { maxSessions: 32, now });
 
     await requireLocalSessions(this.dataDir);
     // 1. Refresh real-time Cross-Agent Hot Capsules (git dirty files + active session handoff)
-    const capsuleData = await this.capsules.refreshFromSessions(harvested.sessions, { now, maxCapsules: 6 });
+    const capsuleData = await this.capsules.refreshFromSessions(harvested.sessions, { now, maxCapsules: full ? Infinity : 6, full, scope: full ? this.history.range : undefined });
 
     const newEvents: LiveMemoryEvent[] = [];
     const perProjectCount = new Map<string, number>();
@@ -231,7 +250,9 @@ export class LiveMemoryBus {
       return true;
     };
 
-    for (const session of harvested.sessions) {
+    // History derives its own range-scoped, reversible notes in one pass.
+    // Never copy them to the permanent legacy feed or apply its 30-day limit.
+    for (const session of full ? [] : harvested.sessions) {
       if (now - session.updatedAt > lookbackMs) continue;
       if (/^[a-f0-9]{8,}$/i.test(session.projectLabel) || /^[a-z0-9]{12,}$/i.test(session.projectLabel)) continue;
       const scope = projectKey(session.projectLabel, session.project);
@@ -369,20 +390,57 @@ export class LiveMemoryBus {
 
   start(getHome: () => Promise<string | undefined>, intervalMs = 30_000): void {
     this.stop();
+    const watchers = new Map<string, FSWatcher>();
+    const recursive = process.platform === "darwin" || process.platform === "win32";
+    let stopped = false;
+    let pending: NodeJS.Timeout | undefined;
     const tick = async () => {
       const home = await getHome().catch(() => undefined);
-      if (!home || !this.watching) return;
+      if (!home || stopped) return;
       await this.scanOnce(home).catch(() => {});
     };
-    this.initial = setTimeout(() => { void tick(); }, 3000);
-    this.initial.unref?.();
+    // A burst of transcript writes should trigger a single incremental pass. If a
+    // long import already took its snapshot, process the change after it finishes.
+    const changed = () => {
+      if (stopped) return;
+      clearTimeout(pending);
+      pending = setTimeout(async () => {
+        pending = undefined;
+        await this.inFlight?.catch(() => {});
+        if (!pending && !stopped) await tick();
+      }, 850);
+      pending.unref();
+    };
+    // Only observe validated session directories encountered during an authorized
+    // history scan. Never open event paths. The periodic pass covers missing roots,
+    // unavailable notifications and systems with small file descriptor limits.
+    this.visit = (dir, depth) => {
+      if (stopped || (recursive && depth > 0) || watchers.has(dir) || watchers.size >= 256) return;
+      try {
+        const watcher = watch(dir, { recursive, persistent: false }, (event, file) => {
+          if (event === "rename" || !file || file.endsWith(".jsonl")) changed();
+        });
+        watchers.set(dir, watcher);
+        watcher.on("error", () => watcher.close());
+        watcher.once("close", () => watchers.delete(dir));
+      } catch { /* Polling remains active. */ }
+    };
+    this.closeWatches = () => {
+      stopped = true;
+      clearTimeout(pending);
+      for (const watcher of watchers.values()) watcher.close();
+    };
     this.timer = setInterval(() => { void tick(); }, intervalMs);
     this.timer.unref?.();
+    // Consent starts the first pass even if the companion is dismissed immediately.
+    if (this.inFlight) void this.inFlight.then(tick, tick);
+    else void tick();
   }
 
   stop(): void {
-    clearTimeout(this.initial);
-    this.initial = undefined;
+    this.closeWatches?.();
+    this.closeWatches = undefined;
+    this.visit = undefined;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = undefined;

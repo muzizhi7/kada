@@ -30,14 +30,14 @@ export function InboxStage() {
   const schedules = tasks.filter(task => task.automation && task.status !== "cancelled");
   return <div className="stage-inner">
     <div className="stage-heading">
-      <div><h1>收件箱</h1>
+      <div><h1>消息与待办</h1>
         {(inbox?.unread ?? 0) > 0 && <p>{inbox?.unread} 条未读</p>}
       </div>
       <div className="actions">
         <button className="secondary" disabled={!inbox}
           title={quiet?.enabled ? `安静时段 ${hour(quiet.start)} – ${hour(quiet.end)}` : "安静时段已关闭"}
           onClick={() => showDialog({ kind: "quiet" })}><Moon />安静时段</button>
-        <button className="primary" onClick={() => showDialog({ kind: "automation" })}><Bell />新建定时提醒 / 夜间整理</button>
+        <button className="primary" onClick={() => showDialog({ kind: "automation" })}><Bell />新建定时任务</button>
       </div>
     </div>
     {inbox?.partial && <p className="note">{inbox.notices.join(" ") || "这里只显示最近的 100 条消息。"}</p>}
@@ -67,8 +67,8 @@ export function InboxStage() {
         </div>
       </article>)}
     </section> : <div className="empty">
-      <Inbox /><h2>{inbox ? "收件箱是空的" : "正在读取消息…"}</h2>
-      <p>新的交付、待审批操作和定时提醒都会出现在这里。</p>
+      <Inbox /><h2>{inbox ? "暂时没有新消息" : "正在读取消息…"}</h2>
+      <p>任务完成、需要你确认操作或提醒到期时，会在这里通知你。</p>
     </div>}
   </div>;
 }

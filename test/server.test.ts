@@ -211,6 +211,23 @@ test("web UI session uses one-time nonce to issue an HttpOnly SameSite=Strict co
     assert.equal(metaJson.port, port);
     assert(metaJson.defaultWorkspace.endsWith("workspace"));
 
+    // Some Chrome setups strip the port from Origin, even on same-origin GETs.
+    const local = { Cookie: cookie, Origin: "http://127.0.0.1", Referer: base + "/", "Sec-Fetch-Site": "same-origin" };
+    const ui = { mode: "same-origin" as const, headers: local };
+    assert.equal((await fetch(`${base}/v1/ui-meta`, ui)).status, 200);
+    assert.equal((await fetch(`${base}/v1/portrait`, ui)).status, 200);
+    assert.equal((await fetch(`${base}/v1/inbox`, { ...ui, method: "POST", body: JSON.stringify({ action: "view" }) })).status, 200);
+    assert.equal((await fetch(`${base}/v1/ui-meta`, { headers: local, mode: "cors" })).status, 403);
+    assert.equal((await fetch(`${base}/v1/ui-meta`, { headers: { Cookie: cookie, Origin: base } })).status, 200);
+    const other = "http://127.0.0.1:" + (port === 4321 ? 4322 : 4321);
+    for (const change of [
+      { Origin: other }, { Origin: "null" }, { Origin: "https://evil.example" },
+      { Referer: other + "/" }, { Referer: "" }, { "Sec-Fetch-Site": "same-site" },
+      { "Sec-Fetch-Site": "cross-site" }, { "Sec-Fetch-Site": "" },
+    ]) {
+      const blocked = await fetch(`${base}/v1/inbox`, { ...ui, method: "POST", headers: { ...local, ...change }, body: "{}" });
+      assert.equal(blocked.status, 403, JSON.stringify(change));
+    }
     assert.equal((await fetch(`${base}/v1/ui-meta`, { headers: { Cookie: cookie, "Sec-Fetch-Site": "cross-site" } })).status, 403);
     assert.equal((await fetch(`${base}/v1/ui-meta`, { headers: { Cookie: cookie, Origin: "https://evil.example" } })).status, 403);
     assert.equal((await fetch(`${base}/ui/../token`)).status, 401);

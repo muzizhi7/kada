@@ -1190,7 +1190,7 @@ private final class PetPanel: NSPanel {
             } else {
                 let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
                 configurationURL = support.appendingPathComponent("Local Pi Pet").appendingPathComponent(Bundle.main.bundleIdentifier ?? "unknown").appendingPathComponent("connection.json")
-                guard FileManager.default.fileExists(atPath: configurationURL.path) else { throw PetError.message("请先通过 npm run pet 启动桌面小伙伴。") }
+                guard FileManager.default.fileExists(atPath: configurationURL.path) else { throw PetError.message("请先通过 npm run pet:legacy 启动旧版聊天桌宠。") }
             }
             let data = try Data(contentsOf: configurationURL)
             let configuration = try JSONDecoder().decode(LaunchConfiguration.self, from: data)

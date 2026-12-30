@@ -1,3 +1,4 @@
+import { currentHistory, hideNote, withHistory } from "./history-notes.js";
 import { projectKey, recordKey, sameProjectPath } from "./project-key.js";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
@@ -277,7 +278,7 @@ export class LocalRuntime {
   async wikiStatus() {
     if (this.config.discovery !== true) return { version: 1, updatedAt: 0, wikiDir: "", atoms: [], pages: [], entities: [] };
     const data = (await sessionAccess(this.config.dataDir)).local
-      ? await this.digest.wiki.read() : (await this.digest.readHookContext()).wiki;
+      ? await withHistory(this.config.dataDir, await this.digest.wiki.read()) : (await this.digest.readHookContext()).wiki;
     const graph = buildEntityGraph(data.atoms);
     const entities = [...graph.values()]
       .sort((a, b) => b.mentions - a.mentions || b.projects.length - a.projects.length)
@@ -317,6 +318,11 @@ export class LocalRuntime {
       return this.wikiStatus();
     }
     if (input.action === "remove_atom" && typeof input.id === "string") {
+      if (/^h[a-f0-9]{23}$/.test(input.id)) {
+        await hideNote(this.config.dataDir, input.id);
+        this.hookCache = undefined;
+        return this.wikiStatus();
+      }
       await this.digest.wiki.removeAtom(input.id);
       const st = await this.digest.status();
       const inventory = await this.discovery.load();
@@ -630,7 +636,7 @@ export class LocalRuntime {
       watching: this.digest.liveBus.watching,
       watchedAgents: feed.watchedAgents,
       events: feed.events.filter(e => e.status === "active").slice(0, 16),
-      hotCapsules: cap.capsules.slice(0, 6),
+      hotCapsules: cap.capsules,
       receipts: feed.receipts.slice(0, 12),
       updatedAt: feed.updatedAt,
       deepIndex: { docChunks: idx.docChunks.length, skills: idx.skills.length, updatedAt: idx.updatedAt },
@@ -666,6 +672,7 @@ export class LocalRuntime {
   private hookCache?: Awaited<ReturnType<MemoryDigest["readHookContext"]>> & {
     at: number;
     revision: number;
+    historyScope?: string;
     memory: Awaited<ReturnType<LocalDiscovery["memory"]["snapshotForPreview"]>>;
   };
   async hookInject(input: Record<string, unknown>) {
@@ -679,14 +686,16 @@ export class LocalRuntime {
     const project = cwd && isAbsolute(cwd) ? await memoryProject(cwd).catch(() => undefined) : undefined;
     const sessions = (await sessionAccess(this.config.dataDir)).local;
     const revision = this.digest.liveBus.revision;
-    if (!this.hookCache || this.hookCache.revision !== revision || this.hookCache.sessions !== sessions || now - this.hookCache.at > 15_000) {
+    const historyScope = sessions ? await currentHistory(this.config.dataDir) : undefined;
+    if (!this.hookCache || this.hookCache.historyScope !== historyScope || this.hookCache.revision !== revision || this.hookCache.sessions !== sessions || now - this.hookCache.at > 15_000) {
       const inventory = await this.discovery.load();
       const [memory, context] = await Promise.all([
         this.discovery.memory.snapshotForPreview(inventory.home),
         this.digest.readHookContext(),
       ]);
       if (!this.config.discovery || context.sessions !== (await sessionAccess(this.config.dataDir)).local) return {};
-      this.hookCache = { at: now, revision, memory, ...context };
+      if (historyScope !== await currentHistory(this.config.dataDir)) return {};
+      this.hookCache = { at: now, revision, historyScope, memory, ...context };
     }
     const hookEventName = typeof input.hook_event_name === "string" ? input.hook_event_name : undefined;
     const sessionKey = sessions && project && typeof input.session_id === "string"

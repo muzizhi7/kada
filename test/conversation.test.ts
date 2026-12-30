@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
-import { fauxAssistantMessage, fauxToolCall, getCurrentTools, type JsonObject, type TranscriptContext } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall, getCurrentSystemPrompt, getCurrentTools, type JsonObject, type TranscriptContext } from "@earendil-works/pi-ai";
 import { LocalRuntime } from "../src/runtime.js";
 import { writeConsent } from "../src/memory-consent.js";
 import { taskView } from "../src/task-view.js";
@@ -17,6 +17,33 @@ function hasGoalDocument(directory: string, id: string) {
   try { return Boolean(db.prepare("SELECT 1 FROM documents WHERE kind = ?").get(JSON.stringify("local.goal"))); }
   finally { db.close(); }
 }
+
+test("Kada's purpose reaches Pi on both the opening question and follow-ups even without memory access", async () => {
+  const turns: TranscriptContext[] = [];
+  const f = await scriptedFixture(c => {
+    turns.push(c);
+    return fauxAssistantMessage("可以整理项目交接。");
+  }, { discovery: false });
+  try {
+    const question = "你好,你可以帮我做什么";
+    const { id } = await f.runtime.create(question, f.workspace, [], { chat: true });
+    await until(() => f.runtime.status(id), s => s.status === "answered");
+    const followUp = "我想从 Codex 换到 Claude Code，需要准备什么？";
+    await f.runtime.followUp(id, followUp);
+    const done = await until(() => f.runtime.status(id), s => s.status === "answered" && turns.length === 2);
+    assert.equal(done.goal, undefined);
+    assert.deepEqual(users(turns[1]!), [question, followUp]);
+    for (const turn of turns) {
+      const prompt = getCurrentSystemPrompt(turn.messages);
+      assert.match(prompt, /Kada.*local memory/i);
+      assert.match(prompt, /project handoffs? across (AI )?agents/i);
+      assert.match(prompt, /current topic/i);
+      assert.match(prompt, /importing history and connecting agents require permission/i);
+      assert.match(prompt, /conversation and authorized memory tools only/i);
+      assert(!hasTool(turn, "user_memory_search"));
+    }
+  } finally { await f.close(); }
+});
 
 test("ordinary five-turn conversation and dismissal return answers without creating or supervising a Goal", async () => {
   let requests = 0;

@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$PackageDirectory,
     [ValidateSet('x64', 'arm64')][string]$Architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString(),
     [ValidateRange(30,600)][int]$TimeoutSeconds = 180,
+    [switch]$WebView2,
     [switch]$RequireSignature,
     [string]$ReportPath
 )
@@ -14,9 +15,16 @@ $osArch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString(
 if ($osArch -ne $Architecture) { throw "Expected a native $Architecture Windows runner, got $osArch." }
 $package = (Get-Item -LiteralPath $PackageDirectory).FullName
 foreach ($relative in @('KadaPet.exe','windows-host.mjs','package.json','runtime\node.exe',
-                       'dist\ui\index.html','dist\cli.js','dist\build-id')) {
+                       'dist\ui\index.html','dist\ui\kada-pet-motion.png','dist\cli.js','dist\build-id')) {
     if (-not (Test-Path -LiteralPath (Join-Path $package $relative) -PathType Leaf)) { throw "Missing $relative" }
 }
+Add-Type -AssemblyName System.Drawing
+$sheet = [System.Drawing.Bitmap]::new((Join-Path $package 'dist\ui\kada-pet-motion.png'))
+try {
+    if ($sheet.Width -ne 1536 -or $sheet.Height -ne 1344 -or -not [System.Drawing.Image]::IsAlphaPixelFormat($sheet.PixelFormat)) {
+        throw 'Expected 56 transparent pet frames in an 8 x 7 sheet of 192px cells.'
+    }
+} finally { $sheet.Dispose() }
 $exe = Join-Path $package 'KadaPet.exe'
 $sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
 if ($RequireSignature) {
@@ -30,7 +38,9 @@ if ($RequireSignature) {
 # Older programs ignore unknown flags and may open a normal browser. Both flags
 # must be present as UTF-16LE literals in the managed executable before launch.
 $metadata = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
-foreach ($flag in '--self-test','--window-test') {
+$flags = @('--self-test','--window-test')
+if ($WebView2) { $flags += '--companion-test' }
+foreach ($flag in $flags) {
     $literal = [Text.Encoding]::ASCII.GetString([Text.Encoding]::Unicode.GetBytes($flag))
     if (-not $metadata.Contains($literal)) { throw "Unsupported test protocol ($flag). Rebuild the Windows host." }
 }
@@ -91,7 +101,7 @@ function Invoke-IsolatedCheck([string]$Flag) {
                 throw 'The visible WinForms window did not close normally.'
             }
         } elseif (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            throw "Kada self-test timed out after $TimeoutSeconds seconds."
+            throw "$Flag timed out after $TimeoutSeconds seconds."
         }
         if ($process.ExitCode -ne 0) {
             $logFile = Join-Path $data 'windows-pet-selftest.log'
@@ -100,15 +110,21 @@ function Invoke-IsolatedCheck([string]$Flag) {
         }
         if ($Flag -eq '--self-test') {
             $log = Get-Content -LiteralPath (Join-Path $data 'windows-pet-selftest.log')
-            if (-not ($log -match '^PASS one-time login') -or -not ($log -match '^PASS mascot') -or ($log -match '^FAIL')) {
+            if (-not ($log -match '^PASS one-time login') -or -not ($log -match '^PASS mascot') -or
+                -not ($log -match '^PASS companion welcome') -or ($log -match '^FAIL')) {
                 throw 'Self-test report is incomplete.'
             }
             $log
+        }
+        if ($Flag -ne '--window-test') {
             $endpoint = Join-Path $data 'daemon.json'
             for ($attempt=0; $attempt -lt 100 -and (Test-Path -LiteralPath $endpoint); $attempt++) {
                 Start-Sleep -Milliseconds 100
             }
             if (Test-Path -LiteralPath $endpoint) { throw 'Isolated daemon did not stop.' }
+            if ($Flag -eq '--companion-test') {
+                Write-Output "PASS WebView2 companion login, welcome, date selection, close and unchanged access on $Architecture Windows"
+            }
         } else {
             Write-Output "PASS visible native WinForms window opened and closed on $Architecture Windows"
         }
@@ -126,6 +142,7 @@ $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('kada-windows-check-' + [guid]:
 try {
     Invoke-IsolatedCheck '--self-test'
     Invoke-IsolatedCheck '--window-test'
+    if ($WebView2) { Invoke-IsolatedCheck '--companion-test' }
     & "$package\runtime\node.exe" "$PSScriptRoot\..\..\scripts\test-package.mjs" $package
     if ($LASTEXITCODE -ne 0) { throw 'Packaged handoff checks failed.' }
 } finally {

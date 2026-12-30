@@ -29,6 +29,28 @@ async function fixture() {
   return { root, data, config, local, put, close: () => rm(root, { recursive: true, force: true }) };
 }
 
+test("Antigravity CLI reads the shared config and legacy mounts do not count as connected", async () => {
+  const f = await fixture();
+  try {
+    const options = { target: "antigravity" as const, home: f.root, dataDir: f.data, configPath: f.config };
+    const status = async () => (await inspectMcpMounts(f.root, f.data)).find(s => s.target === options.target)!;
+    await mkdir(join(f.root, ".gemini/antigravity-cli"), { recursive: true });
+    assert.equal((await status()).detected, true);
+    const initial = { mcpServers: { existing: { command: "echo" } } };
+    const file = await f.put(".gemini/config/mcp_config.json", JSON.stringify(initial));
+    assert.equal((await installMcpMount(options)).file, file);
+    const installed = await readFile(file, "utf8");
+    assert.ok(JSON.parse(installed).mcpServers["kada-memory"]);
+    assert.equal((await status()).mounted, true);
+    const legacy = await f.put(".gemini/antigravity/mcp_config.json", installed);
+    await uninstallMcpMount(options);
+    assert.deepEqual(JSON.parse(await readFile(file, "utf8")), initial);
+    assert.equal((await status()).mounted, false);
+    await installMcpMount(options);
+    assert.equal(await readFile(legacy, "utf8"), installed);
+  } finally { await f.close(); }
+});
+
 test("harvestLocalSessions extracts redacted user turns across Codex, Claude and Antigravity", async () => {
   const f = await fixture();
   try {

@@ -13,6 +13,7 @@ import { briefText, usageText, verificationText } from "./presentation.js";
 import { VERSION } from "./version.js";
 
 const args = parseArgs({ allowPositionals: true, options: {
+  "desktop-session": { type: "boolean" },
   "no-env-file": { type: "boolean" }, write: { type: "boolean" }, life: { type: "boolean" }, handoff: { type: "boolean" }, structured: { type: "boolean" }, domain: { type: "string" },
   pack: { type: "boolean" }, undo: { type: "boolean" }, force: { type: "boolean" },
   config: { type: "string" }, workspace: { type: "string" }, acceptance: { type: "string" }, detach: { type: "boolean", default: false }, yes: { type: "boolean", default: false }, refresh: { type: "boolean", default: false }, help: { type: "boolean" }, version: { type: "boolean", short: "v" },
@@ -21,6 +22,9 @@ const [command = "chat", id, ...rest] = args.positionals;
 if (args.values.version) {
   console.log(VERSION);
   process.exit(0);
+}
+if (args.values["desktop-session"] && (command !== "ui" || process.stdout.isTTY)) {
+  throw new Error("--desktop-session requires ui and a private output pipe");
 }
 if (args.values["no-env-file"] && !["memory", "serve", "discover", "ui", "stop", "disconnect"].includes(command)) throw new Error("--no-env-file is available for memory, discover, serve, ui, stop and disconnect");
 if (!args.values["no-env-file"]) {
@@ -109,11 +113,17 @@ try {
     const { ensureDaemon } = await import("./daemon.js");
     await ensureDaemon(config, args.values.config, args.values["no-env-file"]);
     const session = await request<{ url: string }>("/v1/ui-session", "POST", {});
-    const opener = process.platform === "win32" ? ["cmd", ["/c", "start", "", session.url]]
-      : process.platform === "darwin" ? ["open", [session.url]]
-      : ["xdg-open", [session.url]];
-    spawn(opener[0] as string, opener[1] as string[], { detached: true, stdio: "ignore" }).unref();
-    console.log(`Kada 桌面界面已打开：http://127.0.0.1:${config.port}/`);
+    if (args.values["desktop-session"]) {
+      // Hand the single-use URL directly to the native shell, never to a browser or a log.
+      const portrait = await request<{ decision: string }>("/v1/portrait");
+      console.log(JSON.stringify({ url: session.url, firstRun: portrait.decision === "pending" }));
+    } else {
+      const opener = process.platform === "win32" ? ["cmd", ["/c", "start", "", session.url]]
+        : process.platform === "darwin" ? ["open", [session.url]]
+        : ["xdg-open", [session.url]];
+      spawn(opener[0] as string, opener[1] as string[], { detached: true, stdio: "ignore" }).unref();
+      console.log(`Kada 桌面界面已打开：http://127.0.0.1:${config.port}/`);
+    }
   } else if (command === "memory") {
     const { memoryCommand } = await import("./memory-cli.js");
     const result = await memoryCommand(config, client, args.positionals.slice(1), args.values);

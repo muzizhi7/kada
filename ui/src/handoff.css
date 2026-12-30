@@ -1,0 +1,45 @@
+dialog:has(.transfer-preview, .transfer-list) { width: min(600px, calc(100vw - 32px)); }
+.transfer-list button + button { border-top: var(--line); }
+.transfer-list button { overflow-wrap: anywhere; }
+.transfer-list button:hover:enabled > svg { color: var(--accent); }
+.transfer-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 5px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.transfer-preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.transfer-preview .transfer-back { margin: -10px 0 0 -8px; justify-self: start; }
+.transfer-title h3 { font-size: 19px; line-height: 1.4; margin-bottom: 3px; }
+.transfer-preview .transfer-text {
+  background: var(--surface);
+  height: clamp(150px, 37dvh, 370px);
+  resize: none;
+  padding: 15px 16px;
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.transfer-preview .transfer-status.copied { color: var(--mint); }
+.transfer-preview .transfer-status.manual, .transfer-preview .transfer-status.changed { color: var(--warning); }
+.transfer-actions { padding-top: 4px; }
+.transfer-list + .transfer-actions { margin-top: 14px; }
+.transfer-preview .transfer-connection { justify-self: start; margin-left: -8px; }
+.transfer-failure p { margin-bottom: 14px; }
+@media (max-width: 420px) {
+  .transfer-preview .transfer-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .transfer-preview .transfer-actions button { min-height: 40px; }
+  .transfer-preview .transfer-actions .primary { grid-row: 1; }
+}
+@media (max-width: 420px) and (max-height: 700px) {
+  .transfer-preview { gap: 8px; }
+  .transfer-preview .transfer-text { height: clamp(115px, 100dvh - 470px, 210px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .transfer-title, .transfer-text, .transfer-list { animation: transfer-enter .18s var(--ease-out); }
+  @keyframes transfer-enter { from { opacity: .6; transform: translateY(3px); } }
+}

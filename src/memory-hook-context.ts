@@ -1,3 +1,4 @@
+import { withHistory } from "./history-notes.js";
 import { DeepIndexStore } from "./deep-index.js";
 import { HotCapsuleStore } from "./hot-context.js";
 import { sessionAccess } from "./memory-consent.js";
@@ -28,7 +29,7 @@ export async function readHookContext(dataDir: string) {
   const [continuity, playbooks, wiki, deepIndex, capsules, repoAnatomy] = await Promise.all([
     new ContinuityStore(dataDir).read(),
     new PlaybookStore(dataDir).read(),
-    wikiStore.read(),
+    wikiStore.read().then(wiki => withHistory(dataDir, wiki)),
     new DeepIndexStore(dataDir).read(),
     new HotCapsuleStore(dataDir).read(),
     new RepoAnatomyStore(dataDir).read(),

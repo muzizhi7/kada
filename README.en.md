@@ -30,12 +30,9 @@ After you allow local session reading, Kada can bring recent changes and next st
 
 ## Live Console
 
-The web console opens to **新对话** (New chat) on first use. Click Kada at the top left to return to chat or the pet in the center to focus the input. Choose a model and click **发送** (Send) or press Ctrl+Enter (Cmd+Enter on Mac). If no model is configured, Send opens model settings and keeps your draft. You still need to send it after setup.
+From a source checkout, run `npm run pet` on Windows or macOS to open the [desktop companion](./docs/desktop-pet.md). On first launch, choose a date range or keep all history selected. **允许并自动更新** starts local indexing immediately. **暂不允许** dismisses the prompt without reading your conversation history. Use `kada ui` for the full console.
 
-- Try **运行示例任务** (Run sample task) for a local simulation without an API key.
-- Open **接续项目** (Resume project). On first use, select **读取本机会话与项目现场** (Read local sessions and project state) and click **开启并扫描** (Enable and scan) to preview the handoff. Choose **复制交接** (Copy handoff) to use it elsewhere. If the project has a local path, choose **放入新对话** (Add to new chat) to edit the draft before sending it to your chosen model.
-
-Once you allow session reading, Kada checks supported local sessions and Git state about every 30 seconds. Inspect recent changes, project wikis and online hook receipts in the local console.
+Once authorized, Kada updates progress when supported transcripts change and checks for changes about every 30 seconds, even with the panel closed. Open the companion to see the latest progress and next step. Connect the receiving agent once, review its permissions and restart it. To continue in Antigravity, open the same project directory and ask “Use Kada to look up the last progress and continue.” Agents with trusted, enabled hooks can receive context automatically. Connected agents may share retrieved context with their own models.
 
 ![Start a chat with the Kada companion or resume a project](https://raw.githubusercontent.com/muzizhi7/kada/fix/release-readiness/site/assets/kada-app-preview.png)
 
@@ -57,10 +54,10 @@ node dist/cli.js --version
 
 Check that the version is `0.8.2-rc.3`, then run `node dist/cli.js ui` in the same directory. Keep the checkout in place while your clients reference its Hook and MCP commands.
 
-1. Open **连接工具** (Connect tools) on the home page or in the sidebar. Select **读取本机会话与项目现场** (read local sessions and Git state), then **开始扫描** (start scanning). Leave model processing off for a local handoff. No Kada API key is needed. Connected clients may send context to their own providers.
-2. Review the files for Codex and Claude Code before connecting each client. Restart both. Global MCP grants read-only access to work memory across all workspaces (`*`). For narrower access, see [project-scoped MCP](./docs/memory-bridge.md).
+1. On the home page, click **选择资料并开始整理** (choose sources). Select **本机会话与项目进度** (local sessions and project progress), then **允许读取并整理** (allow and organize). Leave model processing off for a local handoff. No Kada API key is needed. Connected clients may send context to their own providers.
+2. Open **连接 Agent** (Connect agents). Review the files for Codex and Claude Code before connecting each client. Restart both. Global MCP grants read-only access to work memory across all workspaces (`*`). For narrower access, see [project-scoped MCP](./docs/memory-bridge.md).
 3. In Codex, open [`/hooks`](https://developers.openai.com/codex/hooks/). Review and trust the three Kada commands. Edit a file in a Git repository and record a concrete next step, such as adding a test for an expired login token.
-4. In **连接工具**, click **立即扫描** (Scan now). Check the repo path and source tool. Click **开始检查** (Start check) before asking “What changed and what should I do next?” in a new Claude Code session in the same repo.
+4. In **连接 Agent**, click **立即扫描** (Scan now). Check the repo path and source tool. Click **开始检查** (Start check) before asking “What changed and what should I do next?” in a new Claude Code session in the same repo.
 5. When Codex → Claude Code appears, click **查看回执** (View receipts). Verify the file and next step in the client's answer. If no new receipt appears within 30 seconds, check the repo path, hook trust and client timeout messages. Click **重新检查** (Retry) and ask again. Offline handoffs have no receipt.
 
 **Migrating from 0.8.1 or a previous candidate**  Save work and close connected clients. Before launching the candidate, use its built CLI to run `node dist/cli.js stop --yes` against the old daemon with the same data directory, port and configuration. Back up the data and tool settings. Run `node dist/cli.js disconnect` to preview old managed entries and `node dist/cli.js disconnect --yes` to remove them after review. Open the candidate, review permissions and reconnect. [Migration details (中文)](./docs/USAGE.md#upgrade-081)
@@ -78,7 +75,7 @@ These are configuration targets relative to your home directory. Client versions
 | Gemini CLI | `.gemini/settings.json` | `.gemini/settings.json` | `.gemini/GEMINI.md` |
 | Qwen Code | `.qwen/settings.json` | `.qwen/settings.json` | `.qwen/QWEN.md` |
 | Qoder | `.qoder/settings.json` | `.qoder.json` | `.qoder/AGENTS.md` |
-| Antigravity | — | `.gemini/antigravity/mcp_config.json` | `.gemini/config/AGENTS.md` |
+| Antigravity | — | `.gemini/config/mcp_config.json` | `.gemini/config/AGENTS.md` |
 | Cursor | — | `.cursor/mcp.json` | `.cursor/rules/kada-profile.mdc` |
 | Pi | — | `.pi/agent/mcp.json` | `.pi/agent/AGENTS.md` |
 | Copilot CLI | — | `.copilot/mcp-config.json` | `.copilot/copilot-instructions.md` |

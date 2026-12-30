@@ -8,13 +8,14 @@ import { supportsWebGL } from "./webgl-support";
 const Kada3DAvatar = lazy(() => import("./Kada3DAvatar"));
 
 const viewTitles: Record<Tab, string> = {
-  chat: "新对话",
-  inbox: "收件箱",
-  me: "个人画像",
-  playbooks: "方法论",
-  projects: "项目",
-  updates: "自动更新",
-  connect: "连接工具",
+  home: "首页",
+  chat: "和 Kada 对话",
+  inbox: "消息与待办",
+  me: "我的记忆",
+  playbooks: "我的记忆",
+  projects: "我的记忆",
+  updates: "设置",
+  connect: "连接 Agent",
 };
 
 class Mascot3DBoundary extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
@@ -125,33 +126,21 @@ export function WindowControls() {
 }
 
 export function Topbar() {
-  const { expanded, toggleRail, tab, selectedProject, memoryOn, tools, navigate, copyProfile, busy, selection, demo, openTask, showDialog } = useKada();
-
-  const projectTarget = tab === "projects" && selectedProject ? selectedProject : undefined;
-  const crumb = tab === "chat" ? selection?.objective.split("\n", 1)[0] || (demo ? "示例任务" : "新对话")
-    : projectTarget ? `项目 / ${projectTarget}` : viewTitles[tab];
-  const connected = tools?.connectedCount ?? 0;
-
+  const { expanded, toggleRail, tab, memoryOn, copyProfile, busy, selection, demo, openTask, showDialog } = useKada();
+  const crumb = tab === "chat" ? selection?.objective.split("\n", 1)[0] || (demo ? "示例任务" : viewTitles.chat) : viewTitles[tab];
   return <header className="topbar" data-drag-region="">
     {!expanded && <button className="icon" id="expand-rail" title="展开侧栏 (Ctrl+B)" aria-label="展开侧栏" onClick={toggleRail}><PanelLeftOpen /></button>}
-    <span className="topbar-crumb truncate">{crumb}</span>
+    <span id="page-title" className="topbar-crumb truncate">{crumb}{import.meta.env.VITE_KADA_ISOLATED === "1" && " · 隔离体验"}</span>
     <div className="bar-spacer" />
-    {tab === "chat" ? <div className="topbar-actions" data-no-drag="">
+    {tab === "chat" && <div className="topbar-actions" data-no-drag="">
       {(selection || demo) && <button className="icon" aria-label="新建对话" title="新建对话" onClick={() => openTask(null)}><Plus /></button>}
       <button className="history-link" onClick={() => showDialog({ kind: "history" })} title="对话记录" aria-label="对话记录"><History /><span>对话记录</span></button>
-    </div> : memoryOn && <div className="topbar-actions" data-no-drag="">
-      <button type="button" className={"topbar-status" + (connected > 0 ? " on" : "")}
-        title="查看或管理已配置的本地 AI 工具"
-        onClick={() => navigate("connect")}>
-        <i className={"dot " + (connected > 0 ? "completed" : "idle")} />
-        <span>{connected > 0 ? `已配置 ${connected} 个工具` : "接入本地工具"}</span>
-      </button>
-      <button type="button" className="topbar-copy-subtle" disabled={!!busy}
-        title="给未接入的网页版对话（如 ChatGPT）粘贴一份精简个人介绍"
-        onClick={() => copyProfile()}>
-        <Copy /><span>复制介绍</span>
-      </button>
     </div>}
+    {tab === "me" && memoryOn && <button type="button" className="topbar-copy-subtle" disabled={!!busy}
+      title="将个人介绍复制到剪贴板，再粘贴到目标 Agent 的新对话中" aria-label="复制个人介绍"
+      onClick={() => copyProfile()}>
+      <Copy /><span>复制个人介绍</span>
+    </button>}
     <WindowControls />
   </header>;
 }

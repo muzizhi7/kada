@@ -18,7 +18,8 @@ target=$3
 [ ! -e "$target" ] && [ ! -L "$target" ] || fail "output exists: $target"
 if [ "$#" = 4 ]; then [[ "$target" == *.app ]] || fail 'expected an .app path'
 else [[ "$target" == *.dmg ]] || fail 'expected a .dmg path'; fi
-for f in dist/cli.js dist/build-id dist/ui/index.html package.json node_modules/@earendil-works/pi-coding-agent/package.json runtime/node; do
+for f in dist/cli.js dist/build-id dist/ui/index.html dist/ui/kada-cube-3d.png dist/ui/kada-companion.png \
+         dist/ui/kada-pet-motion.png package.json node_modules/@earendil-works/pi-coding-agent/package.json runtime/node; do
   test -f "$payload/$f" || fail "missing $f"
 done
 for f in .env .harness .kada .git desktop-model.json memory-consent.json harness.config.json token; do
@@ -57,7 +58,7 @@ KADA_CLI
   chmod 755 "$resources/kada/bin/kada"
 fi
 xcrun clang -arch "$arch" -mmacosx-version-min="$minimum" -Os -fobjc-arc \
-  -framework AppKit -o "$app/Contents/MacOS/Kada" "$here/Kada.m"
+  -framework AppKit -framework WebKit -o "$app/Contents/MacOS/Kada" "$here/Kada.m"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

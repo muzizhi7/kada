@@ -203,6 +203,7 @@ sealed class NativeWebUiForm : Form {
 
     readonly string allowedOrigin;
     readonly Action<string> onFallback;
+    readonly Action<string> companionAction;
     readonly Func<Task<string>> refreshSession;
     string pendingUrl;
     bool initialized;
@@ -252,23 +253,35 @@ sealed class NativeWebUiForm : Form {
         return createEnvFn;
     }
 
-    public NativeWebUiForm(string url, Action<string> fallback, Func<Task<string>> refreshSession) {
+    public NativeWebUiForm(string url, Action<string> fallback, Func<Task<string>> refreshSession,
+                           Action<string> companionAction = null) {
         pendingUrl = url;
         onFallback = fallback;
         this.refreshSession = refreshSession;
-        Uri uri;
-        allowedOrigin = Uri.TryCreate(url, UriKind.Absolute, out uri) ? (uri.Scheme + "://" + uri.Authority) : "";
+        this.companionAction = companionAction;
+        allowedOrigin = new Uri(url, UriKind.Absolute).GetLeftPart(UriPartial.Authority);
 
         Text = "Kada";
-        Icon = Mascot.Icon();
         BackColor = Color.FromArgb(246, 247, 251);
-        FormBorderStyle = FormBorderStyle.Sizable;
-        ControlBox = true;
-        MinimizeBox = true;
-        MaximizeBox = true;
-        StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1080, 760);
-        MinimumSize = new Size(760, 560);
+        if (companionAction != null) {
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            TopMost = true;
+            BackColor = Color.White;
+            Deactivate += (s, e) => {
+                // Do not tear down a controller from inside a focus or COM callback.
+                if (IsHandleCreated && !Disposing) BeginInvoke(new Action(() => {
+                    if (!IsDisposed && !ContainsFocus && ActiveForm != this) Close();
+                }));
+            };
+        } else {
+            Icon = Mascot.Icon();
+            FormBorderStyle = FormBorderStyle.Sizable;
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(1080, 760);
+            MinimumSize = new Size(760, 560);
+        }
         DoubleBuffered = true;
 
         Shown += (s, e) => StartWebView();
@@ -281,6 +294,32 @@ sealed class NativeWebUiForm : Form {
                 try { controller.NotifyParentWindowPositionChanged(); } catch { }
             }
         };
+    }
+
+    // Only called by the isolated --companion-test driver. Exercise the UI's own
+    // close button so the regular message-origin and action checks run too.
+    internal void ProbeCompanion() {
+        if (webView == null || !FromUi(webView.get_Source(), allowedOrigin)) return;
+        webView.ExecuteScript(@"(() => {
+            if (location.hash !== '#companion') return;
+            const root = document.querySelector('[data-companion]');
+            if (!root) return;
+            if (root.querySelector('[data-range-panel]')) {
+                root.dataset.checkedRange = 'yes';
+                root.querySelector('[data-back]')?.click();
+            } else if (root.querySelector('[data-sync-invite]')) {
+                if (root.dataset.checkedRange) root.querySelector('header button:last-child').click();
+                else root.querySelector('[data-range-toggle]')?.click();
+            }
+        })()", IntPtr.Zero);
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+        if (companionAction != null && keyData == Keys.Escape) {
+            Close();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     public void NavigateTo(string url) {
@@ -310,7 +349,7 @@ sealed class NativeWebUiForm : Form {
     }
 
     protected override void WndProc(ref Message m) {
-        if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero) {
+        if (companionAction == null && m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero) {
             var nccsp = (NCCALCSIZE_PARAMS)Marshal.PtrToStructure(m.LParam, typeof(NCCALCSIZE_PARAMS));
             int pad = GetSystemMetrics(SM_CXPADDEDBORDER);
             int frameX = GetSystemMetrics(SM_CXSIZEFRAME) + pad;
@@ -343,10 +382,9 @@ sealed class NativeWebUiForm : Form {
     void StartWebView() {
         if (initialized) return;
         initialized = true;
-        var createEnv = EnsureLoader();
-        if (createEnv == null) { TriggerFallback(); return; }
-
         try {
+            var createEnv = EnsureLoader();
+            if (createEnv == null) { TriggerFallback(); return; }
             string userData = Path.Combine(Program.Data, "webview2");
             Directory.CreateDirectory(userData);
             envHandler = new EnvCompleted((hr, envPtr) => {
@@ -423,16 +461,33 @@ sealed class NativeWebUiForm : Form {
         } catch { }
     }
 
+    static internal bool FromUi(string source, string origin) {
+        Uri uri;
+        return Uri.TryCreate(source, UriKind.Absolute, out uri) && uri.AbsolutePath == "/" &&
+            uri.UserInfo.Length == 0 && uri.GetLeftPart(UriPartial.Authority) == origin;
+    }
+
+    // Only fixed destinations and opaque capsule IDs may enter the browser URL.
+    static internal bool ManagementRoute(string action) {
+        return action == "manage" || action == "connect" || action == "settings" ||
+            action == "model" || action == "projects" ||
+            (action != null && System.Text.RegularExpressions.Regex.IsMatch(action, @"\A(?:projects|connect)/[0-9a-f]{16}\z"));
+    }
+
     void HandleWebMessage(string source, string raw) {
-        if (IsDisposed || string.IsNullOrEmpty(raw)) return;
-        if (!string.IsNullOrEmpty(allowedOrigin) && !source.StartsWith(allowedOrigin + "/", StringComparison.OrdinalIgnoreCase) && !string.Equals(source, allowedOrigin, StringComparison.OrdinalIgnoreCase)) {
-            return;
-        }
+        if (IsDisposed || Disposing || string.IsNullOrEmpty(raw) || !FromUi(source, allowedOrigin)) return;
         try {
             var payload = Json.Read(raw);
             if (Json.Text(payload, "type") != "window") return;
             var action = Json.Text(payload, "action");
-            if (action == "drag") {
+            if (companionAction != null) {
+                if (action == "reauth") {
+                    var _ = ReauthAsync();
+                } else if (action == "close" || ManagementRoute(action) ||
+                           action == "hide-pet" || action == "show-pet") {
+                    BeginInvoke(new Action(() => { if (!IsDisposed) companionAction(action); }));
+                }
+            } else if (action == "drag") {
                 ReleaseCapture();
                 SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
             } else if (action == "minimize") {

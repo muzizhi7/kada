@@ -2,13 +2,24 @@ import { join } from "node:path";
 import { z } from "zod";
 import { atomicJson, readJson } from "./util.js";
 
+// Store local calendar boundaries as UTC instants so readers in other time zones
+// agree. End is exclusive. A separate opt-in can include new activity after a fixed window.
+const instant = z.number().int().min(0).max(8640000000000000);
+const historyRange = z.strictObject({
+  from: instant, until: instant.optional(), resumeAt: instant.optional(),
+}).refine(r => (r.until === undefined || r.until > r.from)
+  && (r.resumeAt === undefined || (r.until !== undefined && r.resumeAt >= r.until)));
+export type HistoryRange = z.infer<typeof historyRange>;
+
 // Old grants cover files only. Never infer session permissions from those grants.
 export const selection = z.strictObject({
   guidance: z.boolean(),
   memory: z.boolean(),
+  history: z.boolean().optional(),
+  historyRange: historyRange.optional(),
   sessions: z.boolean().default(false),
   modelSessions: z.boolean().default(false),
-}).refine(value => !value.modelSessions || value.sessions);
+}).refine(value => ((!value.modelSessions && !value.history) || value.sessions) && (!value.historyRange || value.history));
 const consent = z.strictObject({ decision: z.enum(["allowed", "skipped"]), selection, modelDestination: z.string().optional() });
 export type Consent = z.infer<typeof consent>;
 

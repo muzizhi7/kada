@@ -32,7 +32,7 @@ const TARGETS: ReadonlyArray<{ target: McpMountTarget; name: string; format: Con
   { target: "qwen", name: "Qwen Code", format: "json", rel: ".qwen/settings.json", detectRels: [".qwen", ".qwenworkcn"] },
   { target: "qoder", name: "Qoder", format: "json", rel: ".qoder.json", detectRels: [".qoder", ".qoder-cn", ".qoder.json"] },
   { target: "gemini", name: "Gemini CLI", format: "json", rel: ".gemini/settings.json", detectRels: [".gemini"] },
-  { target: "antigravity", name: "Antigravity", format: "json", rel: ".gemini/antigravity/mcp_config.json", detectRels: [".gemini/antigravity", ".antigravity_tools"] },
+  { target: "antigravity", name: "Antigravity", format: "json", rel: ".gemini/config/mcp_config.json", detectRels: [".gemini/antigravity", ".gemini/antigravity-cli", ".antigravity_tools"] },
   { target: "copilot", name: "Copilot CLI", format: "json", rel: ".copilot/mcp-config.json", detectRels: [".copilot"] },
   { target: "cursor", name: "Cursor", format: "json", rel: ".cursor/mcp.json", detectRels: [".cursor"] },
   { target: "opencode", name: "OpenCode", format: "opencode", rel: ".config/opencode/opencode.json", detectRels: [".config/opencode"] },

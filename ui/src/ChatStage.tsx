@@ -1,14 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, CircleCheck, ClipboardCheck, Clock3, Copy, FileText, FolderGit2, LoaderCircle, Play, Plug, ShieldCheck, UsersRound, X } from "lucide-react";
+import { ArrowUpRight, Check, CircleCheck, ClipboardCheck, Clock3, Copy, FileText, FolderGit2, LoaderCircle, Play, ShieldCheck, UsersRound, X } from "lucide-react";
 import { duration, fileName, statusNames, time, usd, type Brief, type Demo, type TaskView, type Transcript } from "./api";
 import { Mascot } from "./Topbar";
 import { useKada } from "./useKada";
 import { Composer } from "./Composer";
+import { ChatMarkdown } from "./ChatMarkdown";
 
 function Welcome() {
-  const { showDialog, navigate, runDemo, busy, liveFeed, activeHandoff, tools } = useKada();
+  const { showDialog, runDemo, busy, liveFeed, activeHandoff } = useKada();
   const latest = liveFeed?.hotCapsules[0];
-  const connected = tools?.connectedCount ?? 0;
   return <div className="start-page">
     <div className="start-body">
       <button className="hero-pet" aria-label="和 Kada 说话" title="和 Kada 说话"
@@ -19,17 +19,12 @@ function Welcome() {
           <path fill="#d5bdf5" d="M33 17h5v5h-5zm132 15h5v5h-5zM9 58h4v4H9z" />
         </svg>
       </button>
-      <h1>{activeHandoff ? "接着上次的工作" : "今天想做点什么？"}</h1>
+      <h1>{activeHandoff ? "核对发给 Kada 的草稿" : "今天想做点什么？"}</h1>
       <Composer />
       {!activeHandoff && <div className="start-links" aria-label="快捷操作">
         <button type="button" onClick={() => showDialog({ kind: "handoff" })}>
-          <FolderGit2 /><strong>接续项目</strong>
+          <FolderGit2 /><strong>预览项目进度</strong>
           <span>{latest ? latest.lastAgent + " · " + latest.project : "从上次的进度继续"}</span>
-          <ArrowUpRight />
-        </button>
-        <button type="button" onClick={() => navigate("connect")}>
-          <Plug /><strong>连接工具</strong>
-          <span>{connected ? "已配置 " + connected + " 个工具" : "接入 Codex、Claude Code 等"}</span>
           <ArrowUpRight />
         </button>
         <button type="button" disabled={!!busy} onClick={runDemo}>
@@ -74,7 +69,7 @@ function DemoDelivery({ result }: { result: Demo }) {
     <div className="card-title"><ClipboardCheck /><h2>示例任务交付</h2>
       <span className={"tag " + (passed ? "success" : "warning")}>{passed ? <><CircleCheck />复核通过</> : result.verdict}</span>
     </div>
-    <p>{summary}</p>
+    <ChatMarkdown text={summary} />
     <div className="subhead"><UsersRound />{result.workerCount} 位协作助手<span>示例模拟</span></div>
     {rows.length ? <ul className="findings">{rows.map(row => <li key={row.name}>
       <span className="mono">{row.name}</span>{row.text}
@@ -172,7 +167,7 @@ function Messages({ task, history }: { task: TaskView; history?: Transcript }) {
   if (!turns.some(turn => turn.user)) turns.unshift({ user: true, text: task.objective });
   if (task.reply && turns.findLast(turn => !turn.user)?.text !== task.reply.text) turns.push({ user: false, text: task.reply.text });
   return turns.map(({ user, text }, index) => <div className={"message " + (user ? "user" : "assistant")} key={index}>
-    {!user && <Mascot size={28} interactive={false} />}<div>{text}</div>
+    {user ? <div>{text}</div> : <><Mascot size={28} interactive={false} /><ChatMarkdown text={text} /></>}
   </div>);
 }
 
@@ -215,9 +210,9 @@ export function ChatStage() {
       {task.status === "awaiting_approval" && task.approval && !task.approval.decision && <Approval key={task.approval.id} approval={task.approval} />}
       {task.delivery && <article className="card delivery">
         <div className="card-title"><ClipboardCheck /><h2>任务交付</h2><span className="tag success">已完成</span></div>
-        <p>{task.delivery.summary}</p>
+        <ChatMarkdown text={task.delivery.summary} />
         {task.delivery.artifacts.map(path => <Artifact key={path} path={path} />)}
-        <h3>验证结果</h3><p>{task.delivery.verification}</p>
+        <h3>验证结果</h3><ChatMarkdown text={task.delivery.verification} />
         <Lines name="前提假设" items={task.delivery.assumptions} />
       </article>}
       <Status task={task} />

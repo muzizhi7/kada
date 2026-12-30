@@ -16,8 +16,10 @@ cp .env.example .env
 
 ```sh
 npm run chat -- --workspace /absolute/path/to/tryout-workspace
-# 或在macOS运行可选的小宠物
+# macOS 和 Windows 都支持项目交接桌宠
 npm run pet
+# macOS 旧版聊天桌宠
+npm run pet:legacy
 ```
 
 在输入框说明目标、资料位置、必须保持的内容和预算。确认说明一次后，普通阶段不必发“继续”。命令型标准可以复用已有测试；自检和未验证范围会分别展示。真实阻塞或预算耗尽时需要处理，系统不会静默补钱。

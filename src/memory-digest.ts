@@ -1,3 +1,4 @@
+import { historyAllowed } from "./history-import.js";
 import { normalizePathKey, sameProjectPath } from "./project-key.js";
 import { join } from "node:path";
 import { parse as parseJsonc, type ParseError } from "jsonc-parser";
@@ -816,6 +817,28 @@ export class MemoryDigest {
     this.liveBus = new LiveMemoryBus(dataDir, this.wiki);
   }
 
+  private async harvest(home: string, options: Parameters<typeof harvestLocalSessions>[1]) {
+    if (!await historyAllowed(this.dataDir)) return harvestLocalSessions(home, options);
+    if ((await this.liveBus.history.report()).phase !== "ready") await this.liveBus.scanOnce(home);
+    const selected = await this.liveBus.history.selected();
+    const result = await harvestLocalSessions(home, { ...options, selected });
+    await this.liveBus.history.check(this.liveBus.history.range);
+    return result;
+  }
+
+  async historyDepth(token?: string) {
+    await this.ensureLoaded();
+    if (!this.deps.aiAvailable?.() || !this.deps.complete || !this.state.includeSessions)
+      throw new Error("请先配置模型并开启会话整理");
+    if (!token) return this.liveBus.history.previewDepth();
+    return this.queue.run(async () => {
+      const controller = this.controller = new AbortController();
+      try {
+        return await this.liveBus.runDepth(token, prompt => this.complete(prompt, controller.signal, true));
+      } finally { this.controller = undefined; }
+    });
+  }
+
   readHookContext() { return readHookContext(this.dataDir); }
 
   private async complete(prompt: string, signal: AbortSignal, includesSessions: boolean) {
@@ -863,7 +886,7 @@ export class MemoryDigest {
     }
     const inventory = await this.discovery.load();
     const activeSkills = inventory.skills.filter(s => !s.disabled);
-    const harvested = await harvestLocalSessions(inventory.home, {
+    const harvested = await this.harvest(inventory.home, {
       maxSessions: 28,
       knownSkills: activeSkills.map(s => s.name),
     });
@@ -874,7 +897,7 @@ export class MemoryDigest {
         installedSkills: inventory.skills,
         skillUsage: harvested.skillUsage,
       }),
-      this.repoAnatomy.rebuild(harvested.projects, harvested.sessions),
+      this.repoAnatomy.rebuild(harvested.projects, await historyAllowed(this.dataDir) ? [] : harvested.sessions),
     ]);
 
     // Seed deterministic, verified runbook / architecture / experiment-ledger atoms for every repo
@@ -1048,7 +1071,7 @@ export class MemoryDigest {
         const access = await sessionAccess(this.dataDir);
         const includeSessions = this.state.includeSessions && (aiReady ? access.model : access.local);
         const harvested = includeSessions
-          ? await harvestLocalSessions(inventory.home, { maxSessions: 10, now }).catch(emptyHarvest)
+          ? await this.harvest(inventory.home, { maxSessions: 10, now }).catch(emptyHarvest)
           : emptyHarvest();
         signal.throwIfAborted();
         if (harvested.projects.length > 0) {
@@ -1390,7 +1413,7 @@ export class MemoryDigest {
         const activeSkills = inventory.skills.filter(s => !s.disabled);
         const includeSessions = this.state.includeSessions && (await sessionAccess(this.dataDir)).model;
         const harvested = includeSessions
-          ? await harvestLocalSessions(inventory.home, { maxSessions: 14, now, knownSkills: activeSkills.map(s => s.name) })
+          ? await this.harvest(inventory.home, { maxSessions: 14, now, knownSkills: activeSkills.map(s => s.name) })
           : emptyHarvest();
         signal.throwIfAborted();
         if (!active.length && !harvested.sessions.length && !harvested.projects.length) {

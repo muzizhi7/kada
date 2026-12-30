@@ -8,8 +8,8 @@ import { useKada, useResource, type Dialog } from "./useKada";
 import { HandoffPicker, HistoryPicker, WorkspacePicker } from "./ChatPickers";
 
 const titles = {
-  workspace: "选择工作区", history: "对话记录", handoff: "接续项目",
-  tools: "确认工具配置", model: "模型设置", sync: "同步规则文件", dream: "记忆清理", automation: "新建定时任务",
+  workspace: "选择工作区", history: "对话记录", handoff: "预览项目进度",
+  tools: "确认 Agent 连接设置", model: "模型设置", sync: "同步规则文件", dream: "记忆清理", automation: "新建定时任务",
   quiet: "安静时段", cancel: "取消任务", copy: "手动复制", refill: "追加预算", makeup: "补跑一次", mcp: "MCP 配置",
   onboarding: "复制内容预览", abtest: "效果对比",
 };
@@ -188,7 +188,7 @@ function ModelSettings() {
         baseUrl: (customUrlOpen || providerId === "custom") ? baseUrl.trim() || undefined : undefined,
       }));
       showDialog(null);
-      setNotice(`已连接 ${providerId}/${effectiveModelId}` + (tab === "chat" && !selection && draft.trim() ? "，草稿已保留，请确认后发送。" : ""));
+      setNotice(`已配置模型 ${providerId}/${effectiveModelId}` + (tab === "chat" && !selection && draft.trim() ? "，草稿已保留，请确认后发送。" : ""));
     });
   }}>
     <div className="field">
@@ -395,7 +395,7 @@ function QuietHours() {
         </select>
       </label>)}
     </div>
-    <p>{settings.timezone}　消息仍会送达收件箱。{quiet.enabled && quiet.start === quiet.end && "开始和结束相同时全天静音。"}</p>
+    <p>{settings.timezone}　消息仍会送达「消息与待办」。{quiet.enabled && quiet.start === quiet.end && "开始和结束相同时全天静音。"}</p>
     <Footer>保存设置</Footer>
   </form>;
 }
@@ -482,7 +482,7 @@ function CreateAutomation() {
         {!!days && <label className="field">次数<input type="number" min={1} max={10000} value={count || ""} required onChange={e => setCount(Number(e.target.value))} /></label>}
       </div>
       {needsModel && <p className="note">请先在模型设置中配置模型。</p>}
-      {needsMemory && <p className="note">请先在「我的画像」中启用本机记忆。</p>}
+      {needsMemory && <p className="note">请先在「设置」中选择允许读取的资料。</p>}
       <Footer disabled={needsModel || needsMemory || (kind !== "dream" && !objective.trim())}>预览</Footer>
     </>}
   </form>;
@@ -542,7 +542,8 @@ function McpConnect() {
       await copy(json, `已生成并复制 kada-${res.agent} 的 MCP 配置`);
     });
   }}>
-    <p>为支持 stdio MCP 的 Agent 生成专属本机接入配置，让它按当前项目动态读取画像（<code>memory_profile</code> / <code>memory_context</code>）。</p>
+    <p>为支持 stdio MCP 的 Agent 生成项目配置。复制后，粘贴到该 Agent 的 MCP 配置文件并重启它，即可按需查询项目记忆。</p>
+    <p>当前工作区 <code>{workspace}</code></p>
     <div className="field">
       <span>目标 Agent</span>
       <div className="provider-chips">
@@ -591,9 +592,9 @@ function OnboardingPack() {
   return <form onSubmit={e => {
     e.preventDefault();
     if (!pack?.markdown) return;
-    void copy(pack.markdown, "已复制新 Agent 入职上下文，直接粘贴即可让它认识你").then(() => showDialog(null));
+    void copy(pack.markdown, "已复制个人介绍，请粘贴到目标 Agent 的新对话中。").then(() => showDialog(null));
   }}>
-    <p>把下面这段精炼上下文直接发给任意新 Agent（ChatGPT、Claude、Cursor、WorkBuddy 或新 CLI），让它第一句就了解你的背景与习惯。</p>
+    <p>选择要带到新对话里的内容。核对后复制，粘贴到目标 Agent 的新对话中再发送。Kada 不会自动发送。</p>
     <div className="fields">
       <label className="field">附带项目背景
         <select value={selectedProject} onChange={e => setSelectedProject(e.target.value)}>
@@ -605,7 +606,7 @@ function OnboardingPack() {
     <label className="choice">
       <input type="checkbox" checked={includeSummary} disabled={!memory?.understanding?.text}
         onChange={e => setIncludeSummary(e.target.checked)} />
-      附带 AI 个人背景摘要{!memory?.understanding?.text ? "（尚未生成画像）" : ""}
+      附带个人背景摘要{!memory?.understanding?.text ? "（尚未生成摘要）" : ""}
     </label>
     {selectedProject && <label className="choice">
       <input type="checkbox" checked={includeHandoffs} onChange={e => setIncludeHandoffs(e.target.checked)} />
@@ -613,11 +614,11 @@ function OnboardingPack() {
     </label>}
     <div className="preview">
       {pack ? <>
-        <h3>入职上下文预览 · {pack.itemCount} 条 · {(pack.bytes / 1024).toFixed(1)} KB</h3>
+        <h3>个人介绍预览 · {pack.itemCount} 条 · {(pack.bytes / 1024).toFixed(1)} KB</h3>
         <pre>{pack.markdown}</pre>
-      </> : <p role="status">正在组装入职上下文…</p>}
+      </> : <p role="status">正在准备个人介绍…</p>}
     </div>
-    <Footer disabled={!pack || pack.itemCount === 0}>一键复制入职上下文</Footer>
+    <Footer disabled={!pack || pack.itemCount === 0}>复制个人介绍</Footer>
   </form>;
 }
 
@@ -654,7 +655,7 @@ function AbTestLab() {
   }
 
   return <form className="ab-form" onSubmit={e => void runTest(e)}>
-    <p>同一个问题，同时发给「完全不认识你的裸模型」与「刚接入 Kada 记忆的新 Agent」，直接看行为差距。</p>
+    <p>Kada 会把同一个问题发给已配置的模型两次，其中一次附带相关记忆。对比两次回答，可能产生模型费用。</p>
     <div className="ab-presets">
       {presets.map((p, i) => <button key={i} type="button" className={"provider-chip" + (prompt === p ? " active" : "")}
         onClick={() => { setPrompt(p); if (i === 2 && topProj) setProject(topProj.path || topProj.key); }}>
@@ -664,7 +665,7 @@ function AbTestLab() {
     <div className="fields">
       <label className="field">测试场景范围
         <select value={project} onChange={e => setProject(e.target.value)}>
-          <option value="">全局名片（新 Agent 默认状态）</option>
+          <option value="">通用个人介绍</option>
           {projects.map(p => <option key={p.key} value={p.path || p.key}>带上项目：{p.label}</option>)}
         </select>
       </label>
@@ -676,20 +677,19 @@ function AbTestLab() {
     <div className="actions">
       <button type="submit" className="primary" disabled={testing || !prompt.trim() || !portrait.model}>
         {testing ? <LoaderCircle className="spin" /> : <Sparkles />}
-        {testing ? "正在并行对比两个新 Agent…" : (portrait.model ? "开始 A/B 盲测" : "请先配置模型")}
+        {testing ? "正在生成两份回答…" : (portrait.model ? "开始对比" : "请先配置模型")}
       </button>
     </div>
     {result && <div className="ab-grid">
       <div className="ab-col">
         <div className="ab-col-head">
-          <strong>裸模型（不认识你）</strong>
-          <span className="mini-badge">无记忆</span>
+          <strong>未附带记忆</strong>
         </div>
         <p>{result.baseline}</p>
       </div>
       <div className="ab-col kada">
         <div className="ab-col-head">
-          <strong>接入 Kada 记忆的新 Agent</strong>
+          <strong>附带 Kada 记忆</strong>
           <span className="mini-badge live">注入 {result.packItems} 条 · {(result.packBytes / 1024).toFixed(1)} KB</span>
         </div>
         <p>{result.withKada}</p>
@@ -699,9 +699,9 @@ function AbTestLab() {
 }
 
 function ReviewTools({ items, connect, channel }: Extract<Dialog, { kind: "tools" }>) {
-  const { run, reload, showDialog, setNotice } = useKada();
-  const operation = connect ? "接入" : "断开";
-  const labels = { hooks: "Hook", mcp: "MCP", rules: "规则" };
+  const { run, reload, showDialog, setNotice, setTrialAgent, tab } = useKada();
+  const operation = connect ? "连接" : "断开";
+  const labels = { hooks: "自动提供进度 (Hooks)", mcp: "按需查询记忆 (MCP)", rules: "同步规则文件" };
   return <form onSubmit={event => {
     event.preventDefault();
     void run("tool-all", async () => {
@@ -722,21 +722,25 @@ function ReviewTools({ items, connect, channel }: Extract<Dialog, { kind: "tools
         throw error;
       }
       showDialog(null);
-      const review = connect && channel !== "mcp" && items.some(t => t.target === "codex")
-        ? "在 Codex 输入 /hooks，逐项检查并信任 Kada 命令，再开新对话。" : "请重启对应工具并检查新对话。";
-      setNotice(items.map(item => item.name).join("、") + (connect ? " 配置已写入。" : " 已断开。") + review);
+      if (connect && items[0] && tab === "connect") {
+        setTrialAgent(items[0].target);
+        document.getElementById("stage")?.scrollTo(0, 0);
+      }
+      setNotice(items.map(item => item.name).join("、") + (connect
+        ? " 配置已保存。" : channel ? " 已关闭这项功能。请重启 Agent。" : " 已断开。请重启 Agent。"));
     });
   }}>
+    {import.meta.env.VITE_KADA_ISOLATED === "1" && <p><strong>当前是隔离体验环境。修改只保存在这里，不影响你日常使用的 Agent。</strong></p>}
     <p>{operation}前请检查涉及的文件。现有文件修改前会备份到 ~/.kada/backups/tools/，备份可能包含密钥。</p>
-    {connect && channel !== "hooks" && <p>全局 MCP 为只读，可读取所有工作区的工作记忆（*）。仅需单个项目时，请取消并使用项目级 MCP 授权。</p>}
-    {connect && <p>工具收到的内容可能随请求发送给该工具的模型。可在这里断开连接，已发送的内容无法撤回。</p>}
+    {connect && channel !== "hooks" && <p>全局 MCP 为只读，可读取所有工作区的工作记忆。若只想授权当前项目，请取消并在「高级设置」里选择「生成项目 MCP 配置」。</p>}
+    {connect && <p>Agent 可能把收到的内容随请求发给它使用的模型。可在这里断开连接，已发送的内容无法撤回。</p>}
     {!connect && <p>只移除 Kada 托管的配置，保留本地历史和单独的项目授权。</p>}
     {items.map(item => <section key={item.target} style={{overflowWrap: "anywhere"}}>
       <strong>{item.name}</strong>
       {(Object.keys(labels) as (keyof typeof labels)[]).map(key => {
         const state = item.channels[key];
         if (!state || (channel && channel !== key)) return null;
-        return <p key={key}>{labels[key]} · {state.enabled ? "已启用" : "未启用"}<br /><code>{state.file}</code></p>;
+        return <p key={key}>{labels[key]} · {state.enabled ? "当前已启用" : "当前未启用"}<br /><code>{state.file}</code></p>;
       })}
       {item.warnings?.map(w => <p role="alert" key={w}>{w}</p>)}
     </section>)}
@@ -759,7 +763,7 @@ function Contents({ dialog }: { dialog: Dialog }) {
     case "quiet": return <QuietHours />;
     case "automation": return <CreateAutomation />;
     case "copy": return <>
-      <p>无法访问剪贴板，请选中下方内容并按 Ctrl + C。</p>
+      <p>无法访问剪贴板，请选中下方内容后手动复制。</p>
       <textarea aria-label="复制内容" rows={8} readOnly value={dialog.text} onFocus={e => e.target.select()} />
     </>;
     case "cancel": case "refill": case "makeup": return <ConfirmTask {...dialog} />;

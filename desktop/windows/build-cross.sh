@@ -10,6 +10,7 @@ refs=${KADA_NET48_REFS:?Set KADA_NET48_REFS to the .NET Framework 4.8 reference 
 mkdir -p "$output"
 set -- -noconfig -nostdlib+ -nologo -target:winexe -platform:anycpu -optimize+ -deterministic+ \
     -langversion:5 -codepage:65001 "-out:$output/KadaPet.exe"
+if [ -f "$here/kada.ico" ]; then set -- "$@" "-win32icon:$here/kada.ico"; fi
 for lib in mscorlib System System.Core System.Windows.Forms System.Drawing System.Net.Http System.Web.Extensions; do
     set -- "$@" "-reference:$refs/$lib.dll"
 done

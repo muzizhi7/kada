@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import { ArrowRight, ChevronRight, Copy, Folder, FolderGit2, MessageSquare, RefreshCw } from "lucide-react";
-import { request, statusNames, time, type Portrait } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, Check, ChevronRight, Copy, Folder, FolderGit2, MessageSquare, RefreshCw } from "lucide-react";
+import { readHandoff, statusNames, time, type HotCapsule } from "./api";
 import { native, pickWorkspace } from "./native";
-import { useKada } from "./useKada";
+import { useKada, useResource } from "./useKada";
 
 export function WorkspacePicker() {
   const { workspace, changeWorkspace, meta, showDialog, liveFeed } = useKada();
@@ -53,50 +53,128 @@ export function HistoryPicker() {
   </>;
 }
 
-export function HandoffPicker() {
-  const { liveFeed, memoryOn, portrait, setPortrait, busy, run, scanLiveFeed, copyHotCapsule, showDialog, navigate, prepareHandoff } = useKada();
-  const [agreed, setAgreed] = useState(false);
-  const enabled = memoryOn && portrait.selection.sessions;
-  const sources = liveFeed?.hotCapsules ?? [];
-  const setup = () => { showDialog(null); navigate("connect"); };
-  if (portrait.decision === "disabled") return <p>本地服务已关闭环境扫描。请在配置中开启 discovery 后重试。</p>;
-  if (!enabled) return <div className="consent handoff-access">
-    <p>从 Codex、Claude Code 等工具接着做。你可以先查看项目进展，再决定是否把草稿发给模型。</p>
-    <label className="choice">
-      <input type="checkbox" checked={agreed} disabled={!!busy} onChange={event => setAgreed(event.target.checked)} />
-      <span>读取本机会话与项目现场
-        <small>每 30 秒检查近期对话、仓库文档和 Git 状态。已接入的工具可能把相关内容发给各自的模型。可随时在「连接工具」撤销授权。</small>
-      </span>
-    </label>
-    <div className="picker-actions">
-      <button disabled={!!busy} onClick={setup}>选择资料</button>
-      <button className="primary" disabled={!agreed || !!busy} onClick={() => run("handoff-access", async () => {
-        // Preserve grants from other windows, never opt the user into additional sources.
-        const current = await request<Portrait>("portrait");
-        if (current.decision === "allowed" && current.selection.sessions) return setPortrait(current);
-        const previous = current.decision === "allowed" ? current.selection : { guidance: false, memory: false };
-        setPortrait(await request<Portrait>("portrait", {
-          action: "allow", selection: { ...previous, sessions: true, modelSessions: false },
-        }));
-      })}>{busy ? "正在开启…" : "开启并扫描"}<ArrowRight /></button>
+function HandoffPreview({ source, setup, agentName }: { source: HotCapsule; setup: () => void; agentName?: string }) {
+  const { busy, run, prepareHandoff, tab, tools } = useKada();
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<"ready" | "changed" | "copied" | "manual">("ready");
+  const field = useRef<HTMLTextAreaElement>(null);
+  const preview = useResource(source.id + ":" + attempt, 0, () => readHandoff(source));
+  const pack = preview?.value;
+  const copying = busy === "copy-capsule";
+  const recipient = agentName || "你常用的 Agent";
+  const shortcut = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl+";
+  function copy() {
+    if (!pack) return;
+    void run("copy-capsule", async () => {
+      setResult("ready");
+      // Recheck consent and never copy a background update the user hasn't seen.
+      const current = await readHandoff(source);
+      if (current.markdown !== pack.markdown) {
+        setResult("changed");
+        setAttempt(last => last + 1);
+        return;
+      }
+      if (!field.current) return;
+      try {
+        await navigator.clipboard.writeText(pack.markdown);
+        setResult("copied");
+      } catch {
+        field.current?.focus();
+        field.current?.select();
+        setResult("manual");
+      }
+    }, false);
+  }
+  if (preview?.error) return <div className="transfer-failure">
+    <p className="error-text" role="alert">{preview.error}</p>
+    <button className="secondary" onClick={() => setAttempt(last => last + 1)}><RefreshCw />重新读取</button>
+    <button onClick={setup}>检查 Agent 连接与权限</button>
+  </div>;
+  if (!pack) return <p role="status">正在读取「{source.project}」的项目进度…</p>;
+  const { capsule } = pack;
+  return <>
+    <div className="transfer-title">
+      <h3>{capsule.project}</h3>
+      <p>来自 {capsule.lastAgent} · {time(capsule.updatedAt)}{capsule.branch && " · " + capsule.branch}</p>
     </div>
+    <textarea className="transfer-text" aria-label="要复制的项目进度原文" value={pack.markdown} readOnly ref={field} />
+    <p className={"transfer-status " + result} role="status">
+      {result === "copied" ? `进度已复制，尚未发送。在 ${recipient} 中打开「${capsule.project}」，新建对话，按 ${shortcut}V 粘贴。可以接着问「下一步做什么？」` :
+        result === "manual" ? `无法写入剪贴板。请按 ${shortcut}C 复制选中的进度，再到 ${recipient} 的新对话中粘贴。` :
+        result === "changed" ? "项目进度有变，尚未复制。请核对更新后的内容再复制。" :
+        <>核对后，复制到 {recipient} 的新对话里。Kada 不会自动发送。</>}
+    </p>
+    <div className="actions transfer-actions">
+      {capsule.projectPath && <button className="secondary" disabled={!!busy} onClick={() => prepareHandoff(source.id)}>
+        <MessageSquare />{busy === "prepare-handoff" ? "正在准备草稿…" : "在 Kada 中起草"}
+      </button>}
+      <button className="primary" disabled={!!busy} onClick={copy}>
+        {result === "copied" ? <Check /> : <Copy />}
+        {copying ? "正在复制…" : result === "copied" ? "再次复制项目进度" : "复制项目进度"}
+      </button>
+    </div>
+    {tab !== "connect" && <button className="accent transfer-connection" disabled={!!busy} onClick={setup}>
+      {tools?.connectedCount ? "看看已配置的 Agent 怎么用" : "让 Agent 在新对话中查询记忆"}<ChevronRight />
+    </button>}
+  </>;
+}
+
+export function HandoffPicker() {
+  const { dialog, liveFeed, memoryOn, portrait, busy, scanLiveFeed, showDialog, navigate, setSelectedProject, loadError, tab } = useKada();
+  const { id, agentName } = dialog?.kind === "handoff" ? dialog : {};
+  const sources = liveFeed?.hotCapsules ?? [];
+  const selected = sources.find(c => c.id === id);
+  const lastId = useRef(id);
+  const back = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (id !== lastId.current) {
+      if (id) back.current?.focus();
+      else list.current?.querySelectorAll("button").forEach(item => {
+        if (item.value === lastId.current) item.focus();
+      });
+      lastId.current = id;
+    }
+  }, [id]);
+  const setup = () => {
+    if (selected) setSelectedProject("capsule:" + selected.id);
+    showDialog(null);
+    navigate(memoryOn && !portrait.selection.sessions ? "updates" : "connect");
+  };
+  if (portrait.decision === "disabled") return <p>本地服务已关闭环境扫描。请在配置中开启 discovery 后重试。</p>;
+  if (!memoryOn || !portrait.selection.sessions) return <div className="transfer-failure">
+    <p>先允许 Kada 读取「本机会话与项目进度」，就能选择项目并复制进度。手动复制无需连接 Agent 或配置模型。</p>
+    <button className="primary" disabled={!!busy} onClick={setup}>选择资料</button>
+  </div>;
+  if (id) return <div className="transfer-preview">
+    <button ref={back} className="transfer-back" disabled={!!busy} onClick={() => showDialog({ kind: "handoff", agentName })}>
+      <ArrowLeft />选择其他项目
+    </button>
+    {selected ? <HandoffPreview key={id} source={selected} setup={setup} agentName={agentName} /> :
+      <p role="status">{!liveFeed ? loadError || "正在读取项目进度…" : "这条进度已不在最近记录中，请返回列表重新选择。"}</p>}
   </div>;
   return <>
-    <p role="status">{!liveFeed ? "正在查找本机项目…" : sources.length ? "选择要继续的项目。内容会先放入可编辑的草稿。" : "还没找到项目。请先在支持的工具中保存一次对话，再扫描本机会话。"}</p>
-    <div className="picker-list">
-      {sources.map(c => <section className="source-entry" key={c.id}>
-        <strong><FolderGit2 />{c.project}</strong>
-        <small>{c.lastAgent} · {c.branch && c.branch + " · "}{time(c.updatedAt)}</small>
-        <code>{c.projectPath}</code>
-        <p>{c.lastOutcome || c.recentRequests.at(-1)}</p>
-        <div className="actions">
-          <button disabled={!!busy} onClick={() => copyHotCapsule(c.id, c.project)}><Copy />复制交接</button>
-          {c.projectPath && <button className="secondary" disabled={!!busy} onClick={() => prepareHandoff(c.id)}>放入新对话<ArrowRight /></button>}
-        </div>
-      </section>)}
+    <p role="status">{!liveFeed ? loadError || "正在查找本机项目…" : sources.length ? "选择项目，预览可复制到 Agent 新对话里的进度。" : "尚未发现项目进度。先在 Codex 或 Claude Code 里保存一段项目对话，再扫描本机会话。"}</p>
+    <div ref={list} className="picker-list transfer-list">
+      {sources.map(c => <button key={c.id} value={c.id} disabled={!!busy} onClick={() => {
+        if (agentName) setSelectedProject("capsule:" + c.id);
+        showDialog({ kind: "handoff", id: c.id, agentName });
+      }}>
+        <FolderGit2 />
+        <span>
+          <strong>{c.project}</strong>
+          <small>{c.lastAgent} · {time(c.updatedAt)}{c.branch && " · " + c.branch}</small>
+          {sources.some(other => other.id !== c.id && other.project === c.project) && <code>{c.projectPath}</code>}
+          <span className="transfer-summary">{c.lastOutcome || c.recentRequests.at(-1)}</span>
+        </span>
+        <ChevronRight />
+      </button>)}
     </div>
-    <div className="picker-actions"><button onClick={setup}>管理连接</button>
-      <button className="secondary" disabled={!!busy} onClick={scanLiveFeed}><RefreshCw className={busy ? "spin" : ""} />立即扫描</button>
+    <div className="actions transfer-actions">
+      {tab !== "connect" && <button onClick={setup} disabled={!!busy}>连接 Agent</button>}
+      <button className="secondary" disabled={!!busy} onClick={scanLiveFeed}>
+        <RefreshCw className={busy === "live-scan" ? "spin" : ""} />立即扫描
+      </button>
     </div>
   </>;
 }

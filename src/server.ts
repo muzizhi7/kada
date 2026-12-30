@@ -1,3 +1,4 @@
+import { previewHistory } from "./history-import.js";
 import { createServer, type IncomingMessage } from "node:http";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -87,6 +88,8 @@ export async function serve(config: Config, options?: RuntimeOptions) {
     return supplied.length === expected.length && timingSafeEqual(supplied, expected);
   };
   let ready = false;
+  const uiHost = `127.0.0.1:${config.port}`;
+  const uiOrigin = `http://${uiHost}`;
   const server = createServer(async (req, res) => {
     const send = (status: number, data: unknown) => {
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
@@ -94,7 +97,7 @@ export async function serve(config: Config, options?: RuntimeOptions) {
     };
     try {
       if (!ready || !runtime) return send(503, { error: "Runtime is starting" });
-      const url = new URL(req.url ?? "/", `http://127.0.0.1:${config.port}`);
+      const url = new URL(req.url ?? "/", uiOrigin);
       if (url.pathname === "/health" && req.method === "GET") return send(200, { status: "ok", version: VERSION, buildId: BUILD_ID, capabilities: ["ordinary-chat", "work-memory-view", "memory-portrait", "web-ui"] });
       if (req.method === "GET" && url.pathname in UI_ASSETS) {
         if (url.pathname === "/" && url.searchParams.has("s")) {
@@ -126,10 +129,16 @@ export async function serve(config: Config, options?: RuntimeOptions) {
         return;
       }
       const bearer = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
-      const cookieSid = parseCookie(req.headers.cookie, "kada_ui");
-      const authorized = tokenMatches(bearer) || sessionValid(cookieSid);
-      if (!authorized) return send(401, { error: "Unauthorized" });
-      if (req.headers.origin && req.headers.origin !== `http://127.0.0.1:${config.port}`) return send(403, { error: "Cross-origin requests are not allowed" });
+      const uiSession = sessionValid(parseCookie(req.headers.cookie, "kada_ui"));
+      if (!tokenMatches(bearer) && !uiSession) return send(401, { error: "Unauthorized" });
+      if (req.headers.origin && req.headers.origin !== uiOrigin) {
+        // A browser may omit the loopback port from Origin. Require the exact
+        // console URL and browser-supplied same-origin metadata in that case.
+        const localUi = uiSession && req.headers.origin === "http://127.0.0.1" &&
+          req.headers.host === uiHost && req.headers.referer === uiOrigin + "/" &&
+          req.headers["sec-fetch-site"] === "same-origin" && req.headers["sec-fetch-mode"] === "same-origin";
+        if (!localUi) return send(403, { error: "Cross-origin requests are not allowed" });
+      }
       if (req.headers["sec-fetch-site"] === "cross-site") return send(403, { error: "Cross-site requests are not allowed" });
       if (url.pathname === "/v1/ui-session" && req.method === "POST") {
         if (!tokenMatches(bearer)) return send(401, { error: "UI session creation requires daemon token" });
@@ -138,7 +147,7 @@ export async function serve(config: Config, options?: RuntimeOptions) {
         const nonce = randomBytes(24).toString("hex");
         uiNonces.set(nonce, now + 60_000);
         if (uiNonces.size > 32) uiNonces.delete(uiNonces.keys().next().value!);
-        return send(200, { url: `http://127.0.0.1:${config.port}/?s=${nonce}` });
+        return send(200, { url: `${uiOrigin}/?s=${nonce}` });
       }
       if (url.pathname === "/v1/ui-meta" && req.method === "GET") {
         const defaultWorkspace = join(config.dataDir, "workspace");
@@ -209,6 +218,37 @@ export async function serve(config: Config, options?: RuntimeOptions) {
       if (url.pathname === "/v1/environment/hooks-install" && req.method === "POST") return send(200, await runtime.hookAction(await body(req)));
       if (url.pathname === "/v1/environment/tools" && req.method === "GET") return send(200, await runtime.toolsStatus());
       if (url.pathname === "/v1/environment/tools" && req.method === "POST") return send(200, await runtime.toolAction(await body(req)));
+      if (url.pathname === "/v1/environment/history" && (req.method === "GET" || req.method === "POST")) {
+        const input = req.method === "POST" ? await body(req) : {};
+        if (portrait.status().decision === "disabled") return send(403, { error: "本机扫描已关闭" });
+        if (input.action === "preview") return send(200, await previewHistory(runtime.discovery.home));
+        const bus = runtime.digest.liveBus;
+        await bus.history.check();
+        if (req.method === "GET") return send(200, await bus.history.report());
+        if (input.action === "depth-preview") {
+          await bus.scanOnce(runtime.discovery.home);
+          return send(200, await runtime.digest.historyDepth());
+        }
+        if (input.action === "depth" && typeof input.token === "string" && input.token && input.confirmed === true) {
+          try { return send(200, await runtime.digest.historyDepth(input.token)); }
+          catch { return send(400, { error: "深度整理中断，请检查模型与授权。已完成的批次会保留，可重新预览后继续。" }); }
+        }
+        const offset = typeof input.offset === "number" && Number.isSafeInteger(input.offset) && input.offset > 0 ? input.offset : 0;
+        if (input.action === "search" && typeof input.query === "string" && input.query.length <= 300) {
+          return send(200, await bus.history.search(input.query, offset, {
+            project: typeof input.project === "string" ? input.project : undefined,
+            session: typeof input.session === "string" ? input.session : undefined,
+            provider: typeof input.provider === "string" ? input.provider : undefined,
+          }));
+        }
+        if (input.action === "refresh") {
+          void bus.scanOnce(runtime.discovery.home).catch(() => {});
+          return send(200, { started: true });
+        }
+        if (input.action === "timeline" && typeof input.id === "string" && /^[a-f0-9]{16}$/.test(input.id))
+          return send(200, await bus.history.timeline(input.id, offset));
+        return send(400, { error: "未知的历史记录操作" });
+      }
       if (url.pathname === "/v1/environment/live-feed" && req.method === "GET") return send(200, await runtime.liveFeedStatus());
       if (url.pathname === "/v1/environment/live-feed" && req.method === "POST") return send(200, await runtime.liveFeedAction(await body(req)));
       if (url.pathname === "/v1/environment/dossiers" && req.method === "GET") return send(200, await runtime.dossiersStatus());

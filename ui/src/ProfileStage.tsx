@@ -1,13 +1,16 @@
-import { projectKey, recordKey } from "../../src/project-key";
+import { SyncConsent } from "./SyncConsent";
+import { projectLabel } from "./project-data";
+import { ProjectTree } from "./ProjectTree";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight, BookOpen, Check, ChevronDown, Copy, Cpu, Eraser, FileText, FlaskConical,
   FolderGit2, FolderPlus, HardDrive, History, Layers, LoaderCircle, Palette, Pencil,
-  Plug, Plus, RotateCcw, Search, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Wand2, Workflow, X,
+  Plus, RefreshCw, RotateCcw, Undo2, Search, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Wand2, Workflow, X,
 } from "lucide-react";
-import { errorText, request, time, type AtomKind, type ContinuityEntry, type DiscoveredRepo, type Fact, type HybridRecallResult, type MemoryAtom, type PlaybookItem, type PlaybookTopic, type SyncTargetItem, type UnifiedToolsStatus, type WikiPageMeta } from "./api";
+import { errorText, request, time, type AtomKind, type Fact, type HybridRecallResult, type PlaybookItem, type SyncTargetItem, type UnifiedToolsStatus, type WikiPageMeta } from "./api";
 import { BrandIcon } from "./BrandIcon";
-import type { HotCapsule } from "./api";
+import { agentUse } from "./agent-guide";
+import { AgentGuide, isolated, trial } from "./AgentGuide";
 import { useKada, useResource } from "./useKada";
 
 const targetMeta: Record<SyncTargetItem["target"], { name: string; file: string }> = {
@@ -64,16 +67,6 @@ function shortDirtyFile(raw: string): string {
   return `${code} …/${parts.slice(-2).join("/")}${statPart}`;
 }
 
-function projectLabel(project?: string): string {
-  if (!project) return "全局";
-  if (project.startsWith("claude:")) {
-    const raw = project.slice("claude:".length);
-    const parts = raw.split("--").filter(Boolean);
-    return parts.at(-1) || raw;
-  }
-  return project.split(/[\\/]/).filter(Boolean).at(-1) || project;
-}
-
 function splitRuleDimension(text: string): { dim: string; body: string } {
   const m = /^【([^】]{2,14})】\s*(.*)$/s.exec(text.trim());
   if (!m) return { dim: "其他", body: text };
@@ -99,42 +92,59 @@ function Toggle({ checked, disabled, onChange, label }: {
   </button>;
 }
 
-function HandoffSteps({ current }: { current: number }) {
-  return <ol className="handoff-steps" aria-label="跨工具交接步骤">
-    {["选择资料", "配置工具", "验证交接"].map((label, index) =>
-      <li key={label} aria-current={index === current ? "step" : undefined} className={index < current ? "done" : ""}>
-        <span>{index < current ? <Check /> : index + 1}</span>{label}
-      </li>)}
-  </ol>;
-}
-
-function Consent() {
+export function Consent({ onBack }: { onBack?: () => void }) {
   const { run, portrait, setPortrait, setNotice, busy, memoryOn, liveFeed, digest, tools, showDialog, revision, reload, navigate, tab } = useKada();
   const [selection, setSelection] = useState(portrait.selection);
   const [inspect, setInspect] = useState(false);
   const connectionCheck = useResource(!memoryOn && inspect ? "existing-tools" : "", revision, () => request<UnifiedToolsStatus>("environment/tools"));
   const connections = connectionCheck?.value;
-  const disabled = portrait.decision === "disabled";
+  const disabled = portrait.decision === "disabled" || !!busy;
+  const setup = !!onBack || tab === "connect";
   useEffect(() => { setSelection(portrait.selection); }, [portrait.selection]);
   function save(action: "allow" | "skip") {
     void run("consent", async () => {
-      setPortrait(await request("portrait", { action, selection, model: portrait.model, baseUrl: portrait.baseUrl }));
-      if (!memoryOn && action === "allow" && selection.sessions) {
-        navigate("connect");
-        return;
+      const saved = await request<typeof portrait>("portrait", { action, selection, model: portrait.model, baseUrl: portrait.baseUrl });
+      if (setup && action === "allow" && saved.decision === "allowed" && saved.selection.sessions) {
+        try {
+          await request("environment/live-feed", { action: "scan" });
+        } finally {
+          setPortrait(saved);
+          navigate("home");
+          document.getElementById("stage")?.scrollTo(0, 0);
+        }
+      } else if (action === "skip") {
+        setPortrait(saved);
+        setNotice("已停止扫描。原来的资料仍保存在这台电脑上。");
+      } else if (setup) {
+        setPortrait(saved);
+        if (onBack) navigate("me");
+        setNotice("已保存。可在设置中允许读取本机会话，查找项目进度。");
+      } else {
+        setPortrait(saved);
+        setNotice("已保存资料权限");
       }
-      setNotice(action === "skip" ? "已停止本地发现和会话扫描，已有数据保留在本机" : memoryOn ? "隐私设置已保存" : "已加载所选来源，可在「连接工具」中设置工具");
     });
   }
-  return <article className={"card consent" + (!memoryOn ? " first-consent" : "")}>
-    {!memoryOn && <HandoffSteps current={0} />}
-    <div className="card-title"><HardDrive /><h2>{memoryOn ? "隐私与数据来源" : "选择 Kada 可以读取的内容"}</h2></div>
-    <p>{tab === "connect" ? "要在不同工具间接续项目，请勾选「读取本机会话与项目现场」。本机交接无需配置模型。" :
-      "选择想让 Kada 记住的资料。你可以随时在「连接工具」中调整或撤销授权。"}</p>
+  return <article id="data-access" className={"card consent" + (setup ? " first-consent" : "")}>
+    <div className="card-title"><HardDrive /><h2>{setup ? "允许 Kada 读取哪些资料？" : "资料与权限"}</h2></div>
+    <p>{setup ? "勾选「本机会话与项目进度」后，Kada 会在本机查找项目，整理后显示结果。可随时在设置中撤销。"
+      : "只读取勾选的资料。整理本机进度和连接 Agent 都无需给 Kada 配置模型。"}</p>
+    <label className="choice">
+      <input type="checkbox" checked={selection.sessions} disabled={disabled}
+        onChange={e => setSelection({ ...selection, sessions: e.target.checked, history: e.target.checked && selection.history, historyRange: e.target.checked ? selection.historyRange : undefined, modelSessions: e.target.checked && selection.modelSessions })} />
+      <span>本机会话与项目进度
+        <small>在后台检查 Codex、Claude Code、Antigravity、Pi、Qoder 和 QwenWork 的{selection.history ? "所选日期内的历史对话" : "近期对话"}、仓库文档与 Git 状态。历史对话变动后自动更新，每 30 秒定期检查。已连接的 Agent 可以获取相关内容，并可能发给各自的模型。</small>
+      </span>
+    </label>
+    {portrait.selection.history && selection.sessions && <label className="choice">
+      <input type="checkbox" checked={!!selection.history} disabled={disabled}
+        onChange={e => setSelection({ ...selection, history: e.target.checked, historyRange: e.target.checked ? portrait.selection.historyRange : undefined })} />
+      <span>按首页选择的时间整理历史<small>可在首页调整日期。取消后切换为近期对话，近期对话可能超出原先选择的范围。</small></span>
+    </label>}
     <label className="choice">
       <input type="checkbox" checked={selection.guidance} disabled={disabled}
         onChange={e => setSelection({ ...selection, guidance: e.target.checked })} />
-      <span>工具规则文件<small>Codex、Claude Code、Antigravity、Cursor 等工具的规则说明</small></span>
+      <span>Agent 规则文件<small>Codex、Claude Code、Antigravity、Cursor 等 Agent 的规则说明</small></span>
     </label>
     <label className="choice">
       <input type="checkbox" checked={selection.memory} disabled={disabled}
@@ -142,18 +152,11 @@ function Consent() {
       <span>项目与历史笔记<small>从记忆文件和已导入的笔记提取工作偏好与项目背景</small></span>
     </label>
     <label className="choice">
-      <input type="checkbox" checked={selection.sessions} disabled={disabled}
-        onChange={e => setSelection({ ...selection, sessions: e.target.checked, modelSessions: e.target.checked && selection.modelSessions })} />
-      <span>读取本机会话与项目现场
-        <small>每 30 秒检查 Codex、Claude Code、Antigravity、Pi、Qoder 和 QwenWork 的近期对话、仓库文档与 Git 状态。已接入的工具可获得相关上下文，并可能发送给各自的模型。</small>
-      </span>
-    </label>
-    <label className="choice">
       <input type="checkbox" checked={selection.modelSessions} disabled={disabled || !selection.sessions || !portrait.model}
         onChange={e => setSelection({ ...selection, modelSessions: e.target.checked })} />
       <span>允许把对话片段发给当前模型
-        <small>{portrait.model ? <>手动更新画像、定时整理或对比测试时，可把对话片段、项目资料或摘要发送给 {portrait.model}{portrait.baseUrl ? " (" + portrait.baseUrl + ")" : ""}，可能产生费用。</> : "需先配置模型。不开启也可在本机接力。"}
-          {digest?.includeSessions === false && "「自动更新」中的「同步近期对话进展」已关闭，整理时将跳过会话。"}
+        <small>{portrait.model ? <>手动整理偏好、定时整理或对比测试时，可把对话片段、项目资料或摘要发送给 {portrait.model}{portrait.baseUrl ? " (" + portrait.baseUrl + ")" : ""}，可能产生费用。</> : "需先配置模型。不开启也可以在本机交接。"}
+          {digest?.includeSessions === false && "「定时整理」中的「同步近期对话进展」已关闭，整理时将跳过会话。"}
         </small>
       </span>
     </label>
@@ -161,21 +164,21 @@ function Consent() {
     <details>
       <summary>资料保存在哪里，如何停用？</summary>
       <small>扫描结果保存在本机数据目录（通常为 ~/.kada 或 .harness）。调用模型整理时，所选规则、笔记、已保存的偏好、工具与技能清单也可能发送给模型。模型密钥保存在本机 desktop-model.json 中。</small>
-      <small>取消勾选后保存可停止读取相应来源。停用后会保留已有记录、快照和已同步的文件，不会删除原始对话。如需移除工具中的托管设置，可先断开连接，或停用后点「检查已有连接」。终端可用 kada disconnect 预览，再用 kada disconnect --yes 断开全部工具，kada stop --yes 停止服务。</small>
+      <small>取消勾选后保存可停止读取相应来源。停用后会保留已有记录、快照和已同步的文件，不会删除原始对话。如需移除 Agent 中的托管设置，可先断开连接，或停用后点「检查已有连接」。终端可用 kada disconnect 预览，再用 kada disconnect --yes 断开全部 Agent，kada stop --yes 停止服务。</small>
     </details>
-    {disabled && <p className="muted">本地服务已关闭环境扫描，请先在配置中开启 discovery。</p>}
-    {memoryOn && !!tools?.connectedCount && <small>当前已连接 {tools.connectedCount} 个工具，停用扫描会保留外部工具配置。</small>}
+    {portrait.decision === "disabled" && <p className="muted">本地服务已关闭环境扫描，请先在配置中开启 discovery。</p>}
+    {memoryOn && !!tools?.connectedCount && <small>已为 {tools.connectedCount} 个 Agent 配置连接。停用扫描会保留这些配置。</small>}
     <div className="actions">
-      {memoryOn && <button type="button" className="secondary" disabled={!!busy} onClick={() => save("skip")}>停用并撤销扫描授权</button>}
-      {!memoryOn && <><button type="button" className="back-chat" onClick={() => navigate("chat")}>返回对话</button>
-        <button type="button" className="secondary" disabled={!!busy} onClick={() => inspect ? reload() : setInspect(true)}>检查已有连接</button></>}
-      <button type="button" className="primary" disabled={!!busy || disabled || !(selection.guidance || selection.memory || selection.sessions)} onClick={() => save("allow")}>
-        {busy === "consent" ? "保存中…" : memoryOn ? "保存设置" : "开始扫描"}
+      {memoryOn && !setup && <button type="button" className="danger" disabled={!!busy} onClick={() => save("skip")}>停用并撤销扫描授权</button>}
+      {setup && !memoryOn && <button type="button" className="back-chat" disabled={!!busy} onClick={onBack ?? (() => navigate("home"))}>返回首页</button>}
+      {!memoryOn && <button type="button" className="secondary" disabled={!!busy} onClick={() => inspect ? reload() : setInspect(true)}>检查已有连接</button>}
+      <button type="button" className="primary" disabled={disabled || !(selection.guidance || selection.memory || selection.sessions)} onClick={() => save("allow")}>
+        {busy === "consent" ? (setup && selection.sessions ? "正在整理本机项目…" : "保存中…") : setup ? (selection.sessions ? "允许读取并整理" : "保存并查看记忆") : "保存权限"}
       </button>
     </div>
     {connectionCheck?.error && <p role="alert">{connectionCheck.error}</p>}
     {!memoryOn && connections && <div className="settings-list">
-      {!connections.items.some(item => item.connected || item.warnings?.length) && <small>未检测到已启用的托管连接。</small>}
+      {!connections.items.some(item => item.connected || item.warnings?.length) && <small>未检测到由 Kada 管理的 Agent 连接。</small>}
       {connections.items.filter(item => item.connected || item.warnings?.length).map(item => <div className="settings-row" key={item.target}>
         <span>{item.name}<small>{item.activeChannels.join(" · ")}</small>
           {item.warnings?.map(w => <small role="alert" key={w}>{w}</small>)}
@@ -209,29 +212,24 @@ function MemoryRow({ fact, isCard = false }: { fact: Fact; isCard?: boolean }) {
       <div className="actions">
         {edit === null ? <>
           {canPromote && <button className="accent" disabled={!!busy || fact.text.length > 640}
-            title="加入个人档案"
+            title="加入我的偏好"
             onClick={() => manageMemory({ action: "promote", id: fact.id, domain: "general" })}>
-            <ArrowUpRight />加入画像
+            <ArrowUpRight />加入我的偏好
           </button>}
           <button onClick={() => setEdit(fact.text)}><Pencil />编辑</button>
           <button className="danger" disabled={!!busy} onClick={() => manageMemory({ action: "forget", id: fact.id })}><Eraser />移除</button>
         </> : <>
           <button onClick={() => setEdit(null)}>取消</button>
           <button className="accent" disabled={!!busy || !edit.trim() || edit.length > 640}
-            onClick={() => manageMemory({ action: "edit", id: fact.id, text: edit.trim() }).then(() => setEdit(null))}><Check />保存</button>
+            onClick={() => manageMemory({ action: "edit", id: fact.id, text: edit.trim() }).then(ok => { if (ok) setEdit(null); })}><Check />保存</button>
         </>}
       </div>
     </div>
   </article>;
 }
 
-/** View 1: Editorial Persona Profile */
-function PersonaView({ globalFacts, projectCount, agentCount }: {
-  globalFacts: Fact[];
-  projectCount: number;
-  agentCount: number;
-}) {
-  const { digest, playbooks, wiki, tools, continuity, liveFeed, dismissLiveEvent, copyHotCapsule, navigate, busy, manageMemory, rebuildProfile, refineRule, removeCalibration, openProject } = useKada();
+function PersonaView({ globalFacts }: { globalFacts: Fact[] }) {
+  const { digest, portrait, busy, manageMemory, rebuildProfile, refineRule, removeCalibration } = useKada();
   const [newRule, setNewRule] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
@@ -239,7 +237,6 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
   const [refineNote, setRefineNote] = useState("");
 
   const persona = digest?.persona;
-  const portfolio = digest?.portfolio ?? [];
   const calibrationNotes = digest?.calibrationNotes ?? [];
   const rebuilding = busy === "digest-rebuild";
 
@@ -262,7 +259,8 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
   function submitRefine(id: string, feedback: string, remember = true) {
     const clean = feedback.trim();
     if (!clean) return;
-    void refineRule(id, clean, remember)?.then(() => {
+    void refineRule(id, clean, remember)?.then(ok => {
+      if (!ok) return;
       setRefiningId(null);
       setRefineNote("");
     });
@@ -271,32 +269,30 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
   function addGlobalRule() {
     const text = newRule.trim();
     if (!text) return;
-    void manageMemory({ action: "add", text, scope: "global", domain: "general" }).then(() => setNewRule(""));
+    void manageMemory({ action: "add", text, scope: "global", domain: "general" }).then(ok => { if (ok) setNewRule(""); });
   }
 
   function saveInlineEdit(fact: Fact) {
     const text = editingText.trim();
     if (!text) return;
-    void manageMemory({ action: "edit", id: fact.id, text, domain: fact.domain ?? "general" }).then(() => setEditingId(null));
+    void manageMemory({ action: "edit", id: fact.id, text, domain: fact.domain ?? "general" }).then(ok => { if (ok) setEditingId(null); });
   }
 
   return <div className="editorial">
     <header className="persona-hero">
       <div className="persona-hero-top">
         <div className="persona-hero-main">
-          <span className="persona-eyebrow">
-            个人画像{digest?.lastRunAt ? ` · 更新于 ${time(digest.lastRunAt)}` : ""}
-          </span>
-          <h1>{persona?.headline || "我的个人画像"}</h1>
-          <p className="persona-bio">
-            {persona?.bio || "整理你在不同工具里沉淀的工作习惯、偏好与项目背景，新开对话时无需反复介绍自己。"}
-          </p>
+          <h1>我的偏好</h1>
+          <p className="persona-bio">告诉 Agent 怎样和你合作。你可以随时修改，也可以复制给新的对话。</p>
+          {persona?.headline && <strong>{persona.headline}</strong>}
+          {persona?.bio && <p className="persona-bio">{persona.bio}</p>}
+          {digest?.lastRunAt && <span className="persona-eyebrow">上次整理于 {time(digest.lastRunAt)}</span>}
         </div>
         <div className="persona-hero-actions">
           <button type="button" className="secondary" disabled={!!busy || digest?.running}
             onClick={() => void rebuildProfile()}>
             {rebuilding ? <LoaderCircle className="spin" /> : <Sparkles />}
-            {rebuilding ? "整理中…" : "更新画像"}
+            {rebuilding ? "整理中…" : portrait.model ? "用模型整理偏好" : "配置模型后整理"}
           </button>
           {calibrationNotes.length > 0 && <details className="cal-popover">
             <summary className="icon" title={`整理偏好（${calibrationNotes.length}）`} aria-label="整理偏好">
@@ -311,35 +307,15 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
           </details>}
         </div>
       </div>
-
-      <div className="persona-stats">
-        <button type="button" className="persona-stat clickable" onClick={() => navigate("connect")}>
-          <Plug /><b>{tools?.connectedCount ?? 0}</b> / {tools?.detectedCount || agentCount} 个工具已配置
-        </button>
-        <button type="button" className="persona-stat clickable" onClick={() => navigate("projects")}>
-          <FolderGit2 /><b>{(wiki?.atoms ?? []).filter(a => a.state === "active").length || (digest?.discoveredProjects || projectCount)}</b> {(wiki?.atoms?.length ? "条项目知识" : "个项目")}
-        </button>
-        <button type="button" className="persona-stat clickable" onClick={() => navigate("playbooks")}>
-          <BookOpen /><b>{playbooks.length}</b> 份方法论
-        </button>
-      </div>
-      {!!continuity?.entries?.length && <div className="persona-pulse">
-        <span className="pulse-label">最近跨工具吸收</span>
-        <div className="pulse-items">
-          {continuity.entries.slice(0, 3).map(e => (
-            <button key={e.id} type="button" className="pulse-chip" onClick={() => openProject(e.projectPath ?? e.project)}>
-              <strong>{e.project}</strong>
-              <small>{e.lastAgent}</small>
-            </button>
-          ))}
-        </div>
-        <button type="button" className="text-btn persona-stat-link" onClick={() => navigate("updates")}>
-          更新日志 <ArrowUpRight />
-        </button>
-      </div>}
     </header>
 
     <section className="editorial-section">
+      <form className="editorial-add" onSubmit={e => { e.preventDefault(); addGlobalRule(); }}>
+        <Plus />
+        <input value={newRule} onChange={e => setNewRule(e.target.value)} maxLength={640}
+          aria-label="添加偏好" placeholder="添加偏好，例如「默认用中文，先说结论」" />
+        {newRule.trim() && <button type="submit" className="accent" disabled={!!busy}>保存</button>}
+      </form>
       {grouped.length > 0 ? <div className="pref-matrix">
         {grouped.map(section => {
           const Icon = section.icon;
@@ -353,9 +329,9 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
               const isRefiningThis = busy === "digest-refine-" + fact.id;
               return <li key={fact.id} className="pref-item">
                 {editingId === fact.id ? <form className="inline-rule-edit" onSubmit={e => { e.preventDefault(); saveInlineEdit(fact); }}>
-                  <input value={editingText} onChange={e => setEditingText(e.target.value)} maxLength={640} autoFocus />
-                  <button type="submit" className="accent" disabled={!!busy || !editingText.trim()}><Check /></button>
-                  <button type="button" onClick={() => setEditingId(null)}><X /></button>
+                  <input aria-label="编辑偏好" value={editingText} onChange={e => setEditingText(e.target.value)} maxLength={640} autoFocus />
+                  <button type="submit" aria-label="保存偏好" className="accent" disabled={!!busy || !editingText.trim()}><Check /></button>
+                  <button type="button" aria-label="取消编辑" onClick={() => setEditingId(null)}><X /></button>
                 </form> : <>
                   <div className="pref-item-row">
                     <p>{body}</p>
@@ -373,9 +349,9 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
                   {refiningId === fact.id && <form className="inline-refine" onSubmit={e => { e.preventDefault(); submitRefine(fact.id, refineNote, true); }}>
                     <button type="button" className="refine-chip" disabled={!!busy} onClick={() => submitRefine(fact.id, "精简压缩", false)}>再简短点</button>
                     <button type="button" className="refine-chip" disabled={!!busy} onClick={() => submitRefine(fact.id, "去掉具体项目案例，抽象为跨项目通用原则", true)}>更通用些</button>
-                    <input value={refineNote} onChange={e => setRefineNote(e.target.value)} maxLength={160} autoFocus
+                    <input aria-label="调整意见" value={refineNote} onChange={e => setRefineNote(e.target.value)} maxLength={160} autoFocus
                       placeholder="写下调整意见，回车改写…" />
-                    <button type="submit" className="accent" disabled={!!busy || !refineNote.trim()}>
+                    <button type="submit" aria-label="改写偏好" className="accent" disabled={!!busy || !refineNote.trim()}>
                       {isRefiningThis ? <LoaderCircle className="spin" /> : <Check />}
                     </button>
                   </form>}
@@ -386,118 +362,9 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
           </div>;
         })}
       </div> : <div className="editorial-empty">
-        <p>可以直接添加偏好，或在「连接工具」中接入工具。点「更新画像」将使用所选资料和配置的模型。</p>
+        <p>还没有偏好。可以先写一条，或用模型整理已授权的资料。</p>
       </div>}
-
-      <form className="editorial-add" onSubmit={e => { e.preventDefault(); addGlobalRule(); }}>
-        <Plus />
-        <input value={newRule} onChange={e => setNewRule(e.target.value)} maxLength={640}
-          placeholder="补充一条个人偏好或协作习惯，按回车保存…" />
-        {newRule.trim() && <button type="submit" className="accent" disabled={!!busy}>保存</button>}
-      </form>
     </section>
-
-    {liveFeed?.watching && !liveFeed.hotCapsules.length && <section className="editorial-section">
-      <div className="editorial-section-head"><h2>跨工具热现场</h2></div>
-      <p className="muted">{liveFeed.updatedAt ? "上次扫描 " + time(liveFeed.updatedAt) + "，尚未发现可续接的项目。" : "会话监听已开启，正在等待首次扫描。"}在同一仓库中使用已连接的工具，切换后试着说「接着做」。</p>
-    </section>}
-    {liveFeed && liveFeed.hotCapsules.length > 0 && <section className="editorial-section">
-      <div className="editorial-section-head">
-        <div className="live-head-title">
-          <i className="dot completed" />
-          <h2>跨工具热现场</h2>
-          <span className="live-sub">{liveFeed.watching ? "每 30 秒检查一次" : "监听已暂停"} · {liveFeed.updatedAt ? "上次扫描 " + time(liveFeed.updatedAt) : "正等待首次扫描"}</span>
-        </div>
-      </div>
-      <div className="capsule-grid">
-        {liveFeed.hotCapsules.slice(0, 4).map(cap => <article key={cap.id} className="capsule-card">
-          <div className="capsule-head">
-            <div className="capsule-title">
-              <button type="button" className="text-btn capsule-proj" onClick={() => openProject(cap.projectPath ?? cap.project)}>{cap.project}</button>
-              {cap.branch && <code className="capsule-branch">{cap.branch}</code>}
-              {cap.dirtyCount > 0 && <span className="capsule-dirty">{cap.dirtyCount} 处未提交</span>}
-            </div>
-            <div className="capsule-ops">
-              <span className="capsule-agent">{cap.lastAgent} · {time(cap.updatedAt)}</span>
-              <button type="button" className="text-btn" disabled={!!busy}
-                onClick={() => void copyHotCapsule(cap.id, cap.project)}>
-                <Copy />复制热现场
-              </button>
-            </div>
-          </div>
-          {cap.recentRequests.length > 0 && <p className="capsule-task">
-            <strong>刚在做：</strong>{cap.recentRequests[cap.recentRequests.length - 1]}
-          </p>}
-          {cap.lastOutcome && <p className="capsule-outcome">
-            <strong>最新进展：</strong>{cap.lastOutcome}
-          </p>}
-          {cap.dirtyFiles.length > 0 && <div className="capsule-files">
-            {cap.dirtyFiles.slice(0, 4).map(f => <code key={f} className="capsule-file" title={f}>{shortDirtyFile(f)}</code>)}
-            {cap.dirtyCount > 4 && <span className="capsule-more">+{cap.dirtyCount - 4}</span>}
-          </div>}
-          {!!cap.editedSymbols?.length && <div className="capsule-symbols">
-            <span className="capsule-sym-label">改动符号</span>
-            {cap.editedSymbols.slice(0, 4).map(sym => <code key={sym} className="capsule-sym">{sym}</code>)}
-          </div>}
-          {!!cap.verifiedFindings?.length && <p className="capsule-fix">
-            <span className="atom-kind kind-decision">会话结论</span>{cap.verifiedFindings[0]}
-          </p>}
-          {cap.recentFixes.length > 0 && <p className="capsule-fix">
-            <span className="atom-kind kind-pitfall">刚修好</span>{cap.recentFixes[0]}
-          </p>}
-        </article>)}
-      </div>
-    </section>}
-
-    {liveFeed?.watching && <section className="editorial-section">
-      <div className="editorial-section-head">
-        <div className="live-head-title">
-          <i className="dot completed" />
-          <h2>跨工具实时记忆与排障流</h2>
-          <span className="live-sub">
-            监听 {liveFeed.watchedAgents.length} 个工具 · {liveFeed.deepIndex.docChunks} 段无损文档 · {liveFeed.deepIndex.skills} 个 Skill 路由
-          </span>
-        </div>
-      </div>
-      {liveFeed.events.length > 0 ? <ul className="live-feed-list">
-        {liveFeed.events.slice(0, 8).map(ev => <li key={ev.id} className="live-feed-item">
-          <div className="live-feed-main">
-            <div className="live-feed-meta">
-              <span className={"atom-kind " + (ev.kind === "error_fix" || ev.kind === "pitfall" ? "kind-pitfall" : ev.kind === "decision" || ev.kind === "finding" ? "kind-decision" : "kind-pref")}>
-                {ev.kind === "error_fix" ? "报错修法" : ev.kind === "finding" ? "会话结论" : ev.kind === "pitfall" ? "避坑" : ev.kind === "decision" ? "决策" : "纠错"}
-              </span>
-              <strong>{ev.sourceAgent}</strong>
-              <button type="button" className="text-btn" onClick={() => openProject(ev.projectPath ?? ev.project)}>{ev.project}</button>
-              {ev.autoSaved && <span className="sync-pill synced">已存入 Wiki</span>}
-              <small>{time(ev.at)}</small>
-            </div>
-            <p>{ev.text}</p>
-          </div>
-          <button type="button" className="icon danger live-rm" title="忽略" aria-label="忽略" disabled={!!busy}
-            onClick={() => void dismissLiveEvent(ev.id)}><X /></button>
-        </li>)}
-      </ul> : <p className="muted live-empty">
-        正在本机检查已授权的近期会话，暂时没有新的记录。
-      </p>}
-
-      {liveFeed.receipts.length > 0 && <div className="receipt-box">
-        <div className="receipt-head">
-          <strong>最近的在线 Hook 回执</strong>
-          <span>仅记录后台生成的上下文和处理耗时。离线读取无回执，实际效果请核对客户端回答。</span>
-        </div>
-        <ul className="receipt-list">
-          {liveFeed.receipts.slice(0, 5).map(rc => <li key={rc.id} className="receipt-row">
-            <span className="receipt-agent">{rc.targetAgent}</span>
-            <span className="receipt-desc">
-              {rc.injectedCapsule ? `热现场 ${rc.injectedCapsule}` : (rc.project || "全局")}
-              {rc.injectedSkills.length > 0 ? ` · Skill: ${rc.injectedSkills.join(", ")}` : ""}
-              {rc.query ? ` · 「${rc.query.slice(0, 32)}${rc.query.length > 32 ? "…" : ""}」` : ""}
-            </span>
-            <span className="receipt-meta">{rc.injectedCount} 项 · 后台 {rc.latencyMs.toFixed(1)} ms · {time(rc.at)}</span>
-          </li>)}
-        </ul>
-      </div>}
-    </section>}
 
     {digest?.toolkit && (digest.toolkit.skills.length > 0 || digest.toolkit.references.length > 0) && <section className="editorial-section">
       <div className="editorial-section-head">
@@ -537,26 +404,6 @@ function PersonaView({ globalFacts, projectCount, agentCount }: {
         </div>}
       </div>
     </section>}
-
-    {portfolio.length > 0 && <section className="editorial-section">
-      <div className="editorial-section-head">
-        <h2>项目版图</h2>
-        <span>{portfolio.length} 个方向 · {digest?.discoveredProjects || projectCount} 个仓库</span>
-      </div>
-      <div className="portfolio-grid">
-        {portfolio.map((group, idx) => <div key={idx} className="portfolio-group">
-          <div className="portfolio-group-head">
-            <strong>{group.domain}</strong>
-            <small>{group.projects.length}</small>
-          </div>
-          <p>{group.summary}</p>
-          <div className="portfolio-chips">
-            {group.projects.map(p => <button key={p} type="button" className="portfolio-chip clickable"
-              onClick={() => openProject(p)}>{p}</button>)}
-          </div>
-        </div>)}
-      </div>
-    </section>}
   </div>;
 }
 
@@ -570,7 +417,7 @@ function PlaybookCard({ item }: { item: PlaybookItem }) {
     e.preventDefault();
     const text = draft.trim();
     if (!text) return;
-    void addPlaybookBullet(item.topic, kind, text)?.then(() => setDraft(""));
+    void addPlaybookBullet(item.topic, kind, text)?.then(ok => { if (ok) setDraft(""); });
   }
 
   return <article className="playbook-sheet">
@@ -626,8 +473,8 @@ function PlaybooksView() {
   return <div className="editorial">
     <div className="editorial-header-row">
       <div>
-        <h1>方法论</h1>
-        <p className="muted">从历史对话与项目中沉淀的协作与工程规范，接入工具后由 Hooks / MCP 在相关场景自动生效，无需手动复制。</p>
+        <h1>做事习惯</h1>
+        <p className="muted">按任务类型整理常用做法和需要避免的操作，供已连接的 Agent 参考。</p>
       </div>
       <div className="actions">
         <button type="button" className="secondary" disabled={!!busy || digest?.running}
@@ -641,101 +488,49 @@ function PlaybooksView() {
     {playbooks.length > 0 ? <div className="playbook-grid">
       {playbooks.map(item => <PlaybookCard key={item.topic} item={item} />)}
     </div> : <div className="empty">
-      <BookOpen /><h2>还没有整理出专项方法论</h2>
-      <p>整理方法论需要模型。Kada 会根据已授权的资料提炼协作习惯和工程规范。本机交接无需配置模型。</p>
+      <BookOpen /><h2>还没有整理出做事习惯</h2>
+      <p>Kada 可以用模型从已授权的资料中提取常用做法，例如「提交前先跑测试」。</p>
     </div>}
   </div>;
 }
 
 /** View 3: Master-Detail Projects & Structured Memory Wiki */
-function ProjectsView({ projectGroups, continuityEntries, discoveredRepos }: {
-  projectGroups: Array<[string, Fact[]]>;
-  continuityEntries: ContinuityEntry[];
-  discoveredRepos: DiscoveredRepo[];
-}) {
-  const { selectedProject, setSelectedProject, removeContinuity, wiki, addWikiAtom, removeWikiAtom, dossiers, liveFeed, copyProjectDossier, copy, busy, setError } = useKada();
+function ProjectsView() {
+  const { digest, openProject, showDialog, selectedProject, setSelectedProject, removeContinuity, wiki, addWikiAtom, removeWikiAtom,
+    dossiers, projects, projectsLoading, projectsError, reload, copyProjectDossier, copy, busy, setError } = useKada();
+  const [tree, setTree] = useState(true);
+  const [adding, setAdding] = useState(false);
+  const portfolio = digest?.portfolio ?? [];
   const [search, setSearch] = useState("");
   const [entityFilter, setEntityFilter] = useState("");
   const [kindFilter, setKindFilter] = useState<AtomKind | "all">("all");
-  const [wikiDoc, setWikiDoc] = useState<{ slug: string; page: WikiPageMeta; markdown: string } | null>(null);
+  const [wikiResult, setWikiDoc] = useState<{ slug: string; page: WikiPageMeta; markdown: string } | null>(null);
   const [loadingWiki, setLoadingWiki] = useState(false);
   const [newKind, setNewKind] = useState<AtomKind>("decision");
   const [newTitle, setNewTitle] = useState("");
   const [newContent, setNewContent] = useState("");
   const needle = search.trim().toLowerCase();
 
-  const activeWikiAtoms = useMemo(
-    () => (wiki?.atoms ?? []).filter(a => a.state === "active"),
-    [wiki?.atoms],
-  );
   const entityHubs = useMemo(
     () => (wiki?.entities ?? []).filter(e => e.projects.length >= 2 || e.mentions >= 2).slice(0, 14),
     [wiki?.entities],
   );
 
-  type UnifiedProject = {
-    id: string;
-    path?: string;
-    label: string;
-    repo?: DiscoveredRepo;
-    continuity?: ContinuityEntry;
-    wikiPage?: WikiPageMeta;
-    atoms: MemoryAtom[];
-    cards: Fact[];
-    raws: Fact[];
-  };
-
-  const unified = useMemo<UnifiedProject[]>(() => {
-    const map = new Map<string, UnifiedProject>();
-    const ensure = (label: string, path?: string) => {
-      const key = projectKey(label, path);
-      let item = map.get(key);
-      if (!item) {
-        item = { id: key, path, label, atoms: [], cards: [], raws: [] };
-        map.set(key, item);
-      }
-      return item;
-    };
-    for (const entry of continuityEntries) {
-      ensure(entry.project, entry.projectPath).continuity = entry;
-    }
-    for (const atom of activeWikiAtoms) {
-      if (atom.project === "global") continue;
-      ensure(atom.project, atom.projectPath).atoms.push(atom);
-    }
-    for (const page of wiki?.pages ?? []) {
-      ensure(page.project, page.projectPath).wikiPage = page;
-    }
-    for (const [projKey, facts] of projectGroups) {
-      const item = ensure(projectLabel(projKey), projKey);
-      for (const f of facts) {
-        if (f.origin === "organized") item.cards.push(f);
-        else item.raws.push(f);
-      }
-    }
-    for (const repo of discoveredRepos) {
-      ensure(repo.name, repo.path).repo = repo;
-    }
-    for (const repo of dossiers?.repos ?? []) ensure(repo.project, repo.path);
-    for (const cap of liveFeed?.hotCapsules ?? []) ensure(cap.project, cap.projectPath);
-    const list = [...map.values()].sort((a, b) =>
-      Number(Boolean(b.continuity)) - Number(Boolean(a.continuity)) ||
-      (b.atoms.length > 0 ? 1 : 0) - (a.atoms.length > 0 ? 1 : 0) ||
-      b.atoms.length - a.atoms.length ||
-      (b.continuity?.updatedAt ?? 0) - (a.continuity?.updatedAt ?? 0) ||
-      b.cards.length - a.cards.length ||
-      (b.repo?.sessions ?? 0) - (a.repo?.sessions ?? 0),
-    );
-    return list.filter(p => {
+  const unified = useMemo(() => {
+    return projects.filter(p => {
       if (entityFilter) {
         const ek = entityFilter.toLowerCase();
         const hitEntity = p.atoms.some(a => a.entities.some(e => e.toLowerCase() === ek))
           || (p.wikiPage?.entities.some(e => e.toLowerCase() === ek) ?? false)
-          || (p.repo?.stack.some(s => s.toLowerCase() === ek) ?? false);
+          || (p.repo?.stack.some(s => s.toLowerCase() === ek) ?? false)
+          || p.anatomy?.stack.some(s => s.toLowerCase() === ek);
         if (!hitEntity) return false;
       }
       if (!needle) return true;
       return p.label.toLowerCase().includes(needle) || p.path?.toLowerCase().includes(needle) ||
+        p.anatomy?.description?.toLowerCase().includes(needle) ||
+        p.anatomy?.stack.some(s => s.toLowerCase().includes(needle)) ||
+        p.anatomy?.modules.some(m => m.name.toLowerCase().includes(needle)) ||
         (p.repo?.description?.toLowerCase().includes(needle) ?? false) ||
         (p.repo?.stack.some(s => s.toLowerCase().includes(needle)) ?? false) ||
         (p.continuity?.summary.toLowerCase().includes(needle) ?? false) ||
@@ -743,26 +538,26 @@ function ProjectsView({ projectGroups, continuityEntries, discoveredRepos }: {
         p.cards.some(f => f.text.toLowerCase().includes(needle)) ||
         p.raws.some(f => f.text.toLowerCase().includes(needle));
     });
-  }, [projectGroups, continuityEntries, discoveredRepos, activeWikiAtoms, wiki?.pages, dossiers?.repos, liveFeed?.hotCapsules, entityFilter, needle]);
+  }, [projects, entityFilter, needle]);
 
+  const targeted = selectedProject.startsWith("capsule:");
   const named = unified.filter(p => p.label.toLowerCase() === selectedProject.toLowerCase());
-  const active = unified.find(p => p.path === selectedProject) ?? named.find(p => !p.path)
-    ?? (named.length > 1 ? undefined : named[0] ?? unified[0]);
-  const activeAnatomy = useMemo(
-    () => (active ? (dossiers?.repos ?? []).find(r => projectKey(r.project, r.path) === active.id) : undefined),
-    [dossiers?.repos, active],
-  );
-  const activeCapsule = useMemo(
-    () => (active ? (liveFeed?.hotCapsules ?? []).find(c => recordKey(c) === active.id) : undefined),
-    [liveFeed?.hotCapsules, active],
-  );
+  const exact = unified.find(p => p.id === selectedProject || p.path === selectedProject);
+  const active = targeted ? unified.find(p => p.capsule?.id === selectedProject.slice(8))
+    : exact ?? named.find(p => !p.path) ?? (named.length > 1 ? undefined : named[0] ?? unified[0]);
+  const wikiDoc = wikiResult?.slug === active?.wikiPage?.slug ? wikiResult : null;
+  const activeAnatomy = active?.anatomy;
+  const activeCapsule = active?.capsule;
+  const summary = activeAnatomy?.description || active?.repo?.description;
   const activeDocChunks = active ? (dossiers?.docChunksByProject?.[active.id] ?? []) : [];
   useEffect(() => {
-    if (active && (active.path ?? active.label) !== selectedProject) {
-      setSelectedProject(active.path ?? active.label);
-    }
-  }, [active, selectedProject, setSelectedProject]);
+    if (active && !projectsLoading && active.id !== selectedProject) setSelectedProject(active.id);
+  }, [active, projectsLoading, selectedProject, setSelectedProject]);
   useEffect(() => {
+    setNewKind("decision");
+    setNewContent("");
+    setNewTitle("");
+    setAdding(false);
     setWikiDoc(null);
     setKindFilter("all");
   }, [active?.id]);
@@ -796,67 +591,132 @@ function ProjectsView({ projectGroups, continuityEntries, discoveredRepos }: {
     const t = newTitle.trim();
     const c = newContent.trim();
     if (!t || !c) return;
-    void addWikiAtom({ project: active.label, projectPath: active.path, kind: newKind, title: t, content: c })?.then(() => {
+    void addWikiAtom({ project: active.label, projectPath: active.path, kind: newKind, title: t, content: c })?.then(ok => {
+      if (!ok) return;
+      setAdding(false);
       setNewTitle("");
       setNewContent("");
     });
   }
 
+  const atomForm = <form className="atom-add" onSubmit={submitAtom}>
+          <select aria-label="知识类型" value={newKind} onChange={e => setNewKind(e.target.value as AtomKind)}>
+            <option value="decision">决策</option>
+            <option value="pitfall">踩坑</option>
+            <option value="architecture">架构</option>
+            <option value="runbook">命令</option>
+          </select>
+          <input className="atom-add-title" autoFocus={tree} value={newTitle} onChange={e => setNewTitle(e.target.value)} maxLength={40}
+            aria-label="记忆标题" placeholder={newKind === "architecture" ? "例如，如何分层" : "简短标题"} />
+          <input className="atom-add-content" value={newContent} onChange={e => setNewContent(e.target.value)} maxLength={240}
+            aria-label="记忆内容" placeholder="具体说明、命令或解决办法" />
+          <div className="atom-actions">
+            {tree && <button type="button" onClick={() => setAdding(false)}>取消</button>}
+            <button type="submit" className="primary" disabled={!!busy || !newTitle.trim() || !newContent.trim()}>保存</button>
+          </div>
+        </form>;
+
   return <div className="editorial">
     <div className="projects-header">
       <div>
-        <h1>项目 Wiki</h1>
-        <p className="muted">按项目沉淀架构、关键决策、踩坑与运行命令，通过实体图谱跨项目关联检索。</p>
+        <h1>项目资料</h1>
+        <p className="muted">选择项目，再点开分支查看架构、运行方式和经验。</p>
       </div>
       <div className="kb-search">
         <Search />
-        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索项目、实体或知识点…" />
+        <input value={search} onChange={e => setSearch(e.target.value)} type="search" aria-label="搜索项目资料" placeholder="搜索项目或关键词" />
       </div>
     </div>
 
-    {entityHubs.length > 0 && <div className="entity-hub" aria-label="跨项目实体关联">
-      <span className="entity-hub-label">关联实体</span>
-      {entityHubs.map(ent => <button key={ent.key} type="button"
-        className={"entity-chip" + (entityFilter.toLowerCase() === ent.key ? " active" : "")}
-        onClick={() => setEntityFilter(cur => cur.toLowerCase() === ent.key ? "" : ent.name)}>
-        <span>{ent.name}</span>
-        {ent.projects.length > 1 && <small>{ent.projects.length}</small>}
-      </button>)}
-      {entityFilter && <button type="button" className="text-btn entity-clear" onClick={() => setEntityFilter("")}>
-        <X />清除筛选
+    <div className="project-picker">
+      {unified.length > 0 && <label>
+        <span>{unified.length} 个项目</span>
+        <select aria-label="选择项目" value={active?.id ?? ""} onChange={event => {
+          const next = unified.find(item => item.id === event.target.value);
+          if (next) setSelectedProject(next.id);
+        }}>
+          {!active && <option disabled value="">请选择项目</option>}
+          {unified.map(item => <option key={item.id} value={item.id}>
+            {item.label}{unified.some(other => other.id !== item.id && other.label === item.label)
+              ? " · " + (item.path ?? "未绑定路径") : ""}
+          </option>)}
+        </select>
+      </label>}
+      {active && <div className="project-mode" role="group" aria-label="查看方式">
+        <button aria-pressed={tree} onClick={() => setTree(true)}>知识树</button>
+        <button aria-pressed={!tree} onClick={() => setTree(false)}>资料明细</button>
+      </div>}
+      {entityFilter && <button type="button" className="accent" onClick={() => setEntityFilter("")}>
+        {entityFilter}<X aria-label="清除筛选" />
       </button>}
-    </div>}
-
-    <div className="project-pills" role="tablist" aria-label="选择项目">
-      {unified.map(p => <button key={p.id} type="button" role="tab" aria-selected={active?.id === p.id}
-        className={"project-pill" + (active?.id === p.id ? " active" : "")}
-        title={p.path ?? p.label} onClick={() => setSelectedProject(p.path ?? p.label)}>
-        {p.continuity && <i className="dot completed" />}
-        <span>{unified.some(other => other.id !== p.id && other.label === p.label)
-          ? p.path?.replaceAll("\\", "/").split("/").slice(-2).join("/") ?? p.label + "（未绑定）" : p.label}</span>
-        {(p.atoms.length > 0 || p.cards.length > 0) && <small>{p.atoms.length || p.cards.length}</small>}
-      </button>)}
+      {!!entityHubs.length && <details>
+        <summary>按关键词筛选</summary>
+        <div className="entity-hub">
+          {entityHubs.map(ent => <button key={ent.key} type="button"
+            className={"entity-chip" + (entityFilter.toLowerCase() === ent.key ? " active" : "")}
+            onClick={() => setEntityFilter(cur => cur.toLowerCase() === ent.key ? "" : ent.name)}>
+            <span>{ent.name}</span>
+            {ent.projects.length > 1 && <small>{ent.projects.length}</small>}
+          </button>)}
+        </div>
+      </details>}
     </div>
 
-    {active ? <div className="project-sheet">
-      {active.continuity && <section className="progress-banner">
-        <div className="progress-banner-head">
-          <div className="continuity-title">
-            <strong>近期进展</strong>
-            <span className="mini-badge promote">{active.continuity.lastAgent}</span>
-            <small className="muted-time">{time(active.continuity.updatedAt)}</small>
-          </div>
-          <button type="button" className="icon danger" title="移除进展" aria-label="移除进展" disabled={!!busy}
-            onClick={() => void removeContinuity(active.continuity!.id)}><X /></button>
+    {projectsError && <p role="alert">部分项目资料读取失败，结果可能不全。<button onClick={reload}>重试</button></p>}
+    {projectsLoading ? <p role="status">正在读取项目资料…</p> : active && tree ? <>
+      {adding && <div className="tree-add">{atomForm}</div>}
+      <ProjectTree key={active.id} project={active} chunks={activeDocChunks} onAdd={kind => {
+        setNewKind(kind);
+        setAdding(true);
+      }} />
+    </> : active ? <div className="project-sheet">
+      {activeCapsule && <div className="dossier-hot-strip">
+        <div className="dossier-hot-head">
+          <span className="sync-pill synced">最近进度 · {activeCapsule.lastAgent}</span>
+          {activeCapsule.branch && <code className="capsule-branch">{activeCapsule.branch}</code>}
+          {activeCapsule.dirtyCount > 0 && <span className="capsule-dirty">{activeCapsule.dirtyCount} 处未提交</span>}
+          <small>{time(activeCapsule.updatedAt)}</small>
         </div>
-        <p className="continuity-summary">{active.continuity.summary}</p>
-        {active.continuity.decisions.length > 0 && <div className="continuity-meta">
-          <span>已确定：</span>{active.continuity.decisions.join("；")}
+        {activeCapsule.recentRequests.length > 0 && <p><strong>上次请求</strong>　{activeCapsule.recentRequests.at(-1)}</p>}
+        {activeCapsule.lastOutcome && <p><strong>最新进展</strong>　{activeCapsule.lastOutcome}</p>}
+        <div><button type="button" className="primary" onClick={() => showDialog({ kind: "handoff", id: activeCapsule.id })}>
+          预览项目进度<ArrowUpRight />
+        </button></div>
+        {activeCapsule.dirtyFiles.length > 0 && <div className="capsule-files">
+          {activeCapsule.dirtyFiles.slice(0, 5).map(f => <code key={f} className="capsule-file" title={f}>{shortDirtyFile(f)}</code>)}
         </div>}
-        {active.continuity.nextSteps.length > 0 && <div className="continuity-meta next">
-          <span>下一步：</span>{active.continuity.nextSteps.join("；")}
+        {!!activeCapsule.editedSymbols?.length && <div className="capsule-symbols">
+          <span className="capsule-sym-label">改动过的代码</span>
+          {activeCapsule.editedSymbols.slice(0, 5).map(sym => <code key={sym} className="capsule-sym">{sym}</code>)}
         </div>}
-      </section>}
+        {!!activeCapsule.verifiedFindings?.length && <p className="capsule-fix">
+          <span className="atom-kind kind-decision">会话结论</span>{activeCapsule.verifiedFindings[0]}
+        </p>}
+        {activeCapsule.recentFixes.length > 0 && <p className="capsule-fix">
+          <span className="atom-kind kind-pitfall">刚修好</span>{activeCapsule.recentFixes[0]}
+        </p>}
+      </div>}
+
+      {active.continuity && <details key={active.id} className="saved-progress" open={!activeCapsule}>
+        <summary>已保存的项目进展和下一步</summary>
+        <section className="progress-banner">
+          <div className="progress-banner-head">
+            <div className="continuity-title">
+              <span className="mini-badge promote">{active.continuity.lastAgent}</span>
+              <small className="muted-time">{time(active.continuity.updatedAt)}</small>
+            </div>
+            <button type="button" className="icon danger" title="移除进展" aria-label="移除进展" disabled={!!busy}
+              onClick={() => void removeContinuity(active.continuity!.id)}><X /></button>
+          </div>
+          <p className="continuity-summary">{active.continuity.summary}</p>
+          {active.continuity.decisions.length > 0 && <div className="continuity-meta">
+            <span>已确定：</span>{active.continuity.decisions.join("；")}
+          </div>}
+          {active.continuity.nextSteps.length > 0 && <div className="continuity-meta next">
+            <span>下一步：</span>{active.continuity.nextSteps.join("；")}
+          </div>}
+        </section>
+      </details>}
 
       <section className="editorial-section">
         <div className="editorial-section-head">
@@ -864,18 +724,18 @@ function ProjectsView({ projectGroups, continuityEntries, discoveredRepos }: {
             <h2>{active.label}</h2>
             <span>
               {active.repo?.sessions ? `近 90 天 ${active.repo.sessions} 次会话` : ""}
-              {active.atoms.length > 0 ? `${active.repo?.sessions ? " · " : ""}${active.atoms.length} 条 Wiki 知识` : ""}
-              {activeDocChunks.length > 0 ? ` · ${activeDocChunks.length} 段无损文档` : ""}
+              {active.atoms.length > 0 ? `${active.repo?.sessions ? " · " : ""}${active.atoms.length} 条项目记录` : ""}
+              {activeDocChunks.length > 0 ? ` · ${activeDocChunks.length} 段项目文档` : ""}
             </span>
           </div>
           <div className="actions">
             <button type="button" className="secondary" disabled={!!busy}
               onClick={() => void copyProjectDossier(active.label, active.path)}>
-              <Copy />复制深度档案
+              <Copy />复制项目资料
             </button>
             {active.wikiPage && <button type="button" className="text-btn" disabled={loadingWiki}
               onClick={() => void toggleWikiMarkdown(active.label, active.wikiPage?.slug)}>
-              <FileText />{wikiDoc ? "收起 Markdown" : "Wiki 原文"}
+              <FileText />{wikiDoc ? "收起原文" : "查看 Markdown 原文"}
             </button>}
           </div>
         </div>
@@ -888,36 +748,14 @@ function ProjectsView({ projectGroups, continuityEntries, discoveredRepos }: {
             ))}
             {activeAnatomy?.ports.map(port => <code key={port} className="capsule-branch">{port}</code>)}
           </div> : null}
-          {(activeAnatomy?.description || active.repo?.description) && <p className="muted">{activeAnatomy?.description || active.repo?.description}</p>}
+          {summary && summary !== activeCapsule?.lastOutcome && summary !== active.continuity?.summary && <p className="muted">{summary}</p>}
           <code className="repo-path">{activeAnatomy?.path || active.repo?.path}</code>
-        </div>}
-
-        {activeCapsule && <div className="dossier-hot-strip">
-          <div className="dossier-hot-head">
-            <span className="sync-pill synced">实时热现场 · {activeCapsule.lastAgent}</span>
-            {activeCapsule.branch && <code className="capsule-branch">{activeCapsule.branch}</code>}
-            {activeCapsule.dirtyCount > 0 && <span className="capsule-dirty">{activeCapsule.dirtyCount} 处未提交</span>}
-            <small>{time(activeCapsule.updatedAt)}</small>
-          </div>
-          {activeCapsule.dirtyFiles.length > 0 && <div className="capsule-files">
-            {activeCapsule.dirtyFiles.slice(0, 5).map(f => <code key={f} className="capsule-file" title={f}>{shortDirtyFile(f)}</code>)}
-          </div>}
-          {!!activeCapsule.editedSymbols?.length && <div className="capsule-symbols">
-            <span className="capsule-sym-label">正在改动符号</span>
-            {activeCapsule.editedSymbols.slice(0, 5).map(sym => <code key={sym} className="capsule-sym">{sym}</code>)}
-          </div>}
-          {!!activeCapsule.verifiedFindings?.length && <p className="capsule-fix">
-            <span className="atom-kind kind-decision">会话结论</span>{activeCapsule.verifiedFindings[0]}
-          </p>}
-          {activeCapsule.recentFixes.length > 0 && <p className="capsule-fix">
-            <span className="atom-kind kind-pitfall">刚修好</span>{activeCapsule.recentFixes[0]}
-          </p>}
         </div>}
 
         {activeAnatomy && (activeAnatomy.commands.length > 0 || activeAnatomy.hotspots.length > 0 || activeAnatomy.modules.length > 0) && (
           <div className="dossier-grid">
             <div className="dossier-panel">
-              <strong className="dossier-panel-title">架构地图与近期热点</strong>
+              <strong className="dossier-panel-title">项目结构与常改文件</strong>
               {activeAnatomy.modules.length > 0 && <div className="dossier-block">
                 <span className="dossier-sub">核心模块</span>
                 <div className="dossier-pills">
@@ -982,7 +820,7 @@ function ProjectsView({ projectGroups, continuityEntries, discoveredRepos }: {
 
         {activeAnatomy && activeAnatomy.recentSessions.length > 0 && <div className="dossier-panel dossier-wide">
           <div className="dossier-panel-head">
-            <strong className="dossier-panel-title">跨工具接力时间线</strong>
+            <strong className="dossier-panel-title">最近的对话</strong>
             <div className="dossier-agent-counts">
               {Object.entries(activeAnatomy.agentCounts).map(([ag, cnt]) => (
                 <span key={ag} className="dossier-agent-pill">{ag} ×{cnt}</span>
@@ -1004,7 +842,7 @@ function ProjectsView({ projectGroups, continuityEntries, discoveredRepos }: {
         {wikiDoc && wikiDoc.slug === active.wikiPage?.slug && <div className="wiki-preview">
           <div className="wiki-preview-head">
             <code className="truncate" title={wikiDoc.page.file}>{wikiDoc.page.file}</code>
-            <button type="button" className="text-btn" onClick={() => void copy(wikiDoc.page.file, "已复制 Wiki 文件路径")}>
+            <button type="button" className="text-btn" onClick={() => void copy(wikiDoc.page.file, "已复制原文路径")}>
               <Copy />复制路径
             </button>
           </div>
@@ -1047,25 +885,13 @@ function ProjectsView({ projectGroups, continuityEntries, discoveredRepos }: {
             </article>;
           })}
         </div> : active.cards.length > 0 ? active.cards.map(fact => <MemoryRow key={fact.id} fact={fact} isCard />) : (
-          !active.continuity && !active.repo && <p className="muted">暂未整理该项目知识，可在「个人画像」点「更新画像」自动提取。</p>
+          !active.continuity && !active.repo && !activeAnatomy && !activeCapsule && <p className="muted">暂无项目记录。可在下方手动添加，或在「我的偏好」中用模型整理资料。</p>
         )}
 
-        <form className="atom-add" onSubmit={submitAtom}>
-          <select aria-label="知识类型" value={newKind} onChange={e => setNewKind(e.target.value as AtomKind)}>
-            <option value="decision">决策</option>
-            <option value="pitfall">踩坑</option>
-            <option value="architecture">架构</option>
-            <option value="runbook">命令</option>
-          </select>
-          <input className="atom-add-title" value={newTitle} onChange={e => setNewTitle(e.target.value)} maxLength={40}
-            placeholder="简短标题（如 Nacos 启动参数）" />
-          <input className="atom-add-content" value={newContent} onChange={e => setNewContent(e.target.value)} maxLength={240}
-            placeholder="具体结论、命令或避坑点，回车保存…" />
-          {newTitle.trim() && newContent.trim() && <button type="submit" className="accent" disabled={!!busy}>保存</button>}
-        </form>
+        {atomForm}
 
         {activeDocChunks.length > 0 && <details className="raw-fragments">
-          <summary>查看 {activeDocChunks.length} 段已索引无损文档切片（BM25 直检）<ChevronDown /></summary>
+          <summary>查看 {activeDocChunks.length} 段文档原文<ChevronDown /></summary>
           <div className="raw-fragments-body">
             {activeDocChunks.map((ch, idx) => <article key={idx} className="memory-row">
               <div className="row-footer">
@@ -1085,14 +911,76 @@ function ProjectsView({ projectGroups, continuityEntries, discoveredRepos }: {
           {active.raws.map(fact => <MemoryRow key={fact.id} fact={fact} />)}
         </div>)}
       </section>
+    </div> : targeted && !needle && !entityFilter ? <div className="empty">
+      <FolderGit2 /><h2>这条进度已不在近期列表中</h2><p>请从项目列表中重新选择。</p>
+      <button onClick={() => setSelectedProject("")}>查看全部项目</button>
     </div> : <div className="empty">
-      <FolderGit2 /><h2>{named.length > 1 ? "存在同名项目" : "没有匹配的项目"}</h2>
-      <p>{named.length > 1 ? "请按路径选择要打开的仓库。" : "清除实体筛选或换个关键词，也可在「个人画像」页点一次更新画像。"}</p>
+      <FolderGit2 /><h2>{named.length > 1 ? "存在同名项目" : needle || entityFilter ? "没有匹配的项目" : "还没有项目资料"}</h2>
+      <p>{named.length > 1 ? "请按路径选择要打开的仓库。" : needle || entityFilter ? "试试其他关键词，或清除筛选。" : "在设置中允许读取本机会话，然后在项目里保存一次对话。"}</p>
+      {(needle || entityFilter) && <button className="secondary" onClick={() => { setSearch(""); setEntityFilter(""); }}>清除筛选</button>}
     </div>}
+
+    {!tree && portfolio.length > 0 && <section className="editorial-section">
+      <div className="editorial-section-head">
+        <h2>按领域查看项目</h2>
+        <span>{portfolio.length} 个领域</span>
+      </div>
+      <div className="portfolio-grid">
+        {portfolio.map((group, idx) => <div key={idx} className="portfolio-group">
+          <div className="portfolio-group-head">
+            <strong>{group.domain}</strong>
+            <small>{group.projects.length}</small>
+          </div>
+          <p>{group.summary}</p>
+          <div className="portfolio-chips">
+            {group.projects.map(p => <button key={p} type="button" className="portfolio-chip clickable"
+              onClick={() => {
+                setSearch("");
+                setEntityFilter("");
+                openProject(p);
+                document.getElementById("stage")?.scrollTo(0, 0);
+              }}>{p}</button>)}
+          </div>
+        </div>)}
+      </div>
+    </section>}
   </div>;
 }
 
-/** View 3: Calm Settings-Style Auto-Update & Activity */
+function SettingsView() {
+  const { memoryOn, portrait, showDialog, run, busy, manageMemory, setNotice } = useKada();
+  return <div className="editorial user-settings">
+    <h1>设置</h1>
+    <div className="settings-list">
+      <div className="settings-row">
+        <div>
+          <strong>Kada 使用的模型</strong>
+          <small>{portrait.model || "尚未配置。与 Kada 对话或提炼个人偏好时需要模型。"}</small>
+        </div>
+        <button type="button" className="secondary" onClick={() => showDialog({ kind: "model" })}>模型设置</button>
+      </div>
+      {memoryOn && <div className="settings-row memory-operations">
+        <div>
+          <strong>本机记忆</strong>
+          <small>重新读取资料，或撤销最近一次记忆修改。</small>
+        </div>
+        <div className="actions">
+          <button type="button" className="secondary" disabled={!!busy} onClick={() => run("scan", async () => {
+            await request("environment/refresh", {});
+            setNotice("已刷新本机资料");
+          })}><RefreshCw className={busy === "scan" ? "spin" : ""} />刷新资料</button>
+          <button type="button" className="secondary" disabled={!!busy} onClick={() => void manageMemory({ action: "undo" })}>
+            <Undo2 />撤销修改
+          </button>
+        </div>
+      </div>}
+    </div>
+    <Consent />
+    {memoryOn && <AutoUpdateView />}
+  </div>;
+}
+
+
 function AutoUpdateView() {
   const { portrait, digest, memory, busy, configureDigest, runDigestNow, rollbackDigest, approveAllDigest, rejectAllDigest, manageMemory, showDialog, setError } = useKada();
   const [showChanges, setShowChanges] = useState(false);
@@ -1128,19 +1016,19 @@ function AutoUpdateView() {
     }
   }
 
-  return <div className="editorial">
+  return <div className="editorial" id="digest-settings">
     <div className="editorial-header-row">
       <div>
-        <h1>自动更新</h1>
-        <p className="muted">按设定周期静默检查本地变动，无新增内容时不调用模型。</p>
+        <h2>定时整理</h2>
+        <p className="muted">定期整理已授权的资料。没有新增内容时，不调用模型。</p>
       </div>
       <div className="actions">
         {canRollback && <button className="secondary" disabled={!!busy || running} onClick={() => void rollbackDigest()}>
-          <RotateCcw />撤销上次
+          <RotateCcw />撤销上次整理
         </button>}
         <button className="primary" disabled={!!busy || running} onClick={() => void runDigestNow()}>
           {running ? <LoaderCircle className="spin" /> : <Sparkles />}
-          {running ? "更新中…" : "立即更新"}
+          {running ? "整理中…" : "立即整理"}
         </button>
       </div>
     </div>
@@ -1148,18 +1036,15 @@ function AutoUpdateView() {
     <div className="settings-list">
       <div className="settings-row">
         <div>
-          <strong>定时检查更新</strong>
+          <strong>定时整理记忆</strong>
           <small>周期性整理已授权的来源。已启用模型整理时，所选资料可能发送给配置的模型。</small>
         </div>
         <div className="settings-ctrl">
           {enabled && <select aria-label="更新频率" className="freq-select" value={intervalHours} disabled={!!busy}
             onChange={e => void configureDigest({ intervalHours: Number(e.target.value) })}>
-            <option value={1}>每 1 小时</option>
-            <option value={6}>每 6 小时</option>
-            <option value={12}>每 12 小时</option>
-            <option value={24}>每天一次</option>
+            {Array.from({ length: 168 }, (_, i) => <option key={i} value={i + 1}>每 {i + 1} 小时</option>)}
           </select>}
-          <Toggle checked={enabled} disabled={!!busy} label="定时检查更新"
+          <Toggle checked={enabled} disabled={!!busy} label="定时整理记忆"
             onChange={next => void configureDigest({ enabled: next })} />
         </div>
       </div>
@@ -1168,8 +1053,8 @@ function AutoUpdateView() {
         <div>
           <strong>同步近期对话进展</strong>
           <small>{portrait.selection.sessions
-            ? "关掉后，手动更新画像和定时整理均跳过会话。如需停止本地交接，请到「连接工具」撤销会话授权。"
-            : "请先在「连接工具」中允许读取本机会话。"}{portrait.selection.sessions && !portrait.selection.modelSessions && "当前未授权向模型发送会话。"}</small>
+            ? "关闭后，手动和定时整理都会跳过会话。要停止读取本机会话，请在「资料与权限」撤销授权。"
+            : "请先在「资料与权限」中允许读取本机会话。"}{portrait.selection.sessions && !portrait.selection.modelSessions && "当前未授权向模型发送会话。"}</small>
         </div>
         <Toggle checked={portrait.selection.sessions && includeSessions} disabled={!!busy || !portrait.selection.sessions} label="同步近期对话进展"
           onChange={next => void configureDigest({ includeSessions: next })} />
@@ -1186,10 +1071,10 @@ function AutoUpdateView() {
 
       <div className="settings-row">
         <div>
-          <strong>同步刷新已连接工具</strong>
+          <strong>同步已连接的 Agent 规则</strong>
           <small>档案更新后，自动刷新已启用同步的本地规则文件</small>
         </div>
-        <Toggle checked={autoSync} disabled={!!busy} label="同步刷新已连接工具"
+        <Toggle checked={autoSync} disabled={!!busy} label="同步已连接的 Agent 规则"
           onChange={next => void configureDigest({ autoSync: next })} />
       </div>
     </div>
@@ -1209,7 +1094,7 @@ function AutoUpdateView() {
         </div>
       </div>
       <p className="status-summary-line">
-        {digest?.lastSummary || "尚未运行自动更新。你可以点右上角「立即更新」手动执行一次。"}
+        {digest?.lastSummary || "还没有整理过。点击「立即整理」试一次。"}
       </p>
 
       {showChanges && changes.length > 0 && <ul className="digest-changes">
@@ -1227,7 +1112,7 @@ function AutoUpdateView() {
 
       {showHistory && !!digest?.history?.length && <ul className="digest-history">
         {digest.history.slice(0, 6).map((h, i) => <li key={i}>
-          <small>{time(h.at)} · {h.mode === "ai" ? "AI" : "本地"}</small>
+          <small>{time(h.at)} · {h.mode === "ai" ? "模型" : "本地"}</small>
           <span>{h.summary}</span>
         </li>)}
       </ul>}
@@ -1266,22 +1151,22 @@ function AutoUpdateView() {
     <section className="editorial-section">
       <div className="editorial-section-head lab-head">
         <div>
-          <h2>本地检索与 Hook 预览</h2>
-          <p className="muted">输入提问预览相关上下文。耗时仅包括本地检索，不含客户端启动 Hook 的时间。</p>
+          <h2>查看 Agent 能获取的资料</h2>
+          <p className="muted">输入问题即可预览本地匹配到的资料。耗时只统计本机检索。</p>
         </div>
         <button type="button" className="secondary lab-ab-btn" disabled={!!busy} onClick={() => showDialog({ kind: "abtest" })}>
-          <FlaskConical />对照盲测
+          <FlaskConical />对比模型回答
         </button>
       </div>
       <article className="card hub-recall">
         <form className="quick-add" onSubmit={e => { e.preventDefault(); void runRecall(query); }}>
-          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="试试：微电网特征工程盲测、ai-operations 审批、接着刚才做…" />
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="输入想问 Agent 的问题" />
           <button type="submit" className="primary" disabled={recalling || !query.trim()}>
             {recalling ? <LoaderCircle className="spin" /> : <Search />}实时检索
           </button>
         </form>
         <div className="recall-samples">
-          {["微电网特征工程盲测", "ai-operations 审批", "接着刚才做", "前端 UI 设计规范"].map(sample => (
+          {["上次改了什么", "我习惯怎样沟通", "项目怎么启动"].map(sample => (
             <button key={sample} type="button" className="refine-chip" disabled={recalling}
               onClick={() => void runRecall(sample)}>{sample}</button>
           ))}
@@ -1289,7 +1174,7 @@ function AutoUpdateView() {
         {recallRes && <div className="recall-results">
           <div className="recall-meta-bar">
             {typeof recallRes.latencyMs === "number" && <span className="sync-pill synced">{recallRes.latencyMs.toFixed(1)} ms · BM25 + 实体图谱</span>}
-            {recallRes.hookMeta?.injectedCapsule && <span className="capsule-branch">命中热现场：{recallRes.hookMeta.injectedCapsule}</span>}
+            {recallRes.hookMeta?.injectedCapsule && <span className="capsule-branch">项目进度：{recallRes.hookMeta.injectedCapsule}</span>}
           </div>
           {!!recallRes.recommendedSkills?.length && <div className="recall-entities">
             <span>命中本地 Skill：</span>
@@ -1310,12 +1195,12 @@ function AutoUpdateView() {
             {recallRes.hits.map(hit => {
               const atomMeta = hit.atomKind ? ATOM_KIND_META[hit.atomKind] : undefined;
               const badgeText = hit.kind === "wiki_atom"
-                ? `${atomMeta?.short ?? "Wiki"}${hit.project ? ` · ${hit.project}` : ""}`
+                ? `${atomMeta?.short ?? "项目记忆"}${hit.project ? ` · ${hit.project}` : ""}`
                 : hit.kind === "doc_chunk" ? `无损文档 · ${hit.project}`
-                : hit.kind === "playbook" ? `方法论 · ${hit.project}`
+                : hit.kind === "playbook" ? `做事习惯 · ${hit.project}`
                 : hit.kind === "continuity" ? "近期进展"
                 : hit.kind === "project_card" ? hit.project
-                : hit.kind === "global" ? "个人画像"
+                : hit.kind === "global" ? "我的偏好"
                 : (hit.project || "项目记录");
               return <li key={hit.id} className="recall-hit">
                 <div className="recall-hit-head">
@@ -1334,76 +1219,70 @@ function AutoUpdateView() {
   </div>;
 }
 
-/** A configuration file proves installation only. Ask the user to verify the answer. */
-function HandoffGuide() {
-  const { liveFeed, tools, busy, scanLiveFeed, openProject, navigate } = useKada();
-  const [check, setCheck] = useState<{ source: HotCapsule; since: number }>();
-  const [delayed, setDelayed] = useState(false);
-  useEffect(() => {
-    setDelayed(false);
-    if (!check) return;
-    const timer = window.setTimeout(() => setDelayed(true), 30_000);
-    return () => window.clearTimeout(timer);
-  }, [check]);
-  if (!tools || !liveFeed) return <p role="status">正在检查工具和最近的项目…</p>;
-  const hooks = tools.items.filter(item => item.channels.hooks?.enabled);
-  // Keep the original source visible if the receiving tool writes its own session.
-  const current = check?.source ?? liveFeed.hotCapsules[0];
-  const target = hooks.find(item => item.name !== current?.lastAgent);
-  const latest = current && liveFeed.receipts.find(r => r.capsuleId === current.id &&
-    r.sourceAgent === current.lastAgent && r.sourceAgent !== r.targetAgent &&
-    hooks.some(item => item.name === r.targetAgent) && r.at >= (check?.since ?? current.updatedAt));
-  const waiting = !!check && !latest;
-
-  return <section className="card handoff-guide" aria-label="跨工具交接">
-    <HandoffSteps current={!target ? 1 : 2} />
-    {!target ? <>
-      <h2>选择接收进展的工具</h2>
-      <p>建议先配置 Codex 和 Claude Code。检查下方的文件和权限后再确认。若工具未被检测到，可展开「其他支持的工具」。</p>
-      {!!tools.connectedCount && <p>要自动接力，请为另一个工具开启 Hook。仅使用 MCP 时，需要客户端主动查询进展。</p>}
-    </> : <>
-      <div className="handoff-heading">
-        <h2>{current ? "在另一个工具里试一次" : "留下第一条项目进展"}</h2>
-        <button type="button" className="secondary" disabled={!!busy} onClick={() => { setCheck(undefined); void scanLiveFeed(); }}>
-          {busy === "live-scan" ? <LoaderCircle className="spin" /> : <RotateCcw />}立即扫描
-        </button>
+function ConnectionActivity() {
+  const { liveFeed, dismissLiveEvent, openProject, busy } = useKada();
+  if (!liveFeed) return null;
+  return <>
+    {!!liveFeed.receipts.length && <details id="connection-receipts" className="sources">
+      <summary>查看 Agent 请求进度的记录<ChevronDown /></summary>
+      <div className="receipt-box">
+        <div className="receipt-head">
+          <strong>最近的在线交接请求</strong>
+          <span>仅记录后台生成的上下文和处理耗时。离线读取无回执，实际效果请核对 Agent 的回答。</span>
+        </div>
+        <ul className="receipt-list">
+          {liveFeed.receipts.map(rc => <li key={rc.id} className="receipt-row">
+            <span className="receipt-agent">{rc.targetAgent}</span>
+            <span className="receipt-desc">
+              {rc.injectedCapsule ? `进度 ${rc.injectedCapsule}` : (rc.project || "全局")}
+              {rc.injectedSkills.length > 0 ? ` · Skill: ${rc.injectedSkills.join(", ")}` : ""}
+              {rc.query ? ` · 「${rc.query.slice(0, 32)}${rc.query.length > 32 ? "…" : ""}」` : ""}
+            </span>
+            <span className="receipt-meta">{rc.injectedCount} 项 · 后台 {rc.latencyMs.toFixed(1)} ms · {time(rc.at)}</span>
+          </li>)}
+        </ul>
       </div>
-      {!current && <p>重启已配置的工具。在一个 Git 仓库改动文件，并在对话里说明下一步。Kada 每 30 秒扫描一次。</p>}
-      {current && <>
-        <div className="handoff-project">
-          <button className="text-btn" type="button" onClick={() => openProject(current.projectPath ?? current.project)}>
-            <FolderGit2 />{current.project}<ArrowUpRight />
-          </button>
-          <span>{current.lastAgent}{current.branch && " · " + current.branch} · {time(current.updatedAt)}</span>
-          <code>{current.projectPath}</code>
-          {current.dirtyFiles[0] && <code>{current.dirtyFiles[0]}</code>}
-          <p>{current.lastOutcome || current.recentRequests.at(-1)}</p>
-        </div>
-        {!latest && <p>重启 {target.name}，{target.target === "codex" && "输入 /hooks，逐项核对并信任 Kada 的三条命令，"}在上面的仓库新开对话，输入「接着做，先告诉我刚改了什么、下一步是什么」。</p>}
-        <div className="handoff-result">
-          <div role="status">
-            {latest ? <><strong>{time(latest.at)} · {latest.sourceAgent} → {latest.targetAgent}</strong>
-              <small>后台已生成交接内容。请在客户端核对回答中的文件和下一步。</small></>
-              : waiting && delayed ? <><strong>30 秒内未看到新的跨工具回执</strong>
-                <small>请核对仓库路径、Hook 信任和客户端超时提示。离线交接不会生成回执。</small></>
-              : waiting ? "正在等待另一个工具的在线 Hook 请求…" : "点击「开始检查」，再到另一个工具提问。"}
+    </details>}
+    {liveFeed.watching && <details className="sources">
+      <summary>近期对话中发现的项目记录<ChevronDown /></summary>
+      <div className="sources-body">
+        <div className="editorial-section-head">
+          <div className="live-head-title">
+            <i className="dot completed" />
+            <h2>近期活动</h2>
+            <span className="live-sub">
+              监听 {liveFeed.watchedAgents.length} 个 Agent · {liveFeed.deepIndex.docChunks} 段项目文档 · {liveFeed.deepIndex.skills} 个技能
+            </span>
           </div>
-          {latest && <button type="button" className="secondary" onClick={() => {
-            navigate("me");
-            requestAnimationFrame(() => document.querySelector(".receipt-box")?.scrollIntoView({ block: "center" }));
-          }}>查看回执</button>}
-          {(!waiting || delayed) && <button type="button" className={latest ? "secondary" : "primary"}
-            onClick={() => setCheck({ source: current, since: Date.now() })}>{latest || waiting ? "重新检查" : "开始检查"}</button>}
         </div>
-      </>}
-    </>}
-  </section>;
+        {liveFeed.events.length > 0 ? <ul className="live-feed-list">
+          {liveFeed.events.slice(0, 8).map(ev => <li key={ev.id} className="live-feed-item">
+            <div className="live-feed-main">
+              <div className="live-feed-meta">
+                <span className={"atom-kind " + (ev.kind === "error_fix" || ev.kind === "pitfall" ? "kind-pitfall" : ev.kind === "decision" || ev.kind === "finding" ? "kind-decision" : "kind-pref")}>
+                  {ev.kind === "error_fix" ? "报错修法" : ev.kind === "finding" ? "会话结论" : ev.kind === "pitfall" ? "避坑" : ev.kind === "decision" ? "决策" : "纠错"}
+                </span>
+                <strong>{ev.sourceAgent}</strong>
+                <button type="button" className="text-btn" onClick={() => openProject(ev.projectPath ?? ev.project)}>{ev.project}</button>
+                {ev.autoSaved && <span className="sync-pill synced">已存入项目资料</span>}
+                <small>{time(ev.at)}</small>
+              </div>
+              <p>{ev.text}</p>
+            </div>
+            <button type="button" className="icon danger live-rm" title="忽略" aria-label="忽略" disabled={!!busy}
+              onClick={() => void dismissLiveEvent(ev.id)}><X /></button>
+          </li>)}
+        </ul> : <p className="muted live-empty">
+          正在本机检查已授权的近期会话，暂时没有新的记录。
+        </p>}
+      </div>
+    </details>}
+  </>;
 }
 
-/** View 4: Unified Single-Switch Tool Directory (1 Tool = 1 Master Switch) */
 function ConnectView() {
   const {
-    tools, toggleTool, connectAllDetectedTools, portrait,
+    tools, toolsError, reload, toggleTool, connectAllDetectedTools, portrait, navigate,
     syncGlobal, setSyncGlobal, syncProject, setSyncProject, effectiveSyncWorkspace,
     syncOverview, syncAllTargets, showDialog, memory, mcpMounts, toggleMcpMount,
     hookMounts, toggleHookMount, addMemoryImport, removeMemoryImport, busy,
@@ -1413,8 +1292,29 @@ function ConnectView() {
 
   const toolItems = tools?.items ?? [];
   const detectedTools = toolItems.filter(t => t.detected || t.connected);
+  const pendingTrial = ["codex", "antigravity"].filter(name => !detectedTools.some(t => t.connected && t.target === name));
+  if (trial) detectedTools.sort((a, b) => Number(!["codex", "antigravity"].includes(a.target)) - Number(!["codex", "antigravity"].includes(b.target)));
   const otherTools = toolItems.filter(t => !t.detected && !t.connected);
   const unconnectedDetected = detectedTools.filter(t => !t.connected).length;
+
+  function agentRow(item: UnifiedToolsStatus["items"][number]) {
+    return <div key={item.target} className="settings-row">
+      <div className="integration-row-main">
+        <BrandIcon brand={item.target} size="md" />
+        <div className="integration-info">
+          <div className="integration-name">
+            <strong>{item.name}</strong>
+            {item.connected && <span className="sync-pill synced">已配置</span>}
+            {!item.detected && <span className="sync-pill muted">未检测到</span>}
+          </div>
+          <span className="tool-channel-line">{!item.connected && "支持 · "}{agentUse(item)}</span>
+          {item.warnings?.map(w => <p role="alert" key={w}>{w}</p>)}
+        </div>
+      </div>
+      <Toggle checked={item.connected} disabled={!!busy} label={item.name}
+        onChange={next => void toggleTool(item.target, next)} />
+    </div>;
+  }
 
   const realProjects = (memory?.projects ?? []).filter(p => Boolean(p.path));
   const items = syncOverview?.items ?? (["codex", "claude", "pi", "qwen", "qoder", "gemini", "antigravity", "cursor", "copilot", "opencode"] as const).map(target => ({
@@ -1429,89 +1329,62 @@ function ConnectView() {
     const trimmed = importPath.trim();
     const label = importProvider.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "") || "custom";
     if (!trimmed) return;
-    void addMemoryImport({ path: trimmed, provider: label, domain: "work" }).then(() => setImportPath(""));
+    void addMemoryImport({ path: trimmed, provider: label, domain: "work" }).then(ok => { if (ok) setImportPath(""); });
   }
 
-  return <div className="editorial">
+  return <div className="editorial ai-connections">
     <div className="editorial-header-row">
       <div>
-        <h1>连接工具</h1>
-        <p className="muted">{portrait.selection.sessions ? "本机交接无需配置 Kada 模型。工具配置可随时撤销。" : "要接力近期对话，请在下方「隐私与数据来源」中勾选读取本机会话并保存。"}</p>
+        <h1>{toolsError ? "暂时无法查看连接" : !tools ? "正在检查本机 Agent…" :
+          trial ? pendingTrial.length ? "连接 Codex 和 Antigravity" : "回到体验终端，打开 Codex" : tools.connectedCount ? "已配置 " + tools.connectedCount + " 个 Agent" : "你想用哪个 Agent 接着做？"}</h1>
+        {toolsError ? <button className="secondary" onClick={reload}>重试</button> :
+          trial ? <p className="muted">{pendingTrial.length ? "依次打开 " + pendingTrial.map(t => t === "codex" ? "Codex" : "Antigravity").join(" 和 ") + " 的开关，核对并确认配置。只影响隔离环境。" :
+          "在体验终端按回车，先用 Codex 修改 Trail。退出 Codex 后按提示进入 Antigravity，让它查询上次进度。"}</p> :
+          tools && <p className="muted">只需连接接手的 Agent。它可以在同一项目的新对话中读取进度，无需搬运对话或配置模型。
+            {isolated && "这里使用独立配置，开关不影响日常使用的 Agent。"}</p>}
       </div>
-      {unconnectedDetected > 0 && <div className="actions">
-        <button type="button" className="primary" disabled={!!busy} onClick={() => void connectAllDetectedTools()}>
-          {busy === "tool-all" ? <LoaderCircle className="spin" /> : <Check />}
-          检查并接入（{unconnectedDetected}）
-        </button>
-      </div>}
+      <div className="actions">
+        <button type="button" className="accent" onClick={() => navigate("updates")}>资料与权限</button>
+      </div>
     </div>
-
-    {portrait.selection.sessions && <HandoffGuide />}
-    <section className="editorial-section">
+    {!toolsError && <AgentGuide />}
+    {tools && !toolsError && <section className="editorial-section">
       <div className="editorial-section-head">
-        <h2>本机已安装工具</h2>
-        <span>{tools?.connectedCount ?? 0} / {detectedTools.length} 已配置</span>
+        <h2>{tools.connectedCount ? "管理连接" : "本机 Agent"}</h2>
+        {!trial && unconnectedDetected > 1 && <button type="button" className="accent" disabled={!!busy} onClick={() => void connectAllDetectedTools()}>
+          {tools.connectedCount ? "连接其余" : "连接全部"} {unconnectedDetected} 个
+        </button>}
       </div>
-      <div className="settings-list">
-        {detectedTools.map(item => <div key={item.target} className="settings-row">
-          <div className="integration-row-main">
-            <BrandIcon brand={item.target} size="md" />
-            <div className="integration-info">
-              <div className="integration-name">
-                <strong>{item.name}</strong>
-                {item.connected && <span className="sync-pill synced">已配置</span>}
-              </div>
-              <span className="tool-channel-line">
-                {item.connected
-                  ? `已配置：${item.activeChannels.join(" · ")}`
-                  : `可配置：${item.supportedChannels.join(" · ")}`}
-              </span>
-              {item.target === "codex" && item.channels.hooks?.enabled && <small>在 Codex 输入 /hooks，检查并信任 Kada 的三项命令后再开新对话。</small>}
-              {item.warnings?.map(w => <p role="alert" key={w}>{w}</p>)}
-            </div>
-          </div>
-          <Toggle checked={item.connected} disabled={!!busy} label={item.name}
-            onChange={next => void toggleTool(item.target, next)} />
-        </div>)}
-      </div>
-    </section>
+      {!detectedTools.length && <p className="muted">暂未检测到本机 Agent。可在「其他支持的 Agent」中手动选择。</p>}
+      <div className="settings-list">{detectedTools.map(agentRow)}</div>
+    </section>}
 
-    {otherTools.length > 0 && <details className="sources">
-      <summary>其他支持的工具（{otherTools.length} 个未检测到）<ChevronDown /></summary>
+    {!trial && portrait.selection.sessions && !tools?.connectedCount && <details className="sources">
+      <summary>暂时不想连接 Agent？<ChevronDown /></summary>
+      <button type="button" className="accent" onClick={() => showDialog({ kind: "handoff" })}><Copy />手动复制一次进度</button>
+    </details>}
+    {!toolsError && otherTools.length > 0 && <details className="sources">
+      <summary>其他支持的 Agent（{otherTools.length} 个未检测到）<ChevronDown /></summary>
       <div className="sources-body">
-        <div className="settings-list">
-          {otherTools.map(item => <div key={item.target} className="settings-row">
-            <div className="integration-row-main">
-              <BrandIcon brand={item.target} size="md" />
-              <div className="integration-info">
-                <div className="integration-name">
-                  <strong>{item.name}</strong>
-                  <span className="sync-pill muted">未检测到</span>
-                </div>
-                <span className="tool-channel-line">支持：{item.supportedChannels.join(" · ")}</span>
-              </div>
-            </div>
-            <Toggle checked={item.connected} disabled={!!busy} label={item.name}
-              onChange={next => void toggleTool(item.target, next)} />
-          </div>)}
-        </div>
+        <div className="settings-list">{otherTools.map(agentRow)}</div>
       </div>
     </details>}
 
-    <Consent />
+    <ConnectionActivity />
 
     <details className="sources">
-      <summary>高级设置：分通道开关、按项目同步与自定义来源（{sources.length} 个文件）<ChevronDown /></summary>
+      <summary>高级设置 · 查询方式、工作约定和资料来源<ChevronDown /></summary>
       <div className="sources-body">
         <article className="card">
           <div className="card-title">
-            <h2>按通道细调（Hooks / MCP）</h2>
+            <h2>分别管理自动注入与按需查询</h2>
             <div className="hub-card-actions">
               <button type="button" className="text-btn" disabled={!!busy} onClick={() => showDialog({ kind: "mcp" })}>
-                手动 MCP JSON
+                生成项目 MCP 配置
               </button>
             </div>
           </div>
+          <p className="muted">自动注入会在对话时提供相关进度。按需查询由 Agent 发起，可在同一项目的新对话中问「请用 Kada 查询这个项目的工作约定」。</p>
           <div className="settings-list">
             {hookMounts.map(item => <div key={"h-" + item.target} className="settings-row">
               <div className="integration-row-main">
@@ -1533,7 +1406,7 @@ function ConnectView() {
                 <div className="integration-info">
                   <div className="integration-name">
                     <strong>{item.name} · MCP 服务</strong>
-                    {item.mounted && <span className="sync-pill synced">已连接</span>}
+                    {item.mounted && <span className="sync-pill synced">已配置</span>}
                   </div>
                   <code className="truncate" title={item.file}>{item.file}</code>
                 </div>
@@ -1561,6 +1434,7 @@ function ConnectView() {
               </button>
             </div>
           </div>
+          <p className="muted">将偏好和约定写入 Agent 的规则文件。点选 Agent 可先预览内容和路径，再决定是否同步。</p>
           {!syncGlobal && <div className="sync-project-bar">
             <span>目标项目</span>
             <select value={syncProject} onChange={e => setSyncProject(e.target.value)}>
@@ -1619,45 +1493,33 @@ function ConnectView() {
   </div>;
 }
 
+const memorySections = [
+  { id: "me", name: "我的偏好" },
+  { id: "projects", name: "项目知识树" },
+  { id: "playbooks", name: "做事习惯" },
+] as const;
+
 export function ProfileStage() {
-  const { tab, memoryOn, memory, environment, digest, continuity } = useKada();
-
-  const visibleFacts = useMemo(
-    () => (memory?.facts ?? []).filter(fact => fact.category !== "environment" && !fact.overview),
-    [memory?.facts],
-  );
-  const globalFacts = useMemo(
-    () => visibleFacts.filter(f => f.scope === "global" && (f.domain === "general" || f.domain === "life")),
-    [visibleFacts],
-  );
-  const projectGroups = useMemo(() => {
-    const map = new Map<string, Fact[]>();
-    for (const f of visibleFacts) {
-      if (f.scope !== "project") continue;
-      const key = f.project || "未分组项目";
-      const list = map.get(key) ?? [];
-      list.push(f);
-      map.set(key, list);
-    }
-    return [...map.entries()];
-  }, [visibleFacts]);
-
-  const continuityEntries = continuity?.entries ?? [];
-  const discoveredRepos = digest?.discoveredRepos ?? [];
-  const projectCount = new Set([
-    ...projectGroups.map(([k]) => projectKey(projectLabel(k), k)),
-    ...continuityEntries.map(recordKey),
-    ...discoveredRepos.map(r => projectKey(r.name, r.path)),
-  ]).size;
-  const agentCount = environment?.agentList?.length ?? environment?.agents ?? 0;
-
+  const { tab, memoryOn, preferences, navigate, portrait, setPortrait } = useKada();
   return <div className="stage-inner profile-content">
-    {!memoryOn ? <Consent /> : <>
-      {tab === "me" && <PersonaView globalFacts={globalFacts} projectCount={projectCount} agentCount={agentCount} />}
-      {tab === "playbooks" && <PlaybooksView />}
-      {tab === "projects" && <ProjectsView projectGroups={projectGroups} continuityEntries={continuityEntries} discoveredRepos={discoveredRepos} />}
-      {tab === "updates" && <AutoUpdateView />}
-      {tab === "connect" && <ConnectView />}
-    </>}
+    {tab === "updates" ? <SettingsView /> :
+      tab === "connect" ? (memoryOn ? <ConnectView /> :
+        portrait.decision === "disabled" ? <p>本机服务已关闭资料扫描。</p> :
+          <div className="first-visit"><SyncConsent onAllowed={next => { setPortrait(next); navigate("home"); }} later={() => navigate("home")} /></div>) :
+      !memoryOn ? <div className="empty memory-intro">
+        <BookOpen />
+        <h1>我的记忆</h1>
+        <p>选择允许读取的资料后，就能在这里查看和修改个人偏好、项目资料与做事习惯。</p>
+        <button className="primary" onClick={() => navigate("home")}>去首页整理资料</button>
+      </div> : <>
+        <nav className="memory-sections" aria-label="记忆分类">
+          {memorySections.map(section => <button type="button" key={section.id}
+            aria-current={tab === section.id ? "page" : undefined}
+            onClick={() => navigate(section.id)}>{section.name}</button>)}
+        </nav>
+        {tab === "me" && <PersonaView globalFacts={preferences ?? []} />}
+        {tab === "playbooks" && <PlaybooksView />}
+        {tab === "projects" && <ProjectsView />}
+      </>}
   </div>;
 }

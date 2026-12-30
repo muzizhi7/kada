@@ -1,6 +1,7 @@
 .stream { display: flex; flex-direction: column; gap: 22px; line-height: 1.75; }
 .message { display: flex; gap: 11px; align-items: flex-start; }
-.message > div { min-width: 0; white-space: pre-wrap; }
+.message > div { min-width: 0; overflow-wrap: anywhere; }
+.message.user > div, .chat-plain { white-space: pre-wrap; }
 .message.user { justify-content: flex-end; }
 .message.user > div { max-width: 85%; padding: 10px 15px; background: var(--accent-soft); border-radius: 15px 15px 4px 15px; }
 .message.assistant > div { padding-top: 1px; }
@@ -58,30 +59,8 @@ pre { font-size: 12px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: 
 .consent .actions { margin-top: 18px; }
 .consent summary { color: var(--secondary); font-size: 13px; }
 .consent summary:hover { color: var(--accent); }
-.consent details[open] > small { margin-top: 8px; }
-.handoff-steps { display: flex; align-items: center; gap: 12px; padding: 0 0 14px; list-style: none; border-bottom: var(--line); }
-.handoff-steps li { display: flex; align-items: center; gap: 7px; white-space: nowrap; margin: 0; font-size: 13px; color: var(--muted); }
-.handoff-steps li:not(:last-child)::after { content: ""; width: clamp(10px, 4vw, 60px); margin-left: 5px; border-top: var(--line); }
-.handoff-steps li span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--surface); font-weight: 600; }
-.handoff-steps li[aria-current] { color: var(--accent); font-weight: 600; }
-.handoff-steps li[aria-current] span { background: var(--accent); color: white; }
-.handoff-steps li.done span { color: var(--mint); background: var(--surface); }
-.handoff-guide p, .handoff-result { color: var(--secondary); font-size: 13px; line-height: 1.7; }
-.handoff-heading, .handoff-result { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.handoff-result > div { flex: 1 1 250px; }
-.handoff-result strong { display: block; color: var(--ink); }
-.handoff-result small, .handoff-project code { display: block; }
-.handoff-project { padding: 10px 0; border-block: var(--line); }
-.handoff-project button { max-width: 100%; padding: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
-.handoff-project span, .handoff-project code { font-size: 12px; color: var(--secondary); }
-.handoff-project code + code { margin-top: 4px; word-break: break-all; }
-.handoff-project span { margin-left: 8px; }
-.handoff-project p { margin-top: 6px; }
+.consent details > small { max-width: 46em; margin-top: 8px; }
 @media (max-width: 540px) {
-  .handoff-steps { gap: 5px; justify-content: space-between; }
-  .handoff-steps li { gap: 4px; font-size: 12px; }
-  .handoff-steps li:not(:last-child)::after { display: none; }
-  .handoff-project span { display: block; margin: 4px 0; }
   .receipt-row { flex-wrap: wrap; }
   .receipt-row .receipt-desc { flex-basis: 100%; white-space: normal; }
 }
@@ -206,14 +185,7 @@ pre { font-size: 12px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: 
 
 /* Product-grade editorial shell & controls */
 .rail-nav { margin-top: 10px; }
-.rail-dot { margin-left: auto; margin-right: 4px; }
 .count.live { background: #E6F6F0; color: #147253; }
-.rail-footer-row { display: flex; align-items: center; gap: 4px; margin: 8px 10px 0; padding: 8px 0 10px; }
-.rail-footer-row #settings { flex: 1; width: auto; min-width: 0; min-height: 30px; padding: 0 8px; gap: 7px; font-size: 12.5px; color: var(--secondary); border-radius: 7px; }
-.rail-footer-row #settings:hover:enabled { color: var(--ink); }
-.rail-footer-icons { display: inline-flex; align-items: center; gap: 1px; flex: none; }
-.rail-footer-icons button { width: 28px; height: 28px; min-height: 28px; color: var(--secondary); }
-.rail-footer-icons button svg { width: 14px; height: 14px; }
 .topbar-crumb { font-size: 13px; font-weight: 500; color: var(--secondary); padding-left: 4px; }
 .topbar-copy { min-height: 29px; padding: 0 11px; border-radius: 7px; font-size: 12px; font-weight: 500; background: var(--accent); color: white; gap: 6px; margin-right: 4px; }
 .topbar-copy:hover:enabled { background: var(--accent-hover); color: white; }
@@ -546,6 +518,10 @@ dialog::backdrop, .backdrop { background: rgba(20,25,35,.21); }
 .preview code { user-select: text; }
 p.error-text, .dialog-body .error-text, .gate-content .error-text { margin-top: 12px; color: var(--danger); font-size: 13px; }
 .toast { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; background: var(--ink); color: white; border-radius: 8px; padding: 6px 6px 6px 14px; font-size: 13px; width: max-content; max-width: calc(100% - 32px); overflow-wrap: anywhere; box-shadow: 0 4px 14px var(--stroke); animation: toast-in .16s var(--ease-out); }
+main > .stage:not(.chat) ~ .toast {
+  position: static; transform: none; align-self: center; margin: 4px 0 12px; animation-name: notice-in;
+}
+@keyframes notice-in { from { opacity: 0; transform: translateY(4px); } }
 .dialog-toast { position: fixed; top: 20px; z-index: 30; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }
 .toast.error { color: var(--danger); background: var(--card); border: 1px solid var(--stroke); }
@@ -595,7 +571,7 @@ p.error-text, .dialog-body .error-text, .gate-content .error-text { margin-top: 
 @media (max-height: 500px) {
   .recent-label { margin-top: 5px; padding-top: 6px; }
   #new-chat { margin-top: 4px; margin-bottom: 6px; }
-  .rail-footer { margin-top: 4px; padding-top: 3px; padding-bottom: 4px; }
+  .sidebar .rail-footer { margin-top: 4px; padding-top: 3px; padding-bottom: 4px; }
   .composer { max-height: 50%; }
   .input-bar #message { max-height: 16vh; }
 }
@@ -786,13 +762,11 @@ p.error-text, .dialog-body .error-text, .gate-content .error-text { margin-top: 
 @media (max-width: 480px) {
   .sync-grid { grid-template-columns: minmax(0, 1fr); }
   .persona-hero-actions { flex: 1 1 auto; }
-  .handoff-result > div { flex-basis: 100%; }
   .fields { flex-wrap: wrap; }
   .fields .field { flex-basis: 140px; }
   .dialog-body .actions button { max-width: 100%; white-space: normal; }
 }
 @media (max-width: 360px) {
-  .handoff-steps li { flex-direction: column; }
   .profile-content .actions button { max-width: 100%; white-space: normal; }
 }
 

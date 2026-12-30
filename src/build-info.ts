@@ -19,6 +19,7 @@ export function sourceBuildId(root: string): string {
   };
   visit(join(root, "src"), [".ts"]);
   visit(join(root, "ui/src"), [".ts", ".tsx", ".css"]);
+  visit(join(root, "ui/public"), [".glb", ".png", ".svg"]);
   const hash = createHash("sha256");
   for (const path of files.sort()) hash.update(path).update("\0").update(readFileSync(join(root, path))).update("\0");
   return hash.digest("hex");

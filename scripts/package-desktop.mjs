@@ -85,7 +85,7 @@ function assemble(id) {
   } else if(os==='win') {
     copyFileSync(join(windows,'KadaPet.exe'),join(payload,'KadaPet.exe'))
     copyFileSync('desktop/windows/windows-host.mjs',join(payload,'windows-host.mjs'))
-    writeFileSync(join(payload,'START.txt'),'\uFEFF'+`Kada ${version} · Windows ${arch}\r\n\r\n请将整个 Kada 文件夹解压到固定的本地短路径，例如用户目录下的 Apps\\Kada，再打开 KadaPet.exe。请勿直接从压缩包内运行。\r\n需要 ${arch==='arm64'?'Windows 11 ARM64 和 .NET Framework 4.8.1':'64 位 Windows 和 .NET Framework 4.8'}，建议安装 Git。已包含 Node.js。\r\n数据保存在 %LocalAppData%\\KadaWindows\\data。移动目录或更新前，请先断开已接入的工具、保存任务并停止后台。删除程序目录会保留个人数据。\r\n请核对官网 SHA256SUMS.txt 和 KadaPet.exe 属性中的数字签名。未签名的候选包仅供测试。详见 docs\\PRIVACY.md 和 docs\\USAGE.md。\r\n`)
+    writeFileSync(join(payload,'START.txt'),'\uFEFF'+`Kada ${version} · Windows ${arch}\r\n\r\n请将整个 Kada 文件夹解压到固定的本地短路径，例如用户目录下的 Apps\\Kada，再打开 KadaPet.exe。请勿直接从压缩包内运行。\r\n点击桌宠查看并复制项目进度，点击系统托盘图标选择项目，右键可隐藏或恢复桌宠。首次可先试用示例。缺少 WebView2 时，主动打开小窗将使用浏览器。\r\n需要 ${arch==='arm64'?'Windows 11 ARM64 和 .NET Framework 4.8.1':'64 位 Windows 和 .NET Framework 4.8'}，建议安装 Git。已包含 Node.js。\r\n数据保存在 %LocalAppData%\\KadaWindows\\data。移动目录或更新前，请先断开已接入的工具、保存任务并停止后台。删除程序目录会保留个人数据。\r\n请核对官网 SHA256SUMS.txt 和 KadaPet.exe 属性中的数字签名。未签名的候选包仅供测试。详见 docs\\PRIVACY.md 和 docs\\USAGE.md。\r\n`)
     if (process.platform==='linux') run('zip',['-Xqr',temp,'Kada'],work)
     else run('bsdtar',[...archiveOpts,'--format','zip','-cf',temp,'-C',work,'Kada'])
   } else {

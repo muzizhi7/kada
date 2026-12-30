@@ -35,6 +35,11 @@ export function Composer() {
   const { draft, setDraft, send, busy, task, selection, demo, workspace, meta, showDialog, portrait, activeHandoff, discardHandoff } = useKada();
   const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
+    // The welcome composer unmounts on first send. Its replacement is disabled
+    // until the task loads, so openTask's initial focus can arrive too early.
+    if (task && document.activeElement === document.body) input.current?.focus({ preventScroll: true });
+  }, [task?.id]);
+  useLayoutEffect(() => {
     const field = input.current!;
     field.style.height = "auto";
     field.style.height = field.scrollHeight + "px";
@@ -45,7 +50,7 @@ export function Composer() {
   };
   const summarizing = task?.handoffSummary && ["running", "pending"].includes(task.status);
   const hint = selection && !task ? "正在载入任务…" : summarizing ? "正在整理交接摘要…" :
-    task?.automation ? "定时任务请在收件箱中管理" : hints[task?.status ?? ""];
+    task?.automation ? "定时任务请在「消息与待办」中管理" : hints[task?.status ?? ""];
   const modelLabel = portrait.model?.split("/").slice(1).join("/") || portrait.model || "选择模型";
   const key = navigator.platform.includes("Mac") ? "⌘" : "Ctrl";
   const canSend = !hint && !busy && !!draft.trim();
@@ -58,14 +63,23 @@ export function Composer() {
         <button disabled={!!busy} title="移除交接草稿，回到之前的工作区" onClick={discardHandoff}><X />移除</button>
       </div>}
       <div className="input-bar">
-        <textarea ref={input} id="message" rows={1} aria-label="消息" value={draft} maxLength={32000}
+        <textarea ref={input} id="message" rows={1} aria-label="消息" aria-describedby="send-hint" value={draft} maxLength={32000}
           disabled={!!hint} readOnly={busy === "send"} placeholder={hint || (demo ? "开始新的对话…" : selection ? "补充说明或继续对话…" : "给 Kada 发消息，或描述你想完成的任务…")}
           onChange={event => setDraft(event.target.value)}
           onKeyDown={event => {
-            if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+            if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.metaKey || event.ctrlKey) {
               event.preventDefault();
-              if (canSend) send();
+              const field = event.currentTarget;
+              const { selectionStart, selectionEnd } = field;
+              if (field.readOnly || field.value.length - (selectionEnd - selectionStart) >= field.maxLength) return;
+              field.setRangeText("\n", selectionStart, selectionEnd, "end");
+              setDraft(field.value);
+              return;
             }
+            if (event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            if (canSend && !event.repeat) send();
           }} />
         <div className="input-tools">
           <button className="compose-option" disabled={!!busy || !!selection || !!activeHandoff} title={workspace}
@@ -76,13 +90,13 @@ export function Composer() {
             onClick={() => showDialog({ kind: "model" })}>
             <Box /><span>{modelLabel}</span><ChevronDown />
           </button>}
-          <span className="send-hint">{!hint && key + " + Enter"}</span>
-          <button id="send" title={`发送 (${key} + Enter)`} aria-label="发送" onClick={send} disabled={!canSend}>
+          <span id="send-hint" className="send-hint">{!hint && `Enter 发送 · ${key} + Enter 换行`}</span>
+          <button id="send" title="发送 (Enter)" aria-label="发送" aria-keyshortcuts="Enter" onClick={send} disabled={!canSend}>
             {busy === "send" ? <LoaderCircle className="spin" /> : <ArrowUp />}
           </button>
         </div>
       </div>
-      {activeHandoff && <p className="draft-note">首轮仅请所选模型总结这份草稿，可能产生费用。核对摘要后，可继续对话或提出任务。</p>}
+      {activeHandoff && <p className="draft-note">草稿可以修改。点击发送后，Kada 会用所选模型整理进度，可能产生费用。不会转发给其他 Agent。</p>}
     </div>
   </div>;
 }

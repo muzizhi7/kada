@@ -1,7 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { createKadaScene, cloneKadaInstance, loadKadaModelTemplate } from "./kada-model";
 
 export type CompanionMood = "idle" | "working" | "waiting" | "happy" | "error" | "sleep";
 
@@ -141,85 +140,6 @@ const MOOD_PRESETS: Record<CompanionMood, MoodPreset> = {
   },
 };
 
-const KADA_MODEL_URL = "/ui/kada-3d.glb";
-
-let cachedModelPromise: Promise<THREE.Group> | null = null;
-
-function loadKadaModelTemplate(): Promise<THREE.Group> {
-  if (!cachedModelPromise) {
-    const loader = new GLTFLoader();
-    cachedModelPromise = loader
-      .loadAsync(KADA_MODEL_URL)
-      .then((gltf) => {
-        gltf.scene.updateMatrixWorld(true);
-        return gltf.scene;
-      })
-      .catch((error) => {
-        cachedModelPromise = null;
-        throw error;
-      });
-  }
-  return cachedModelPromise;
-}
-
-function recenterInPivot(obj: THREE.Object3D | undefined): THREE.Group | null {
-  if (!obj || !obj.parent) return null;
-  const parent = obj.parent;
-  const box = new THREE.Box3().setFromObject(obj);
-  if (box.isEmpty()) return null;
-  const worldCenter = box.getCenter(new THREE.Vector3());
-  const localCenter = parent.worldToLocal(worldCenter.clone());
-  const pivot = new THREE.Group();
-  pivot.position.copy(localCenter);
-  parent.add(pivot);
-  pivot.add(obj);
-  obj.position.sub(localCenter);
-  return pivot;
-}
-
-function cloneKadaInstance(template: THREE.Group) {
-  const model = template.clone(true);
-  model.updateMatrixWorld(true);
-
-  const eyeMaterials: THREE.MeshStandardMaterial[] = [];
-  const clonedMaterials: THREE.Material[] = [];
-
-  model.traverse((node) => {
-    if (!(node instanceof THREE.Mesh)) return;
-    const isEye = node.name === "Eye_Left_Idle" || node.name === "Eye_Right_Idle";
-    const cloneMat = (material: THREE.Material) => {
-      const cloned = material.clone();
-      clonedMaterials.push(cloned);
-      if (isEye && cloned instanceof THREE.MeshStandardMaterial) {
-        eyeMaterials.push(cloned);
-      }
-      return cloned;
-    };
-    if (Array.isArray(node.material)) {
-      node.material = node.material.map(cloneMat);
-    } else if (node.material) {
-      node.material = cloneMat(node.material);
-    }
-  });
-
-  const box = new THREE.Box3().setFromObject(model);
-  const center = box.getCenter(new THREE.Vector3());
-  const size = box.getSize(new THREE.Vector3());
-  const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-  const scale = 1.98 / maxDim;
-
-  model.position.sub(center);
-  const rig = new THREE.Group();
-  rig.scale.setScalar(scale);
-  rig.add(model);
-  rig.updateMatrixWorld(true);
-
-  const eyeLeft = recenterInPivot(model.getObjectByName("Eye_Left_Idle"));
-  const eyeRight = recenterInPivot(model.getObjectByName("Eye_Right_Idle"));
-
-  return { rig, eyeLeft, eyeRight, eyeMaterials, clonedMaterials };
-}
-
 export interface Kada3DAvatarProps {
   mood: CompanionMood;
   pokeCount: number;
@@ -237,7 +157,7 @@ export default function Kada3DAvatar({
 }: Kada3DAvatarProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const moodRef = useRef<CompanionMood>(mood);
-  const pokeStateRef = useRef({ lastCount: pokeCount, startTime: -10 });
+  const pokeStateRef = useRef({ lastCount: pokeCount, taps: 0, startTime: -10, duration: 0 });
   const onReadyRef = useRef(onReady);
   const onErrorRef = useRef(onError);
 
@@ -246,10 +166,13 @@ export default function Kada3DAvatar({
   onErrorRef.current = onError;
 
   useEffect(() => {
-    if (pokeCount !== pokeStateRef.current.lastCount) {
-      pokeStateRef.current.lastCount = pokeCount;
-      pokeStateRef.current.startTime = performance.now() / 1000;
-    }
+    const poke = pokeStateRef.current;
+    if (pokeCount === poke.lastCount) return;
+    poke.lastCount = pokeCount;
+    const now = performance.now() / 1000;
+    if (now < poke.startTime + poke.duration) return;
+    poke.startTime = now;
+    poke.duration = ++poke.taps % 5 === 0 ? .68 : .92;
   }, [pokeCount]);
 
   useEffect(() => {
@@ -259,8 +182,6 @@ export default function Kada3DAvatar({
     let disposed = false;
     let frameId = 0;
     let renderer: THREE.WebGLRenderer | null = null;
-    let pmrem: THREE.PMREMGenerator | null = null;
-    let envTarget: THREE.WebGLRenderTarget | null = null;
     let resizeObserver: ResizeObserver | null = null;
     const ownedMaterials: THREE.Material[] = [];
 
@@ -282,39 +203,7 @@ export default function Kada3DAvatar({
     const canvas = renderer.domElement;
     canvas.className = "mascot-canvas";
     canvas.setAttribute("aria-hidden", "true");
-    renderer.setClearColor(0x000000, 0);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.94;
-
-    const scene = new THREE.Scene();
-
-    pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    envTarget = pmrem.fromScene(roomEnv, 0.04);
-    scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.48;
-    roomEnv.dispose();
-
-    const hemi = new THREE.HemisphereLight(0xf6f5ff, 0xc3b9e2, 0.52);
-    scene.add(hemi);
-
-    const keyLight = new THREE.DirectionalLight(0xfffdf9, 1.15);
-    keyLight.position.set(-3.4, 4.6, 4.2);
-    scene.add(keyLight);
-
-    const fillLight = new THREE.DirectionalLight(0xf2f4ff, 0.42);
-    fillLight.position.set(4.2, 2.0, 2.8);
-    scene.add(fillLight);
-
-    const rimLight = new THREE.DirectionalLight(0xe6dcff, 0.65);
-    rimLight.position.set(2.4, 3.6, -4.2);
-    scene.add(rimLight);
-
-    const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 30);
-    camera.position.set(0, 0.08, 4.05);
-    camera.lookAt(0, 0.02, 0);
+    const { scene, camera, pmrem, envTarget } = createKadaScene(renderer);
 
     const updateSize = () => {
       if (!renderer || !container) return;
@@ -381,17 +270,12 @@ export default function Kada3DAvatar({
       const hoverLift = pointer?.hovering ? 0.04 : 0;
       const hoverScale = pointer?.hovering ? 1.05 : 1;
 
-      const pokeAge = now - pokeStateRef.current.startTime;
-      let pokeHop = 0;
-      let pokeSpin = 0;
-      let pokeStretch = 1;
-      if (pokeAge >= 0 && pokeAge < 0.72) {
-        const p = pokeAge / 0.72;
-        const decay = Math.exp(-3.4 * p);
-        pokeHop = Math.sin(p * Math.PI) * 0.22 * decay;
-        pokeSpin = Math.sin(p * Math.PI * 2) * 0.55 * decay;
-        pokeStretch = 1 + Math.sin(p * Math.PI * 3) * 0.08 * decay;
-      }
+      const poke = pokeStateRef.current;
+      const progress = poke.duration ? THREE.MathUtils.clamp((now - poke.startTime) / poke.duration, 0, 1) : 1;
+      const turn = poke.taps % 5 === 0;
+      const join = instance.assemble(turn ? 0 : progress);
+      const spin = turn ? THREE.MathUtils.smoothstep(progress, 0, 1) : 0;
+      const hop = Math.sin(spin * Math.PI);
 
       const bob =
         activeMood === "happy"
@@ -403,20 +287,23 @@ export default function Kada3DAvatar({
       const waitRoll =
         activeMood === "waiting" ? Math.sin(t * 1.45) * 0.07 + preset.baseRoll : preset.baseRoll;
 
-      const targetYaw = preset.baseYaw + sway + lookYaw + pokeSpin + errorShake;
+      const targetYaw = preset.baseYaw + sway + lookYaw + errorShake;
       const targetPitch = preset.basePitch + lookPitch + (activeMood === "working" ? Math.sin(t * 5.0) * 0.035 : 0);
       const targetRoll = waitRoll + (pointer?.hovering ? -pointer.x * 0.05 : 0);
-      const targetY = preset.yOffset + bob + hoverLift + pokeHop;
+      const targetY = preset.yOffset + bob + hoverLift;
 
       currentYaw += (targetYaw - currentYaw) * smooth;
       currentPitch += (targetPitch - currentPitch) * smooth;
       currentRoll += (targetRoll - currentRoll) * smooth;
       currentY += (targetY - currentY) * smooth;
-      currentScale += (hoverScale * pokeStretch - currentScale) * smooth;
+      currentScale += (hoverScale - currentScale) * smooth;
 
-      instance.rig.position.set(0, currentY, 0);
-      instance.rig.rotation.set(currentPitch, currentYaw, currentRoll);
-      instance.rig.scale.setScalar((instance.rig.userData.baseScale as number) * currentScale);
+      // Face forward while apart so neither side can cover the eyes, even under the pointer.
+      const follow = 1 - join.open;
+      instance.rig.position.set(0, currentY * follow + join.lift + hop * .18, 0);
+      instance.rig.rotation.set(currentPitch * follow, currentYaw * follow + spin * Math.PI * 2, currentRoll * follow);
+      instance.rig.scale.setScalar((instance.rig.userData.baseScale as number) *
+        (1 + (currentScale - 1) * follow) * join.scale * (1 - .12 * hop));
 
       let blinkFactor = 1;
       if (preset.allowBlink) {
@@ -433,8 +320,8 @@ export default function Kada3DAvatar({
       currentEyeScaleX += (targetEyeX - currentEyeScaleX) * eyeSmooth;
       currentEyeScaleY += (targetEyeY - currentEyeScaleY) * eyeSmooth;
 
-      instance.eyeLeft?.scale.set(currentEyeScaleX, currentEyeScaleY, 1);
-      instance.eyeRight?.scale.set(currentEyeScaleX, currentEyeScaleY, 1);
+      instance.eyeLeft?.scale.set(currentEyeScaleX * join.eyeX, currentEyeScaleY * join.eyeY, 1);
+      instance.eyeRight?.scale.set(currentEyeScaleX * join.eyeX, currentEyeScaleY * join.eyeY, 1);
 
       targetColor.setHex(preset.eyeColor);
       targetEmissive.setHex(preset.eyeEmissive);
@@ -448,7 +335,7 @@ export default function Kada3DAvatar({
       for (const eyeMat of instance.eyeMaterials) {
         eyeMat.color.copy(currentEyeColor);
         eyeMat.emissive.copy(currentEyeEmissive);
-        eyeMat.emissiveIntensity = currentEyeIntensity;
+        eyeMat.emissiveIntensity = currentEyeIntensity + .5 * join.open;
       }
 
       renderer.render(scene, camera);

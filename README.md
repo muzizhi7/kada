@@ -39,8 +39,8 @@
 
 ![Kada 工作流程：刚才在 Codex 采集现场 → Kada 本地编译单仓 Wiki 与 BM25 图谱 → 切去 Claude Code 或 Cursor 自动注入上下文](./assets/readme/workflow.png)
 
-- **本机会话扫描默认关闭。** 首次在「连接工具」里勾选「读取本机会话与项目现场」，点「开始扫描」后，Kada 才会约每 30 秒检查一次 Codex、Claude Code、Antigravity、Pi、Qoder 和 QwenWork 的近期会话、仓库文档与 Git 状态。
-- **提问瞬间自动带入**：Claude Code 和 Codex 通过原生 **Hook** 在会话开始或发消息时自动注入相关上下文并留存投喂回执；Cursor、Antigravity、Gemini CLI 等工具通过本地 **`stdio MCP`** 按需查询。
+- **桌宠先询问权限。** 首次打开可选择时间范围，默认全部历史。点「允许并自动更新」后，Kada 在本机整理对话、关联项目文档与 Git 状态。之后对话文件变动会触发更新，后台还会约每 30 秒检查一次。
+- **换个 Agent 继续。** 只需连接接手的 Agent。已启用并信任 Hook 的客户端可以自动接收上下文。Antigravity 通过 MCP 按需查询，在同一项目目录新开对话，说「用 Kada 查一下上次的进度，接着做」。
 - **Wiki + BM25 + 实体图谱精准召回**：工程查记忆最怕糊掉精确的文件路径、环境变量和报错关键字。Kada 在本机用 **Okapi BM25 + 一跳实体图谱 + `SKILL.md` 路由** 毫秒级精准定位，命中哪条带哪条。
 
 ---
@@ -81,6 +81,8 @@ node dist/cli.js ui
 
 ### 桌面客户端
 
+从源码使用 macOS 或 Windows 桌宠，完成上面的依赖安装后运行 `npm run pet`。首次授权后可直接收起小窗，继续在常用 Agent 里工作。再次点开桌宠可查看最新进度、选择接手的 Agent，或打开 Kada 查看项目知识树。也可以隐藏桌宠，只保留菜单栏或系统托盘入口。详见[桌宠使用说明](./docs/desktop-pet.md)。
+
 - **macOS** 可下载 [v0.8.2-rc.1 预览版](https://github.com/muzizhi7/kada/releases/tag/v0.8.2-rc.1) 的 `.dmg`。Apple Silicon 选 `arm64`，Intel 选 `x64`。该版本使用较早的控制台。
 - **Windows** 暂无公开的安装包或便携包。可以先用上面的本地控制台，或按 [Windows 构建说明](./desktop/windows/README.md#编译) 从源码打包。
 
@@ -109,6 +111,8 @@ kada run "目标描述" --workspace /path/to/repo --yes
 ## 支持的工具
 
 支持 **Codex、Claude Code、Antigravity、Cursor、Gemini CLI、Qwen Code、Qoder、Pi、Copilot、OpenCode**。在控制台打开开关即可接入（Hook 自动注入 / `stdio MCP` / 规则文件同步），写入时保留你原有配置，随时可撤回。
+
+Antigravity 从 `~/.gemini/config/mcp_config.json` 读取 MCP 配置。若此前只写入了旧目录 `~/.gemini/antigravity/`，请在「连接 Agent」里重新连接，再打开新对话。Kada 不会自动迁移或删除旧文件。
 
 扫描、索引与检索在本机运行。若要让 Kada 在整理记忆时把对话片段发给当前模型，需另行授权。已接入的工具也可能把收到的上下文发给各自的模型。详见[隐私说明](./docs/PRIVACY.md)。
 

@@ -34,11 +34,20 @@ fi
 codesign --verify --strict --deep "$app"
 root="$app/Contents/Resources/kada"
 node="$root/runtime/node"
+sheet="$root/dist/ui/kada-pet-motion.png"
+sips -g pixelWidth -g pixelHeight -g hasAlpha "$sheet" | awk '
+  /pixelWidth:/  { width = $2 }
+  /pixelHeight:/ { height = $2 }
+  /hasAlpha:/    { alpha = $2 }
+  END { exit !(width == 1536 && height == 1344 && alpha == "yes") }
+'
 if [ "$#" = 2 ]; then
   lipo "$app/Contents/MacOS/Kada" -verify_arch arm64
   lipo "$node" -verify_arch arm64
   test -s "$root/dist/cli.js"
   test -s "$root/dist/ui/index.html"
+  test -s "$root/dist/ui/kada-companion.png"
+  test -s "$root/dist/ui/kada-cube-3d.png"
   echo 'ARM64 app, bundled Node, assets and code seal verified. No launch on this host.'
   exit 0
 fi
@@ -55,7 +64,10 @@ run() {
   env -i PATH="$temp/stubs:/usr/bin:/bin" HOME="$temp/home" TMPDIR="$temp/tmp/" HARNESS_PORT="$port" LANG=en_US.UTF-8 "$@"
 }
 cd "$temp"
-run "$app/Contents/MacOS/Kada" --no-alert
+run "$app/Contents/MacOS/Kada" --no-alert --smoke
+test ! -e "$temp/home/link"
+# The ordinary management command must still open the full browser UI.
+run "$root/bin/kada" ui --no-env-file
 run "$node" --input-type=module - "$root" <<'TEST'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

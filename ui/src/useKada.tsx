@@ -1,12 +1,15 @@
-import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { projectIndex } from "./project-data";
+import { readRoute, routeHash, type Tab } from "./navigation";
+import { createContext, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   errorText, loadMemory, request, workspaceQuery,
   type AtomKind, type ContinuityData, type Demo, type DigestStatus, type DossiersStatus, type Environment, type HookMountStatus, type Inbox, type LiveFeedStatus, type McpMountStatus, type MemoryAction, type MemoryWikiStatus, type Meta, type PlaybookStoreData, type PlaybookTopic, type Portrait, type SyncOverview, type Task, type TaskView, type Transcript, type UnifiedToolsStatus,
 } from "./api";
 
-export type Tab = "chat" | "inbox" | "me" | "playbooks" | "projects" | "updates" | "connect";
+export type { Tab };
 export type Dialog =
-  | { kind: "workspace" | "history" | "handoff" }
+  | { kind: "workspace" | "history" }
+  | { kind: "handoff"; id?: string; agentName?: string }
   | { kind: "tools"; items: UnifiedToolsStatus["items"]; connect: boolean; channel?: "hooks" | "mcp" }
   | { kind: "model" | "dream" | "automation" | "quiet" | "mcp" | "onboarding" | "abtest" }
   | { kind: "sync"; undo: boolean; target?: string; global?: boolean; projectWorkspace?: string }
@@ -57,15 +60,29 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   const narrow = useSyncExternalStore(observeViewport, () => mobile.matches);
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const [tab, setTab] = useState<Tab>("chat");
-  const [selectedProject, setSelectedProject] = useState<string>("");
+  const [tab, setTab] = useState(() => readRoute(location.hash).tab);
+  const [selectedProject, setSelectedProject] = useState(() => readRoute(location.hash).selectedProject);
   const [workspace, setWorkspace] = useState(meta.defaultWorkspace);
   const [portrait, setPortrait] = useState(initialPortrait);
+  // The popover can grant access while this window is already open.
+  useEffect(() => {
+    let current = true;
+    function checkAccess() {
+      void request<Portrait>("portrait").then(next => {
+        if (current && (next.decision !== portrait.decision || JSON.stringify(next.selection) !== JSON.stringify(portrait.selection))) {
+          setPortrait(next);
+        }
+      }).catch(() => {});
+    }
+    window.addEventListener("focus", checkAccess);
+    return () => { current = false; window.removeEventListener("focus", checkAccess); };
+  }, [portrait]);
+  const [trialAgent, setTrialAgent] = useState("");
   const [syncGlobal, setSyncGlobal] = useState(true);
   const [syncProject, setSyncProject] = useState("");
   const [selection, setSelection] = useState<Task | null>(null);
   const [demo, setDemo] = useState<Demo | null>(null);
-  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(() => location.hash === "#model" ? { kind: "model" } : null);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState("");
   const locked = useRef(false);
@@ -80,6 +97,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   const expanded = narrow ? drawer : !collapsed;
   const memoryOn = portrait.decision === "allowed";
   const sessionsOn = memoryOn && portrait.selection.sessions;
+  const historyKey = JSON.stringify([sessionsOn, portrait.selection.history, portrait.selection.historyRange]);
   useEffect(() => {
     if (!sessionsOn && handoff) discardHandoff();
   }, [sessionsOn, handoff]);
@@ -88,15 +106,30 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   const inbox = useResource("inbox", revision, () => request<Inbox>("inbox"), 15000);
   const environment = useResource("environment", revision, () => request<Environment>("environment"));
   const memory = useResource(memoryOn ? workspace : "", revision, () => loadMemory(workspace), 30000);
+  const preferences = memory?.value?.facts.filter(f => f.scope === "global" && (f.domain === "general" || f.domain === "life")
+    && f.category !== "environment" && !f.overview);
   const digest = useResource(memoryOn ? "digest" : "", revision, () => request<DigestStatus>("environment/digest"), 30000);
   const continuity = useResource(memoryOn ? "continuity" : "", revision, () => request<ContinuityData>("environment/continuity"), 30000);
   const playbooks = useResource(memoryOn ? "playbooks" : "", revision, () => request<PlaybookStoreData>("environment/playbooks"), 30000);
-  const wiki = useResource(memoryOn ? "wiki" : "", revision, () => request<MemoryWikiStatus>("environment/wiki"), 30000);
+  const wiki = useResource(memoryOn ? "wiki" + historyKey : "", revision, () => request<MemoryWikiStatus>("environment/wiki"), 30000);
   const mcpMounts = useResource(memoryOn ? "mcp-mounts" : "", revision, () => request<{ items: McpMountStatus[] }>("environment/mcp-status"), 30000);
   const hookMounts = useResource(memoryOn ? "hook-mounts" : "", revision, () => request<{ items: HookMountStatus[] }>("environment/hooks-status"), 30000);
   const tools = useResource(memoryOn ? "tools" : "", revision, () => request<UnifiedToolsStatus>("environment/tools"), 30000);
-  const liveFeed = useResource(sessionsOn ? "live-feed" : "", revision, () => request<LiveFeedStatus>("environment/live-feed"), tab === "connect" || dialog?.kind === "handoff" ? 3000 : 15000);
+  const liveFeed = useResource(sessionsOn ? "live-feed" + historyKey : "", revision, () => request<LiveFeedStatus>("environment/live-feed"), tab === "connect" || dialog?.kind === "handoff" ? 3000 : 15000);
   const dossiers = useResource(memoryOn ? "dossiers" : "", revision, () => request<DossiersStatus>("environment/dossiers"), 30000);
+  const projects = useMemo(() => projectIndex({
+    capsules: liveFeed?.value?.hotCapsules, repos: dossiers?.value?.repos, atoms: wiki?.value?.atoms,
+    pages: wiki?.value?.pages, entries: continuity?.value?.entries, discovered: digest?.value?.discoveredRepos,
+    facts: memory?.value?.facts,
+  }), [liveFeed?.value, dossiers?.value, wiki?.value, continuity?.value, digest?.value, memory?.value]);
+  const projectsLoading = memoryOn && (!dossiers || !wiki || !continuity || !digest || (!!workspace && !memory) || (sessionsOn && !liveFeed));
+  const projectsError = dossiers?.error || wiki?.error || continuity?.error || digest?.error || liveFeed?.error || memory?.error;
+  const capsuleId = selectedProject.startsWith("capsule:") ? selectedProject.slice(8) :
+    projects.find(p => p.id === selectedProject || p.path === selectedProject)?.capsule?.id;
+  const hash = routeHash(tab, capsuleId, dialog?.kind === "model");
+  useEffect(() => {
+    if (location.hash !== hash) history.replaceState(history.state, "", hash);
+  }, [hash]);
   const effectiveSyncWorkspace = syncProject || workspace;
   const syncStatus = useResource(
     memoryOn ? `${effectiveSyncWorkspace}|${syncGlobal ? "global" : "project"}` : "",
@@ -117,7 +150,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
           if (!active) return;
           setPortrait(acked);
           setRevision(i => i + 1);
-          setNotice("AI 画像提炼已完成");
+          setNotice("我的偏好已整理完成");
         } else if (next.state === "failed" && next.error) {
           setError(next.error);
         }
@@ -235,7 +268,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   }
   const reload = () => setRevision(i => i + 1);
   async function run(name: string, operation: () => Promise<void>, refresh = true) {
-    if (locked.current) return;
+    if (locked.current) return false;
     locked.current = true;
     setBusy(name);
     setError("");
@@ -243,8 +276,10 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     try {
       await operation();
       if (refresh) reload();
+      return true;
     } catch (e) {
       setError(errorText(e));
+      return false;
     } finally {
       setBusy("");
       locked.current = false;
@@ -254,8 +289,10 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     try {
       await navigator.clipboard.writeText(text);
       setNotice(message);
+      return true;
     } catch {
       showDialog({ kind: "copy", text });
+      return false;
     }
   }
   function copyProfile(project?: string, topic?: PlaybookTopic) {
@@ -265,17 +302,17 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     if (topic) params.set("topic", topic);
     const qs = params.toString() ? "?" + params.toString() : "";
     const topicNames: Record<PlaybookTopic, string> = {
-      ui_design: "前端与 UI 方法论",
-      tech_stack: "技术栈与架构方法论",
-      ai_workflow: "AI 协作方法论",
-      engineering: "工程与验收方法论",
+      ui_design: "前端与 UI 习惯",
+      tech_stack: "技术栈与架构习惯",
+      ai_workflow: "AI 协作习惯",
+      engineering: "工程与验收习惯",
     };
     void run("copy", async () => {
       const pack = await request<{ text: string; itemCount: number; bytes: number }>("environment/quick-copy" + qs);
       const kb = (pack.bytes / 1024).toFixed(1);
       const label = topic ? `「${topicNames[topic]}」`
         : typeof project === "string" && project.trim() ? `「${project.trim()}」上下文`
-        : "个人画像";
+        : "个人介绍";
       await copy(pack.text, `已复制${label}（${kb} KB），可直接粘贴到任意对话`);
     }, false);
   }
@@ -294,7 +331,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   function addWikiAtom(input: { project: string; projectPath?: string; kind: AtomKind; title: string; content: string }) {
     return run("wiki-add", async () => {
       await request("environment/wiki", { action: "add_atom", ...input });
-      setNotice("已沉淀到项目 Wiki 并刷新关联图谱");
+      setNotice("已保存到项目资料");
     });
   }
   function removeWikiAtom(id: string) {
@@ -307,8 +344,8 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     return run("memory", async () => {
       await request("environment/memory", action);
       const messages: Record<MemoryAction["action"], string> = {
-        add: "已添加到全局核心名片",
-        promote: "已升为全局核心规则",
+        add: "已添加到我的偏好",
+        promote: "已设为通用偏好",
         approve: "已采纳记忆建议",
         reject: "已忽略建议",
         forget: "已忘记，可撤销",
@@ -322,7 +359,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   function configureDigest(patch: Partial<Pick<DigestStatus, "enabled" | "intervalHours" | "useAi" | "includeSessions" | "autoApply" | "autoSync">>) {
     return run("digest-cfg", async () => {
       await request<DigestStatus>("environment/digest", { action: "configure", ...patch });
-      setNotice(patch.enabled === true ? "已开启定时自动更新" : patch.enabled === false ? "已关闭定时更新" : "设置已保存");
+      setNotice(patch.enabled === true ? "已开启定时整理" : patch.enabled === false ? "已关闭定时整理" : "设置已保存");
     });
   }
   function copyContinuity(id: string) {
@@ -339,7 +376,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   }
   function reviewTool(target: McpMountStatus["target"], connect: boolean, channel?: "hooks" | "mcp") {
     const item = tools?.value?.items.find(t => t.target === target);
-    if (!item) return setError("工具配置尚未加载，请刷新后重试。");
+    if (!item) return setError("Agent 连接设置尚未加载，请刷新后重试。");
     showDialog({ kind: "tools", items: [item], connect, channel });
   }
   function toggleMcpMount(target: McpMountStatus["target"], mounted: boolean) {
@@ -354,8 +391,8 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
   }
   function scanLiveFeed() {
     return run("live-scan", async () => {
-      const res = await request<LiveFeedStatus & { captured?: number }>("environment/live-feed", { action: "scan" });
-      setNotice(res.hotCapsules.length ? `已扫描，找到 ${res.hotCapsules.length} 个项目现场` : "扫描完成。请先在 Git 仓库中保存一段包含下一步的对话。");
+      await request("environment/live-feed", { action: "scan" });
+      setNotice("已重新扫描本机项目");
     });
   }
   function dismissLiveEvent(id: string) {
@@ -363,17 +400,6 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
       await request("environment/live-feed", { action: "dismiss", id });
       setNotice("已忽略该条实时捕获");
     });
-  }
-  function copyHotCapsule(id: string, project: string) {
-    return run("copy-capsule-" + id, async () => {
-      const res = await request<{ markdown: string }>("environment/live-feed", { action: "copy_capsule", id });
-      try {
-        await navigator.clipboard.writeText(res.markdown);
-        setNotice(`已复制「${project}」跨工具热现场，直接粘贴到新 Agent 即可续上`);
-      } catch {
-        showDialog({ kind: "copy", text: res.markdown });
-      }
-    }, false);
   }
   function copyProjectDossier(project: string, projectPath?: string) {
     return run("copy-dossier-" + project, async () => {
@@ -397,7 +423,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     if (!portrait.model) return showDialog({ kind: "model" });
     return run("digest-rebuild", async () => {
       const res = await request<DigestStatus>("environment/digest", { action: "rebuild_profile" });
-      setNotice(res.lastSummary || "个人档案已更新");
+      setNotice(res.lastSummary || "我的偏好已更新");
     });
   }
   function refineRule(id: string, feedback: string, remember = true) {
@@ -421,7 +447,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     return run("digest-rollback", async () => {
       const res = await request<{ undone: number; autoSynced: string[] }>("environment/digest", { action: "rollback" });
       const syncHint = res.autoSynced.length ? `，并刷新 ${res.autoSynced.length} 个 Agent` : "";
-      setNotice(`已回滚上次自动消化的 ${res.undone} 项变更${syncHint}`);
+      setNotice(`已撤销上次整理的 ${res.undone} 项变更${syncHint}`);
     });
   }
   function approveAllDigest(ids?: string[]) {
@@ -441,7 +467,7 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     if (!portrait.model) return showDialog({ kind: "model" });
     void run("understand", async () => {
       setPortrait(await request<Portrait>("portrait", { action: "understand", model: portrait.model }));
-      setNotice("已开始 AI 画像提炼");
+      setNotice("正在整理我的偏好");
     }, false);
   }
   function portraitAction(action: "pause" | "resume" | "discard" | "ack") {
@@ -535,12 +561,12 @@ export function useController(meta: Meta, initialPortrait: Portrait) {
     wiki: wiki?.value, addWikiAtom, removeWikiAtom,
     mcpMounts: mcpMounts?.value?.items ?? [], toggleMcpMount,
     hookMounts: hookMounts?.value?.items ?? [], toggleHookMount,
-    tools: tools?.value, toggleTool: reviewTool, connectAllDetectedTools,
-    liveFeed: liveFeed?.value, scanLiveFeed, dismissLiveEvent, copyHotCapsule,
-    dossiers: dossiers?.value, copyProjectDossier,
+    tools: tools?.value, toolsError: tools?.error, trialAgent, setTrialAgent, toggleTool: reviewTool, connectAllDetectedTools,
+    liveFeed: liveFeed?.value, liveFeedError: liveFeed?.error, scanLiveFeed, dismissLiveEvent,
+    projects, projectsLoading, projectsError, dossiers: dossiers?.value, copyProjectDossier,
     addMemoryImport, removeMemoryImport,
-    memory: memory?.value, environment: environment?.value, inbox: inbox?.value,
-    loadError: tools?.error || liveFeed?.error || tasks?.error || inbox?.error || environment?.error || memory?.error || view?.error || transcript?.error,
+    memory: memory?.value, preferences, environment: environment?.value, inbox: inbox?.value,
+    loadError: tools?.error || (tab === "home" && !liveFeed?.value ? undefined : liveFeed?.error) || tasks?.error || inbox?.error || environment?.error || memory?.error || view?.error || transcript?.error,
   };
 }
 

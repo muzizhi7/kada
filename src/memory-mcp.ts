@@ -152,7 +152,7 @@ server.registerTool("memory_continuity", {
   }),
   annotations: { readOnlyHint: true },
 }, args => run("work", async ({ grant }) => {
-  const { continuity, capsules } = await readHookContext(data);
+  const { continuity, capsules, wiki } = await readHookContext(data);
   const candidates = [...continuity.entries, ...capsules.capsules];
   const matches = projectFilter(grant, args.project, candidates);
   const latest = new Map<string, ContinuityEntry>();
@@ -160,7 +160,18 @@ server.registerTool("memory_continuity", {
     const key = recordKey(item);
     const previous = latest.get(key);
     if (!previous || item.updatedAt > previous.updatedAt) {
-      latest.set(key, "summary" in item ? item : liveEntry(item));
+      if ("summary" in item) latest.set(key, item);
+      else {
+        const live = liveEntry(item);
+        const evidence = wiki.atoms.filter(a => a.state === "active" && recordKey(a) === key && a.id.startsWith("h"));
+        const constraints = evidence.filter(a => a.kind === "decision" || a.kind === "preference")
+          .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3)
+          .map(a => ({ text: a.content, sources: a.sources, at: a.updatedAt, confidence: a.confidence }));
+        latest.set(key, Object.assign(live, item.sessionCount ? {
+          recentRequests: item.recentRequests, constraints, source: item.lastAgent,
+          awaitingReply: !item.lastOutcome, priorProgress: item.priorProgress,
+        } : {}));
+      }
     }
   }
   const entries = [...latest.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, args.limit);
